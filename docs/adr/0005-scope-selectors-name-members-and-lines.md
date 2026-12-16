@@ -3,6 +3,8 @@
 **Status:** accepted, Dec 16 2026. Design only, nothing built yet. Vocabulary borrowed from dotnet-inspect
 ([richlander/dotnet-inspect](https://github.com/richlander/dotnet-inspect), `docs/design/type-member-api-representation.md`,
 `member-target-resolution.md`, `member-index.md`), which this ADR treats as the reference for how .NET code is named.
+Only the vocabulary and the resolution rules are borrowed: the selector grammar and the signature encoding below are
+mutato's own, and where they differ from dotnet-inspect's, this ADR says so.
 
 ## Context
 
@@ -31,13 +33,25 @@ Taken from dotnet-inspect, so the two tools mean the same thing by the same word
 - A **selector** is what someone writes to say which code a run covers: an entry of `--filter` or `--files`. Each
   selector is an **inventory filter**: it stands for a set (every overload, every matching file), never "the first
   match".
-- A member's **canonical signature** is its documentation-comment ID (DocId): `M:ByteSizeLib.ByteSize.Parse(System.String)`,
-  `P:ByteSizeLib.ByteSize.Bytes`, `M:ByteSizeLib.ByteSize.#ctor(System.Int64)`. Roslyn gives it as
-  `GetDocumentationCommentId()`, FCS as `XmlDocSig`. Identity is read from the signature's structure, never recovered
-  from display text.
-- A mutant's **owner** is the member it belongs to as a reader sees it: lambdas, anonymous methods and local functions
-  (C# and F#) belong to the member they are written in, and a field or property initializer to that field or
-  property. dotnet-inspect calls this the "ultimate source owner".
+- A member's **canonical signature** is, in mutato, its documentation-comment ID (DocId), the encoding of the C#
+  standard's documentation IDs (ECMA-334 Annex D) exactly as Roslyn's `GetDocumentationCommentId()` and FCS's
+  `XmlDocSig` write it: `M:ByteSizeLib.ByteSize.Parse(System.String)`, `P:ByteSizeLib.ByteSize.Bytes`,
+  `M:ByteSizeLib.ByteSize.#ctor(System.Int64)`, `` M:Ns.T.Sort``1(``0[]) ``,
+  `M:Ns.T.System#IConvertible#ToBoolean(System.IFormatProvider)`. dotnet-inspect's canonical signature has the same
+  shape (kind prefix, `#ctor`, identity only) but spells parameter types its own way (`#ctor(char,int)`), so the two
+  strings are not interchangeable; mutato stores and prints the DocId, and reads either (§2). Identity is read from
+  the signature's structure, never recovered from display text.
+- A mutant's **owner** is the member it belongs to as a reader of the source sees it (dotnet-inspect's "ultimate
+  source owner"):
+  - a lambda, anonymous method or local function belongs to the member it is written in;
+  - a field or property initializer, static or instance, belongs to that field or property;
+  - in F#, a function or value bound inside another binding belongs to the outermost binding FCS gives an `XmlDocSig`
+    (the module function, the type's member, or the primary constructor for a class's `let` and `do` code).
+
+  The owner is new, and only for selecting and printing. It does not replace the catalog's `MethodName`, which keeps
+  today's attribution for everything that reads it: a static initializer that runs during type initialization stays
+  `.cctor` there, so it is still routed cold, and an F# local function keeps its own name there, so handles and the
+  run history do not move.
 - The **anchor** for a single mutant stays the mutant handle; selectors name code, handles name mutants.
 
 ### 1. Zero-match guard
@@ -73,24 +87,40 @@ mutato: --filter entry 'ByteSizeLib.ByteSize.Clmap' names no type, namespace or 
 | `ByteSizeLib.ByteSize.Parse(string, IFormatProvider)` | that overload |
 | `M:ByteSizeLib.ByteSize.Parse(System.String)` | that overload, by its canonical signature |
 | `ByteSizeLib.ByteSize.LargestWholeNumberBinarySymbol` | the property: both accessors and its initializer |
-| `ByteSizeLib.ByteSize..ctor`, `ByteSizeLib.ByteSize.ctor` | every instance constructor (`.cctor`, `cctor`: the static one) |
+| `ByteSizeLib.ByteSize..ctor`, `ByteSizeLib.ByteSize.ctor` | every instance constructor's body |
+| `ByteSizeLib.ByteSize..cctor`, `ByteSizeLib.ByteSize.cctor` | the static constructor's body |
+| `Ns.T.System.IConvertible.ToBoolean` | `T`'s explicit implementation of `IConvertible.ToBoolean` |
 | `ByteSizeLib.ByteSize.op_Addition`, `…operator +`, `…+` | the `+` operator |
 | `Ns.Grid.this[]`, `Ns.Grid.Item` | the indexer |
 
-- **Resolution** follows dotnet-inspect: an exact complete type or namespace name wins; otherwise the last segment is
-  peeled off as the member and the rest must name a type.
+- **Resolution.** A selector without a `T:`/`M:`/`P:`/`F:`/`E:` prefix is read by finding its longest dotted prefix
+  that names a type or namespace the targets declare (nested types count, spelled `Outer.Inner` or `Outer+Inner`):
+  - the prefix is the whole selector: a type or namespace selector, as today (dotnet-inspect's "exact complete type
+    wins");
+  - otherwise the prefix must name a type, and the rest names one of that type's members: a simple name (`Clamp`,
+    `op_Addition`, `.ctor`), or for an explicit interface implementation the interface's name and the member
+    (`System.IConvertible.ToBoolean`, `` IEnumerable`1.GetEnumerator ``), matched against the DocId's
+    `System#IConvertible#ToBoolean`;
+  - a prefix that names only a namespace, or a rest that names no member of the type, is a miss (§1).
+
+  For `Ns.Outer.Inner.System.IDisposable.Dispose` the longest type prefix is `Ns.Outer.Inner`, so the member is
+  `Inner`'s explicit `IDisposable.Dispose`. dotnet-inspect peels one segment and spells explicit implementations
+  with an `explicit:` qualifier instead; mutato's rule reads the member's name as C# declares it, without one.
 - **Spellings accepted** for the same member, each mapped onto the canonical signature:
   - accessor names (`get_Bytes`, `set_Bytes`) as their property;
   - operators by metadata name (`op_Addition`), by `operator +`, or by the bare token;
-  - generic arity as `` Sort`1 `` or `Sort<T>`;
-  - nested types as `Outer.Inner` or `Outer+Inner`;
-  - explicit interface implementations by their full name (`Ns.T.System.IConvertible.ToBoolean`).
+  - constructors as `.ctor` or `ctor`, the static constructor as `.cctor` or `cctor`. Each selects the constructor
+    body only: initializers are selected through their field or property (their owner), or with the type;
+  - generic arity as `` Sort`1 `` or `Sort<T>`.
 - **The short overload form** `Name(T1, T2)` matches each parameter type by its full name, its simple name or its C#
   keyword (`string`, `System.String`, `String`); `Name()` is the parameterless overload.
+- **A prefixed selector is a signature.** `M:Ns.T.Parse(System.String)` is compared with each member's DocId
+  structurally, parameter types by the same rule as the short form, so a dotnet-inspect canonical signature
+  (`M:System.String.#ctor(char,int)`) selects the same member as the DocId.
 - **Case is ignored**, in the type part too. Two names that differ only in case are both selected: an inventory filter
   holds both.
-- **A member selects everything its owner holds.** Mutants in lambdas, local functions and initializers are
-  selected with the member that owns them, whichever member the catalog attributes them to today.
+- **A member selects every mutant it owns** (see **owner** above): its lambdas and local functions with it, and an
+  initializer with its field or property, whatever the catalog's `MethodName` says.
 - **Where it applies.** The type part still narrows the compile in csc-mutato and fsc-mutato, so a member selector costs
   no more instrumentation than its type. The member part is matched in the CLI against each mutant's owner signature,
   so C# and F# behave the same. The wrappers record the canonical signatures their reached types declare, so the guard
@@ -101,12 +131,12 @@ mutato: --filter entry 'ByteSizeLib.ByteSize.Clmap' names no type, namespace or 
 Wherever a mutant's member is printed (`survivors`, `results.json`, MCP `list_survivors` and `get_mutant`, the HTML
 report), it is printed as a selector `--filter` accepts:
 
-- `member`: `Type.Member`, with the source name of a property, indexer or event rather than its accessor
+- `member`: the owner as `Type.Member`, with the source name of a property, indexer or event rather than its accessor
   (`ByteSizeLib.ByteSize.LargestWholeNumberBinarySymbol`, not `get_…`), and operators and constructors by metadata name;
 - `signature`: the owner's canonical signature, beside it, where an overload has to be told apart.
 
 The catalog's `MethodName` does not change: the mutant handle and the run history key on it (`MutantKeys.Readable`), so
-handles stay the same and no verdict epoch bump is needed. The canonical signature is a new catalog field.
+handles stay the same and no verdict epoch bump is needed. The owner's canonical signature is a new catalog field.
 
 ### 4. `--files` takes line ranges
 
