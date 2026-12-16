@@ -13,8 +13,7 @@ public sealed class Column
     }
 }
 
-// Runs only while a class fixture builds the schema, as an EF Core IEntityTypeConfiguration<T>.Configure runs only while
-// the model is built: no test calls it, and the tests read what the fixture built.
+// Runs only while a class fixture builds the schema, which the fixture does again for every run of its tests.
 public static class Schema
 {
     public static Column Build()
