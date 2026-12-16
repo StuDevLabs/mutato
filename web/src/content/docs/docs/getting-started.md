@@ -147,7 +147,7 @@ how to fix what it finds.
 there is nothing to deploy alongside your tests: the runtime is compiled *into*
 the instrumented target as injected source.
 
-With no `--project`/`--test-project`, Mutato reads `.mutato/config.json` if present,
+With no `--project`/`--test-project`, Mutato reads `.mutato/config.json` (or `config.jsonc`) if present,
 otherwise auto-discovers the target and test project pair under the current
 directory (preferring test projects that reference `Mutato.Testing`).
 

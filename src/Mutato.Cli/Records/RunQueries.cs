@@ -258,17 +258,8 @@ internal static class RunQueries
     public static SetupDescription DescribeSetup(string repoDir, TimeProvider time)
     {
         repoDir = PathCanon.Full(repoDir);
-        string? configPath = File.Exists(MutatoDir.ConfigPath(repoDir)) ? MutatoDir.ConfigPath(repoDir) : null;
-        var config = configPath is not null ? MutationConfig.TryPeek(null, repoDir) : null;
-        string? configProblem = configPath is null
-            ? null
-            : config is null
-                ? $"{RunResults.Relative(repoDir, configPath)} can't be read (malformed JSON?): a run would refuse it"
-                : config.RenamedKeyErrors() is { Count: > 0 } renamed
-                    // As Load refuses it: the old key is otherwise only unknown, and discovery below would describe a
-                    // setup the run never reaches.
-                    ? $"{RunResults.Relative(repoDir, configPath)}: {string.Join("; ", renamed)}: a run would refuse it"
-                    : null;
+        var (configPath, config, peekProblem) = MutationConfig.Peek(null, repoDir);
+        string? configProblem = peekProblem is null ? null : $"{peekProblem}: a run would refuse it";
 
         string Full(string p) => PathCanon.Full(Path.GetFullPath(p, repoDir));
 
@@ -519,7 +510,7 @@ internal static class RunQueries
     internal static IEnumerable<string> Describe(SetupDescription s)
     {
         yield return $"setup in {s.Directory}";
-        yield return $"  config   : {s.Config ?? "none (.mutato/config.json; `mutato init` writes one)"}";
+        yield return $"  config   : {s.Config ?? $"none ({MutatoDir.ConfigNames}; `mutato init` writes one)"}";
         if (s.ConfigProblem is { } cp)
         {
             yield return $"  ! {cp}";

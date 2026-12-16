@@ -285,6 +285,23 @@ public class InitCommandTests : IDisposable
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_existing_jsonc_config_is_kept_and_no_config_json_is_written(bool import)
+    {
+        var jsonc = Path.Combine(_root, ".mutato", "config.jsonc");
+        Directory.CreateDirectory(Path.GetDirectoryName(jsonc)!);
+        File.WriteAllText(jsonc, """{ "workers": 7 } // mine""");
+        File.WriteAllText(Path.Combine(_root, "stryker-config.json"), StrykerJson);
+
+        await Assert.That(RunInit(import ? InitCommand.StrykerMode.Import : InitCommand.StrykerMode.Ask)).IsEqualTo(0);
+
+        await Assert.That(await File.ReadAllTextAsync(jsonc)).IsEqualTo("""{ "workers": 7 } // mine""");
+        await Assert.That(File.Exists(Path.Combine(_root, ".mutato", "config.json"))).IsFalse()
+            .Because("both names would make every later run refuse");
+    }
+
+    [Test]
     public async Task An_existing_config_is_not_rewritten_by_an_import()
     {
         RunInit();
