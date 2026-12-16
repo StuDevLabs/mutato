@@ -861,6 +861,9 @@ public class RunHistoryTests
             new("Reused", "12 survived, 30 killed, 4 hung"),
             new("Spot-checked", "3 run again: 1 disagreed (no longer reused)"),
         });
+        // A run whose reused keys were all off their re-run turn claims no agreement.
+        var noRecheck = TrustNotes.For(null, scan, reuse: new ReuseSummary(1, 0, 0, 0, 0)).Single();
+        await Assert.That(noRecheck.Facts).Contains(new TrustFact("Spot-checked", "none run again this time"));
     }
 }
 

@@ -245,6 +245,8 @@ public class AloneRescoreTests
         var e = new AloneRescoreTally(7, 0, 2, 0, 0, 0, 0, NotRead: 5);
         await Assert.That(e.Read).IsEqualTo(2);
         await Assert.That(e.Outcome).Contains("5 not read alone");
+        await Assert.That(TrustNotes.Alone(e).Facts).Contains(
+            new TrustFact("Not re-run", "5, the run stopped or no worker started for them: no verdict"));
         // A crash of the worker's own, and an under-run of some tests, are neither a failing test nor a hang.
         var d = new AloneRescoreTally(4, 0, 0, 1, 1, 0, 0, Crashed: 1, UnderRan: 1);
         await Assert.That(d.Outcome).IsEqualTo(
@@ -263,6 +265,7 @@ public class AloneRescoreTests
         await Assert.That(stopped.Row).Contains("5 of them were read again on one lane");
         await Assert.That(stopped.Row).DoesNotContain("each was read again");
         var note = TrustNotes.Alone(stopped);
+        await Assert.That(note.Title).IsEqualTo("7 kills held, 5 checked again on their own");
         await Assert.That(note.Facts.Skip(1)).IsEquivalentTo(new TrustFact[]
         {
             new("Re-run alone", "5: 0 survived, 5 killed again"),

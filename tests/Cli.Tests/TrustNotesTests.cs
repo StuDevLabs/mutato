@@ -179,7 +179,7 @@ public class TrustNotesTests
             new BindRecurrence(Workers: 1, WorstName: "FSharp.Core, Version=11.0.0.0", WorstCount: 1_000));
         await Assert.That(loud).Count().IsEqualTo(2);
         await Assert.That(loud[1].Facts[2]).IsEqualTo(new TrustFact("Workers restarted", "3"));
-        await Assert.That(loud[1].Effect).Contains("Workers did slow down enough to be restarted");
+        await Assert.That(loud[1].Effect).Contains("Workers were restarted in this run.");
     }
 
     private static FirstTouchScan Scan(RecheckResult? recheck) => new(

@@ -118,7 +118,7 @@ public class RecheckLeakTests
         await Assert.That(note.Facts).IsEquivalentTo(new TrustFact[]
         {
             new("Tests", $"{Time} (2 tests)"),
-            new("Mutants at risk", "41 of 1,653 covered"),
+            new("Mutants at risk", $"41 of {1653:N0} covered"),
         });
         await Assert.That(note.Fix).IsEqualTo($"`--exclude-test-class {Time}` leaves them out.");
         await Assert.That(note.Effect).DoesNotContain("Any verdict here may change");

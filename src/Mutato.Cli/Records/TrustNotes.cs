@@ -77,7 +77,8 @@ internal static class TrustNotes
                 Facts =
                 [
                     new("Reused", $"{ru.Survivors:N0} survived, {ru.Kills:N0} killed, {ru.Hangs:N0} hung"),
-                    new("Spot-checked", $"{ru.Rechecked:N0} run again: "
+                    new("Spot-checked", ru.Rechecked == 0 ? "none run again this time"
+                        : $"{ru.Rechecked:N0} run again: "
                         + (ru.Disagreed == 0 ? "all agreed" : $"{ru.Disagreed:N0} disagreed (no longer reused)")),
                 ],
                 Fix = "Run without `--reuse` to score them all afresh.",
@@ -183,7 +184,7 @@ internal static class TrustNotes
             notes.Add(new($"{Count(binds.Workers, "test worker")} kept failing to load an assembly",
                 "Usually a version mismatch; it makes test runs slower and slower. "
                 + (recycled > 0
-                    ? "Workers did slow down enough to be restarted in this run."
+                    ? "Workers were restarted in this run."
                     : "No worker slowed down enough to be restarted, so the verdicts are not affected."))
             {
                 Facts =
@@ -240,10 +241,12 @@ internal static class TrustNotes
         }
         if (t.NotRead > 0)
         {
-            facts.Add(new("Not re-run", $"{t.NotRead}, the run ended first: no verdict"));
+            facts.Add(new("Not re-run", $"{t.NotRead}, the run stopped or no worker started for them: no verdict"));
         }
         var doubtful = t.Kept > 0 && t.Survived > 0;
-        return new($"{Count(t.Held, "kill")} checked again on their own",
+        var title = t.Read == t.Held ? $"{Count(t.Held, "kill")} checked again on their own"
+            : $"{Count(t.Held, "kill")} held, {t.Read:N0} checked again on their own";
+        return new(title,
             "A busy machine can stop or time out a test run too, so such kills are run again with nothing else running."
             + (doubtful ? $" Some re-runs survived, so a few of the {t.Kept} kept as killed may be survivors too." : ""),
             doubtful)
