@@ -37,14 +37,14 @@ public class RecoveryShapesTests
         var calls = new List<int>();
         var add = Microsoft.FSharp.Core.FuncConvert.FromAction<int>(calls.Add);
         var mutated = r.LoadMutated();
-        await Assert.That(Snippets.Call(mutated, "Probe.OneLine", "tryAdd", [add, 1])).IsEqualTo(true);
+        await Assert.That((bool?)Snippets.Call(mutated, "Probe.OneLine", "tryAdd", [add, 1])).IsTrue();
         await Assert.That(calls).IsEquivalentTo([1]);
 
         var removal = r.Catalog.Single(m => m is { Category: "BlockRemoval", MethodName: "tryAdd" });
         using (new Activation(removal.Id))
         {
             // Removed, the call is gone and the tail still answers.
-            await Assert.That(Snippets.Call(mutated, "Probe.OneLine", "tryAdd", [add, 2])).IsEqualTo(true);
+            await Assert.That((bool?)Snippets.Call(mutated, "Probe.OneLine", "tryAdd", [add, 2])).IsTrue();
         }
 
         await Assert.That(calls).IsEquivalentTo([1]);

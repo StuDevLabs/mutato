@@ -496,7 +496,7 @@ public class MutationConfigTests : IDisposable
         MutationConfig.Load(child, _root, out _, diag);
 
         var lines = diag.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
-        await Assert.That(lines).HasCount().EqualTo(4);
+        await Assert.That(lines).Count().IsEqualTo(4);
         await Assert.That(lines.Single(l => l.Contains("'colour'"))).StartsWith($"warning: {child}:");
         await Assert.That(lines.Single(l => l.Contains("'wrokers'"))).StartsWith($"warning: {parent}:");
         await Assert.That(lines.Single(l => l.Contains("'thresholds.low'"))).StartsWith($"warning: {parent}:");

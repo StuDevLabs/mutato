@@ -183,7 +183,7 @@ public class MutantRecheckTests
         });
 
         var groups = MutantQueries.Mutant(dir, "f43b3da04765", null).Detail!.TestGroups;
-        await Assert.That(groups.Select(g => (g.Suite, g.Class, g.Tests.Single().Name))).IsEquivalentTo(
+        await Assert.That(groups.Select(g => (g.Suite!, g.Class!, g.Tests.Single().Name))).IsEquivalentTo(
         [
             ("Unit", "Shop.Tests.PriceTests", "A"), ("Props", "Shop.Tests.PriceTests", "A"),
             ("Unit", "North.PriceTests", "B"), ("Unit", "South.PriceTests", "B"),

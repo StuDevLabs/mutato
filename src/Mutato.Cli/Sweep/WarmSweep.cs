@@ -345,8 +345,6 @@ internal sealed partial class WarmSweep
         budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
         caseMs = coverage.CaseMs;
         baseline = coverage;
-        classesOf = m => covTests[m.Id].Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
-            .Distinct(StringComparer.Ordinal);
         covTests = warmCovered.ToDictionary(m => m.Id,
             // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
             // the mutant last run goes first: bail then stops on it, where fastest-first would
@@ -361,6 +359,8 @@ internal sealed partial class WarmSweep
                     .ThenBy(u => coverage.CaseMs.GetValueOrDefault(u))
                     .ToArray();
             });
+        classesOf = m => covTests[m.Id].Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
+            .Distinct(StringComparer.Ordinal);
         warmByFile = (fileSiblings ?? warmCovered).ToLookup(FileOf, StringComparer.Ordinal);
         // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
         // overlap the fast body across the pool instead of trailing into an idle drain.

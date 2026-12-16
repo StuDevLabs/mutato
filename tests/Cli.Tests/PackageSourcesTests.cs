@@ -114,7 +114,7 @@ public class PackageSourcesTests
 
         var back = PackageSources.Read(catalog);
 
-        await Assert.That(back).HasCount(3);
+        await Assert.That(back).Count().IsEqualTo(3);
         await Assert.That(PackageSources.Summary(back)).IsEqualTo(
             "skipped 3 files from NuGet packages (Another.Package, ExpressionShortcuts): compiled, not mutated");
     }
