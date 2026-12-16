@@ -18,7 +18,7 @@ internal sealed partial record RunPlan
         // --timeout default: the warm-phase per-mutant budget ceiling, in seconds.
         const int DefaultTimeoutSec = 10;
 
-        // Config: .mutato/config.json, or --config <file>. CLI flags override it.
+        // Config: .mutato/config.json (or config.jsonc), or --config <file>. CLI flags override it.
         var cwd = Directory.GetCurrentDirectory();
         SetupLog.Configure(RunUi.IsPlain(opts.Plain));
         var config = MutationConfig.Load(opts.Config, cwd, out var configPath);
@@ -118,7 +118,7 @@ internal sealed partial record RunPlan
         {
             SetupLog.Refuse(
                 "no project/tests resolved — pass --project with --test-assembly/--test-project, add a "
-              + ".mutato/config.json, or run `mutato init`. See `mutato --help`.");
+              + ".mutato/config.json (or config.jsonc), or run `mutato init`. See `mutato --help`.");
             return null;
         }
 

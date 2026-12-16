@@ -37,6 +37,18 @@ internal static class ReportSchema
         return (i < 0 ? m.Symbol : m.Symbol[(i + 2)..]).Trim();
     }
 
+    /// <summary>The grades a viewer colours scores by, as the run summary does: the run's thresholds.high and break are
+    /// the schema's high and low. Unset, they are the schema's own defaults (80 / 60), with the default low clamped so
+    /// a viewer never reads high below it. High is never below the break (a <c>--threshold-break</c> can override the
+    /// config's break past its high), so a score that fails the run never reads green. A break with no high is both,
+    /// so the one grade the run was given is the only one shown: a score that clears it never reads as a
+    /// warning.</summary>
+    public static (int High, int Low) Thresholds(int? high, int? low)
+    {
+        var reportHigh = Math.Max(high ?? low ?? 80, low ?? 0);
+        return (reportHigh, Math.Min(low ?? 60, reportHigh));
+    }
+
     /// <summary>Build the full report JSON for the mutants that mapped to source. Statuses come
     /// from the <paramref name="outcome"/>'s verdicts — the same snapshot every other sink reads. <paramref name="tests"/>
     /// names the tests <c>killedBy</c> and <c>coveredBy</c> refer to, as the schema's <c>testFiles</c>.
@@ -50,11 +62,7 @@ internal static class ReportSchema
         ReportTests? tests = null,
         Func<Mutant, string>? targetOf = null)
     {
-        // The run's thresholds.high and break are the schema's high and low; unset, the schema's
-        // own defaults (80 / 60), with low clamped so a viewer never reads high below it. An unset
-        // high is raised to a configured break, so a score below break never shows green.
-        var reportHigh = high ?? Math.Max(80, low ?? 0);
-        var reportLow = Math.Min(low ?? 60, reportHigh);
+        var (reportHigh, reportLow) = Thresholds(high, low);
 
         var sourceCache = new Dictionary<string, string>();
 

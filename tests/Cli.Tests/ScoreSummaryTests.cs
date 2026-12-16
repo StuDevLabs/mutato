@@ -91,6 +91,51 @@ public class ScoreSummaryTests
     }
 
     [Test]
+    public async Task A_score_that_clears_a_lone_break_reads_as_a_pass()
+    {
+        // With no high, break is the one bar the run was given: clearing it is a pass, not "between thresholds".
+        var perfect = Summary(Outcome(100, 0), 100);
+        await Assert.That(SummaryRenderer.ScoreStyle(perfect)).IsEqualTo(("green", "at/above break (100%)"));
+        await Assert.That(Lines(perfect)[0]).IsEqualTo("  score     100.0% · at/above break (100%)");
+        await Assert.That(SummaryRenderer.ScoreStyle(Summary(Outcome(70, 30), 60)))
+            .IsEqualTo(("green", "at/above break (60%)"));
+
+        // A high still grades what lies between the two.
+        await Assert.That(SummaryRenderer.ScoreStyle(Summary(Outcome(70, 30), 60) with { ThresholdHigh = 80 }))
+            .IsEqualTo(("gold", "between thresholds"));
+    }
+
+    [Test]
+    public async Task A_lone_high_grades_below_it_as_the_html_report_does()
+    {
+        // No break: the default low (60) still parts amber from red, as it does in the HTML report.
+        await Assert.That(SummaryRenderer.ScoreStyle(Summary(Outcome(70, 30), null) with { ThresholdHigh = 90 }))
+            .IsEqualTo(("gold", "below high (90%)"));
+        await Assert.That(SummaryRenderer.ScoreStyle(Summary(Outcome(50, 50), null) with { ThresholdHigh = 90 }))
+            .IsEqualTo(("red", "below high (90%)"));
+    }
+
+    [Test]
+    public async Task The_html_report_grades_by_the_runs_thresholds()
+    {
+        var o = Outcome(100, 0);
+        using var breakOnly = Payload(HtmlReport.Render(o, "Probe.dll", TimeProvider.System, thresholdBreak: 100));
+        using var both = Payload(HtmlReport.Render(o, "Probe.dll", TimeProvider.System, high: 90, thresholdBreak: 70));
+        using var none = Payload(HtmlReport.Render(o, "Probe.dll", TimeProvider.System));
+
+        static (int, int) Grades(JsonDocument d) => (d
+                .RootElement
+                .GetProperty("thresholds")
+                .GetProperty("high")
+                .GetInt32(),
+            d.RootElement.GetProperty("thresholds").GetProperty("low").GetInt32());
+
+        await Assert.That(Grades(breakOnly)).IsEqualTo((100, 100));
+        await Assert.That(Grades(both)).IsEqualTo((90, 70));
+        await Assert.That(Grades(none)).IsEqualTo((80, 60));
+    }
+
+    [Test]
     public async Task A_small_untested_share_names_nothing()
     {
         // 98 of 3,037 (3%).

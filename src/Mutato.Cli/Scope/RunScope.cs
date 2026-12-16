@@ -148,7 +148,8 @@ internal static class RunScope
         var outcome = RunOutcome.Empty with { Disabled = disabled };
         if (plan.Json is { } jf)
         {
-            RunReport.WriteArtifact(jf, ReportSchema.BuildReport(outcome));
+            RunReport.WriteArtifact(jf,
+                ReportSchema.BuildReport(outcome, high: plan.Config.Thresholds?.High, low: plan.ThresholdBreak));
             Out.Say($"  Stryker JSON: {jf}");
         }
 
@@ -162,7 +163,8 @@ internal static class RunScope
             }
 
             RunReport.WriteArtifact(hf, HtmlReport.Render(outcome, Path.GetFileName(plan.Project), plan.Time,
-                noScore: "every mutant in scope is disabled by a comment, so none ran"));
+                noScore: "every mutant in scope is disabled by a comment, so none ran",
+                high: plan.Config.Thresholds?.High, thresholdBreak: plan.ThresholdBreak));
             RunReporter.Current?.ReportWritten(hf);
             Out.Say($"  report: {hf}");
         }

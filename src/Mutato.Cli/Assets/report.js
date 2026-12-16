@@ -82,9 +82,14 @@
   const openGroups = new Set(); // file indexes whose fluent-return group is expanded
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
-  const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
+  // The run's own grades (thresholds.high and break), so a score reads here as it does in the console.
+  const scoreCls = v => v >= R.thresholds.high ? "good" : v >= R.thresholds.low ? "warn" : "bad";
   // No scored mutants, or a run whose every warm run stuck with no test running (R.noScore): no score.
   const scoreTxt = (c, dp = 1) => c.k + c.s + c.n && !R.noScore ? c.score.toFixed(dp) + "%" : "–";
+  // A file's score, coloured by the same grades as the header's (uncoloured when there is no score).
+  const gradedScore = (c, dp = 1) => c.k + c.s + c.n && !R.noScore
+    ? `<span style="color:var(--${{ good: "killed", warn: "suspect", bad: "survived" }[scoreCls(c.score)]})">${scoreTxt(c, dp)}</span>`
+    : scoreTxt(c, dp);
   const meter = (c, h, anim) => {
     const t = Math.max(c.k + c.s + c.u + c.n + c.p, 1);
     const seg = (w, k) => {
@@ -173,7 +178,7 @@
       if (d !== dir) { if (d) html += `<div class="dir">${esc(d)}</div>`; dir = d; }
       html += `<button class="f${sel === fi ? " on" : ""}" data-f="${fi}">
         <div class="row"><span class="n">${esc(f.path.split("/").pop())}</span>
-        <span class="pct${c.s ? " s" : ""}">${c.s ? `<span class="sv">${icon("Survived")}${c.s}</span>` : ""}<span class="sc">${scoreTxt(c, 0)}</span></span></div>
+        <span class="pct">${c.s ? `<span class="sv">${icon("Survived")}${c.s}</span>` : ""}<span class="sc">${gradedScore(c, 0)}</span></span></div>
         ${meter(c, 3)}</button>`;
     });
     document.getElementById("tree").innerHTML = html;
@@ -201,7 +206,7 @@
       ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">
         <td><span class="fp">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</span></td>
         <td>${meter(c, 5)}</td>
-        <td class="r">${scoreTxt(c)}</td>
+        <td class="r">${gradedScore(c)}</td>
         <td class="r">${c.k}</td><td class="r${c.s ? " s" : ""}">${c.s}</td>${total.u ? `<td class="r${c.u ? " u" : ""}">${c.u}</td>` : ""}
         <td class="r">${c.n}</td><td class="r">${f.mutants.length}</td></tr>`).join("")}
       </table></div>`;
@@ -266,7 +271,7 @@
       <div class="filehead">
         <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</div></div>
         <span class="stat">
-          <span style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</span>
+          ${gradedScore(c)}
           <span class="k Killed">${icon()}${c.k}</span>
           ${c.s ? `<span class="s Survived">${icon()}${c.s}</span>` : ""}
           ${c.u ? `<span class="u" title="${esc(UV_TITLE)}">${icon("FirstTouch")}${c.u} unverified</span>` : ""}

@@ -589,7 +589,7 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
     {
         Name = "describe_setup",
         Description = "Read-only and fast; nothing is built. Which targets and test projects a run here would use (from "
-            + ".mutato/config.json or discovered), whether the config exists, whether the test projects reference "
+            + ".mutato/config.json or config.jsonc, or discovered), whether the config exists, whether the test projects reference "
             + "Mutato.Testing, what a run with no scope would mutate, and any run in progress.",
         InputSchema = new InputSchema { Properties = new() { ["path"] = PathArg } },
         Annotations = new ToolAnnotations { ReadOnlyHint = true, OpenWorldHint = false },
@@ -601,7 +601,7 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         Description = "Start a mutation run in the background and return its id at once (a run takes minutes or "
             + "longer). With no scope it mutates only the working tree's changes against the default branch; since, "
             + "files and filter narrow or move it, and scope \"all\" drops that default (a scope set in the repo's "
-            + ".mutato/config.json still applies, as it does to every run). Refused, naming the run, "
+            + ".mutato/ config still applies, as it does to every run). Refused, naming the run, "
             + "while another run is going in this clone. Never edits code.",
         InputSchema = new InputSchema
         {

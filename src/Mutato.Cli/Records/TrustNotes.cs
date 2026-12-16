@@ -48,8 +48,8 @@ internal static class TrustNotes
         // First, because it voids every warm verdict on the page.
         if (systemicHardKills > 0)
         {
-            notes.Add(new("No score: every test run got stuck before a test started",
-                "They got stuck in the suite's set-up or teardown, not on a mutant, so their kills mean nothing.",
+            notes.Add(new("No score: every test run got stuck in the suite's set-up or teardown",
+                "Runs stuck outside any test, not on a mutant, so their kills mean nothing.",
                 Caution: true)
             {
                 Facts = [new("Runs stuck", $"{systemicHardKills:N0}")],

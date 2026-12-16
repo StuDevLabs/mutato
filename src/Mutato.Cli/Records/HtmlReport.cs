@@ -28,7 +28,9 @@ internal static class HtmlReport
         IReadOnlyList<TrustNote>? trustNotes = null,
         Func<Mutant, string>? targetOf = null,
         ReportTests? tests = null,
-        string? noScore = null)
+        string? noScore = null,
+        int? high = null,
+        int? thresholdBreak = null)
     {
         tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
@@ -71,6 +73,12 @@ internal static class HtmlReport
             w.WriteNumber("noCoverage", outcome.NoCoverage);
             // Survivors not verified: first touch, over the reroute budget. Not in "survived" or the score.
             w.WriteNumber("unverified", outcome.Unverified);
+            w.WriteEndObject();
+            // The grades scores are coloured by, the run's own as the console and the job summary read them.
+            var (gradeHigh, gradeLow) = ReportSchema.Thresholds(high, thresholdBreak);
+            w.WriteStartObject("thresholds");
+            w.WriteNumber("high", gradeHigh);
+            w.WriteNumber("low", gradeLow);
             w.WriteEndObject();
             // Why the run gives no score: every warm run stuck with no test running, so the page shows no
             // percentage anywhere, as the console shows none, and its trust note says why.

@@ -161,7 +161,6 @@ tr.grp .caret { display: inline-block; width: 1em; color: var(--survived) }
 .tree .f .pct .ic { font-size: 10px }
 .tree .f .sum-ic { --ic: var(--ic-grid) }
 .tree .f .pct .sc { font-variant-numeric: tabular-nums }
-.tree .f .pct.s .sc { color: var(--survived) }
 .tree .f .meter { margin: 5px 0 0; height: 3px }
 .tree .f .meter i { transition: none }
 .tree .sum { border-left: 2px solid transparent }
@@ -418,6 +417,8 @@ td .cov.split .tmore { flex: none }
 .trust dd { margin: 0; font-variant-numeric: tabular-nums }
 .trust .tn p { margin: 4px 0 0; color: var(--dim) }
 .trust .tn p.fix::before { content: "→ " }
+/* Dim on the red caution fill falls below 4.5:1, so a caution's text keeps full contrast. */
+.trust .caution .tn p, .trust .caution dt { color: var(--fg) }
 .trust code { font: 12px var(--mono); padding: 0 4px; border-radius: 3px; background: var(--panel2) }
 .trust .caution + .notes { margin-top: 6px }
 .trust .notes summary { cursor: pointer; font-size: 12px }

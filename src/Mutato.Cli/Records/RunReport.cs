@@ -297,7 +297,9 @@ internal static class RunReport
                 ctx.Tests,
                 noScore: sweep.Runs.SystemicHardKills > 0
                     ? RunSummary.SystemicNoteFor(sweep.Runs.SystemicHardKills)
-                    : null));
+                    : null,
+                high: plan.Config.Thresholds?.High,
+                thresholdBreak: plan.ThresholdBreak));
             RunReporter.Current?.ReportWritten(hf);
         }
         if (ctx.GitHub is { } gh)
@@ -372,8 +374,7 @@ internal static class RunReport
 
         var file = gh.StepSummary!;
         var room = StepSummary.MaxBytes - (File.Exists(file) ? new FileInfo(file).Length : 0);
-        var tip = (gh.CouldPublishToPullRequest ? SummaryTip.PullRequest : SummaryTip.None)
-            | (htmlPath is not null && !gh.UploadOff && !gh.CanUpload ? SummaryTip.Upload : SummaryTip.None);
+        var tip = gh.CouldPublishToPullRequest ? SummaryTip.PullRequest : SummaryTip.None;
         // The run's own copy opens for anyone who can read the repository; the pull request's, only for those who have
         // turned its preview on, so it leads only when it is the one there is.
         var reportUrl = uploadedUrl ?? pullRequestUrl;
