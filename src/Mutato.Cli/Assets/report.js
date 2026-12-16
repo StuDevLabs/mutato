@@ -82,7 +82,8 @@
   const openGroups = new Set(); // file indexes whose fluent-return group is expanded
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
-  const scoreCls = v => v >= 80 ? "good" : v >= 60 ? "warn" : "bad";
+  // The run's own grades (thresholds.high and break), so a score reads here as it does in the console.
+  const scoreCls = v => v >= R.thresholds.high ? "good" : v >= R.thresholds.low ? "warn" : "bad";
   // No scored mutants, or a run whose every warm run stuck with no test running (R.noScore): no score.
   const scoreTxt = (c, dp = 1) => c.k + c.s + c.n && !R.noScore ? c.score.toFixed(dp) + "%" : "–";
   const meter = (c, h, anim) => {
@@ -255,7 +256,7 @@
       <div class="filehead">
         <div class="grow"><h2>${esc(f.path.split("/").pop())}</h2><div class="path">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</div></div>
         <span class="stat">
-          <span style="color:var(--${c.score >= 80 ? "killed" : c.score >= 60 ? "nocov" : "survived"})">${scoreTxt(c)}</span>
+          <span style="color:var(--${{ good: "killed", warn: "nocov", bad: "survived" }[scoreCls(c.score)]})">${scoreTxt(c)}</span>
           <span class="k Killed">${icon()}${c.k}</span>
           ${c.s ? `<span class="s Survived">${icon()}${c.s}</span>` : ""}
           ${c.u ? `<span class="u" title="${esc(UV_TITLE)}">${icon("FirstTouch")}${c.u} unverified</span>` : ""}

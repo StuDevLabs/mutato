@@ -297,7 +297,9 @@ internal static class RunReport
                 ctx.Tests,
                 noScore: sweep.Runs.SystemicHardKills > 0
                     ? RunSummary.SystemicNoteFor(sweep.Runs.SystemicHardKills)
-                    : null));
+                    : null,
+                high: plan.Config.Thresholds?.High,
+                thresholdBreak: plan.ThresholdBreak));
             RunReporter.Current?.ReportWritten(hf);
         }
         if (ctx.GitHub is { } gh)

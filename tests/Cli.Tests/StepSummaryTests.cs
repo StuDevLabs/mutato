@@ -62,6 +62,16 @@ public class StepSummaryTests
     }
 
     [Test]
+    public async Task A_score_that_clears_a_lone_break_reads_as_a_pass()
+    {
+        var md = Render(Outcome(
+            (Sourced(1, "src/Calc.cs", 10), MutantStatus.Killed),
+            (Sourced(2, "src/Calc.cs", 11), MutantStatus.Killed)), thresholdBreak: 100);
+
+        await Assert.That(md).StartsWith("### 🟢 Mutato: 100.0% · at/above break (100%) — Calc.dll");
+    }
+
+    [Test]
     public async Task A_mutant_left_unscored_by_a_run_that_finished_is_called_out()
     {
         var md = Render(Outcome(

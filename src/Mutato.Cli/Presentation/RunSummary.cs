@@ -1,5 +1,6 @@
 using Mutato.Cli.Coverage;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Records;
 using Mutato.Cli.Verdicts;
 using XenoAtom.Ansi;
 
@@ -288,18 +289,19 @@ internal static class SummaryRenderer
             return (Red, $"below break ({s.ThresholdBreak}%) · {exit}");
         }
 
-        if (s.ThresholdHigh is { } h && score >= h)
+        // The grades the HTML report and the JSON report's viewers read too, so every view colours a score alike.
+        var (high, low) = ReportSchema.Thresholds(s.ThresholdHigh, s.ThresholdBreak);
+        var color = score >= high ? Green : score >= low ? Gold : Red;
+        return (s.ThresholdHigh, s.ThresholdBreak) switch
         {
-            return (Green, $"at/above high ({h}%)");
-        }
-
-        if (s.ThresholdBreak is not null || s.ThresholdHigh is not null)
-        {
-            return (Gold, "between thresholds");
-        }
-
-        // No thresholds set: the colour alone grades the score, with no words beside it.
-        return (score >= 80 ? Green : score >= 60 ? Gold : Red, "");
+            ({ } h, _) when score >= h => (color, $"at/above high ({h}%)"),
+            ({ }, { }) => (color, "between thresholds"),
+            ({ } h, null) => (color, $"below high ({h}%)"),
+            // The one bar the run was given is cleared: a pass, not a warning.
+            (null, { } b) => (color, $"at/above break ({b}%)"),
+            // No thresholds set: the colour alone grades the score, with no words beside it.
+            (null, null) => (color, ""),
+        };
     }
 
     private static string ScoreText(RunSummary s, bool color)

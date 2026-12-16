@@ -35,4 +35,12 @@ public class ReportThresholdsTests
         // Only --threshold-break 90: 85% is below break (exit 2), so it must not read green.
         await Assert.That(Thresholds(ReportSchema.BuildReport(RunOutcome.Empty, low: 90))).IsEqualTo((90, 90));
     }
+
+    [Test]
+    public async Task A_break_alone_is_the_only_grade()
+    {
+        // Only --threshold-break 50: 70% clears the one bar the run was given, so it reads green, as the run summary
+        // has it, rather than as a warning below a default high of 80.
+        await Assert.That(Thresholds(ReportSchema.BuildReport(RunOutcome.Empty, low: 50))).IsEqualTo((50, 50));
+    }
 }
