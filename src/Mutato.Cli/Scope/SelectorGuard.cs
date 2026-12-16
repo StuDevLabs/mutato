@@ -117,7 +117,8 @@ internal static class SelectorGuard
         var bare = types.Select(Bare).Distinct(StringComparer.Ordinal).ToList();
         var wanted = Bare(entry);
         // A member, or a type nested deeper than any declared: the longest declared type it starts with.
-        if (bare.Where(t => wanted.StartsWith(t + ".", StringComparison.Ordinal)).MaxBy(t => t.Length) is { } outer)
+        if (bare.Where(t => wanted.StartsWith(t + ".", StringComparison.OrdinalIgnoreCase)).MaxBy(t => t.Length) is
+            { } outer)
         {
             return [outer];
         }
@@ -144,7 +145,8 @@ internal static class SelectorGuard
         for (var k = 1; k < segments.Length; k++)
         {
             var tail = string.Join('.', segments[k..]);
-            if (entry == tail || entry.StartsWith(tail + ".", StringComparison.Ordinal))
+            if (entry.Equals(tail, StringComparison.OrdinalIgnoreCase)
+                || entry.StartsWith(tail + ".", StringComparison.OrdinalIgnoreCase))
             {
                 return entry[tail.Length..];
             }

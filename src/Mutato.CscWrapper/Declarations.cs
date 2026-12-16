@@ -19,7 +19,7 @@ internal static class Declarations
         IReadOnlyList<string> files,
         Func<string, bool> reached) =>
         Types(comp, files)
-            .Where(t => reached(t.ToDisplayString()))
+            .Where(t => !t.IsExtension && reached(t.ToDisplayString()))
             .SelectMany(t => t.GetMembers())
             .Where(m => m is not INamedTypeSymbol && !(m.IsImplicitlyDeclared && m is IFieldSymbol))
             .Select(OwnerId)
@@ -27,9 +27,9 @@ internal static class Declarations
             .ToList();
 
     /// <summary>The documentation-comment ID of the member that owns code in <paramref name="symbol"/>, the symbol the
-    /// code is declared in once lambdas, anonymous methods and local functions are looked through: an accessor's
-    /// property or event, an auto-property's backing field's property, or the member itself. Null for code in no
-    /// member.</summary>
+    /// code is declared in once lambdas, anonymous methods and local functions are looked through: an extension block
+    /// member's implementation, an accessor's property or event, an auto-property's backing field's property, or the
+    /// member itself. Null for code in no member.</summary>
     public static string? OwnerId(ISymbol? symbol)
     {
         while (symbol is IMethodSymbol
@@ -41,6 +41,10 @@ internal static class Declarations
         }
         symbol = symbol switch
         {
+            // A member of an extension block is compiled into its static class: it is named as that method is, the
+            // receiver its first parameter, which is how the class declares it.
+            IMethodSymbol { ContainingType.IsExtension: true, AssociatedExtensionImplementation: { } implementation } =>
+                implementation,
             IMethodSymbol { AssociatedSymbol: IPropertySymbol or IEventSymbol } accessor => accessor.AssociatedSymbol,
             IFieldSymbol { AssociatedSymbol: { } property } => property,
             _ => symbol,
@@ -56,22 +60,5 @@ internal static class Declarations
         return comp.GetSymbolsWithName(_ => true, SymbolFilter.Type)
             .OfType<INamedTypeSymbol>()
             .Where(t => t.DeclaringSyntaxReferences.Any(r => declared.Contains(r.SyntaxTree.FilePath)));
-    }
-
-    /// <summary>For a compile with nothing left in scope, which never built its compilation: the files are parsed
-    /// here, into one that only declares.</summary>
-    public static Compilation DeclarationsOnly(IReadOnlyList<string> files, ParseOptions options)
-    {
-        var trees = new SyntaxTree?[files.Count];
-        Parallel.For(0, files.Count, i =>
-        {
-            try
-            {
-                trees[i] = CSharpSyntaxTree.ParseText(File.ReadAllText(files[i]), (CSharpParseOptions)options,
-                    files[i]);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        });
-        return CSharpCompilation.Create("declared", trees.OfType<SyntaxTree>());
     }
 }

@@ -100,6 +100,9 @@ public class FileScopeTests
         [<AbstractClass>]
         type Shape() =
             abstract Area: int -> int
+
+        module Tail =
+            let (lo, hi) = (let helper v = v * 3 in helper 1), 2
         """;
 
     [Test]
@@ -120,6 +123,9 @@ public class FileScopeTests
             .IsEquivalentTo(new[] { "Probe.Box.Size" }).Because(string.Join("; ", owners));
         await Assert.That(r.Catalog.Where(m => m.StartLine == 13).Select(m => m.Owner).Distinct())
             .IsEquivalentTo(new[] { "Probe.Box.Dispose" }).Because(string.Join("; ", owners));
+        // A local in no member's binding is no member: such a mutant is selected by its type alone.
+        await Assert.That(r.Catalog.Where(m => m.StartLine == 20).Select(m => m.Owner).Distinct())
+            .IsEquivalentTo(new string?[] { null }).Because(string.Join("; ", owners));
         // MethodName keeps its own attribution: the mutant handle and the run history key on it.
         var methods = string.Join("; ", r.Catalog.Select(m => $"{m.StartLine} {m.MethodName}"));
         await Assert.That(r.Catalog.Where(m => m.StartLine == 5).Select(m => m.MethodName).Distinct())

@@ -132,6 +132,30 @@ public class ScopeSelectorTests
     }
 
     [Test]
+    public async Task An_operator_s_angle_bracket_opens_nothing()
+    {
+        await Assert.That(TypeFilter.Split("Ns.T.operator<, Ns.U,Ns.T.operator<=(Ns.T, Ns.T),Ns.T.operator<<,Ns.V"))
+            .IsEquivalentTo(new[]
+            {
+                "Ns.T.operator<",
+                "Ns.U",
+                "Ns.T.operator<=(Ns.T, Ns.T)",
+                "Ns.T.operator<<",
+                "Ns.V"
+            });
+    }
+
+    [Test]
+    public async Task A_type_written_in_another_case_suggests_its_name()
+    {
+        await Assert.That(SelectorGuard.Misses("bytesize", null, [ByteSizeLib], Flags).Single())
+            .EndsWith("Did you mean ByteSizeLib.ByteSize?");
+        await Assert.That(
+                SelectorGuard.Misses("bytesizelib.bytesize.Nothing.Near", null, [ByteSizeLib], Flags).Single())
+            .EndsWith("Did you mean ByteSizeLib.ByteSize?");
+    }
+
+    [Test]
     public async Task An_overload_that_does_not_exist_suggests_the_ones_that_do()
     {
         var misses = SelectorGuard.Misses("ByteSizeLib.ByteSize.Parse(int)", null, [ByteSizeLib], Flags);
@@ -225,6 +249,32 @@ public class ScopeSelectorTests
     [Arguments("Ns.T.F(A.Token)", "M:Ns.T.F(Ns.B.Token)", false)]
     [Arguments("Ns.T.F(Outer<int>.Inner)", "M:Ns.T.F(Ns.Outer{System.Int32}.Inner)", true)]
     [Arguments("Ns.T.F(Outer<int>.Inner)", "M:Ns.T.F(Ns.Outer{System.String}.Inner)", false)]
+    // A concrete type is no type parameter, and type parameters compare by their place.
+    [Arguments("M:Ns.Box`1.Add(System.Int32)", "M:Ns.Box`1.Add(`0)", false)]
+    [Arguments("Ns.Box.Add(int)", "M:Ns.Box`1.Add(`0)", false)]
+    [Arguments("M:Ns.Box`1.F``1(`0)", "M:Ns.Box`1.F``1(``0)", false)]
+    [Arguments("Ns.T.Run(Task)", "M:Ns.T.Run(System.Threading.Tasks.Task{System.Int32})", false)]
+    [Arguments("Ns.T.Run(Task)", "M:Ns.T.Run(System.Threading.Tasks.Task)", true)]
+    // int?[] holds Nullable<int>; int[]? is an array that may be null; C# writes arrays of arrays outside in.
+    [Arguments("Ns.T.Get(int[]?)", "M:Ns.T.Get(System.Nullable{System.Int32}[])", false)]
+    [Arguments("Ns.T.Get(int[]?)", "M:Ns.T.Get(System.Int32[])", true)]
+    [Arguments("Ns.T.Get(int?[])", "M:Ns.T.Get(System.Int32[])", false)]
+    [Arguments("Ns.T.Get(int?[])", "M:Ns.T.Get(System.Nullable{System.Int32}[])", true)]
+    [Arguments("Ns.T.F(int[][,])", "M:Ns.T.F(System.Int32[0:,0:][])", true)]
+    [Arguments("Ns.T.F(int[][,])", "M:Ns.T.F(System.Int32[][0:,0:])", false)]
+    [Arguments("M:Ns.T.F(System.Int32[0:,0:][])", "M:Ns.T.F(System.Int32[0:,0:][])", true)]
+    // Spellings a reader may use.
+    [Arguments("Ns.T.Convert<Dictionary<string, int>>", "M:Ns.T.Convert``1(``0)", true)]
+    [Arguments("Ns.T.operator + (Ns.T, Ns.T)", "M:Ns.T.op_Addition(Ns.T,Ns.T)", true)]
+    [Arguments("Ns.T.Use(Ns.Outer+Inner)", "M:Ns.T.Use(Ns.Outer.Inner)", true)]
+    [Arguments("Ns.T.F(Outer<int>+Inner)", "M:Ns.T.F(Ns.Outer{System.Int32}.Inner)", true)]
+    [Arguments("Ns.T.Try(string, OUT int)", "M:Ns.T.Try(System.String,System.Int32@)", true)]
+    [Arguments("Ns.T.Dyn(dynamic)", "M:Ns.T.Dyn(System.Object)", true)]
+    [Arguments("Ns.T.Sort`9999999999999999", "M:Ns.T.Sort``1(``0[])", false)]
+    // this[] is any indexer, by whatever name, and no other member.
+    [Arguments("Ns.T.this[]", "P:Ns.T.Item", false)]
+    [Arguments("Ns.T.this[int]", "M:Ns.T.Item(System.Int32)", false)]
+    [Arguments("Ns.T.this[]", "P:Ns.T.Chars(System.Int32)", true)]
     // F# owners are by name: parameters are never compared.
     [Arguments("Ns.Module.parse", "Ns.Module.parse", true)]
     [Arguments("Ns.Module.parse(string)", "Ns.Module.parse", true)]
@@ -278,6 +328,9 @@ public class ScopeSelectorTests
     [Arguments("M:Ns.T.System#Collections#Generic#IEnumerable{System#Int32}#GetEnumerator",
         "Ns.T.System.Collections.Generic.IEnumerable.GetEnumerator")]
     [Arguments("Ns.Module.parse", "Ns.Module.parse")]
+    [Arguments("P:Ns.T.Chars(System.Int32)", "Ns.T.this[]")]
+    [Arguments("M:Program.{Main}$(System.String[])", "Program.<Main>$")]
+    [Arguments("M:Ns.T.op_Implicit(Ns.T)~System.Int32", "Ns.T.op_Implicit")]
     public async Task A_member_is_shown_as_an_entry_that_names_it_again(string owner, string shown)
     {
         await Assert.That(MemberSelector.Display(owner)).IsEqualTo(shown);
@@ -355,10 +408,15 @@ public class ScopeSelectorTests
         var runFiles = $"{repo}/src/Foo.cs:10-20,Bar.cs,*.cs:5";
 
         // Each file by its own path, with each range an entry of the run names it under, absolute or a glob.
-        await Assert.That(MutantQueries.RecheckFiles(runFiles, ["src/Foo.cs", "src/Qux.cs"], repo))
+        await Assert.That(MutantQueries.RecheckFiles(runFiles,
+                [("src/Foo.cs", 12, 12), ("src/Foo.cs", 5, 5), ("src/Qux.cs", 5, 5)], repo))
             .IsEqualTo("src/Foo.cs:10-20,src/Foo.cs:5-5,src/Qux.cs:5-5");
+        // Only the ranges that hold a rechecked mutant: *.cs:5 may be past the end of a file Foo.cs:10-20 took from.
+        await Assert.That(MutantQueries.RecheckFiles(runFiles, [("src/Foo.cs", 12, 13)], repo))
+            .IsEqualTo("src/Foo.cs:10-20");
         // An entry without a range takes the whole file.
-        await Assert.That(MutantQueries.RecheckFiles(runFiles, ["src/Bar.cs"], repo)).IsEqualTo("src/Bar.cs");
-        await Assert.That(MutantQueries.RecheckFiles(null, ["src/Foo.cs", "src/Foo.cs"], repo)).IsEqualTo("src/Foo.cs");
+        await Assert.That(MutantQueries.RecheckFiles(runFiles, [("src/Bar.cs", 3, 3)], repo)).IsEqualTo("src/Bar.cs");
+        await Assert.That(MutantQueries.RecheckFiles(null, [("src/Foo.cs", 1, 1), ("src/Foo.cs", 2, 2)], repo))
+            .IsEqualTo("src/Foo.cs");
     }
 }

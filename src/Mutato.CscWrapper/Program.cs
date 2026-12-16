@@ -77,10 +77,12 @@ try
     {
         if (request.CatalogPath.Length > 0)
         {
+            // The compile, its references and the SDK's global usings included, so a member is named as it is when
+            // the scope holds code: an explicit implementation's interface in full, a parameter's type resolved.
             WriteDeclared(request, declaredSources,
                 string.IsNullOrEmpty(request.TypeFilter)
                     ? null
-                    : Declarations.DeclarationsOnly(declaredSources, parsed.ParseOptions));
+                    : LoadCompilation(parsed, allSources, baseDir, null, runGenerators: false).Comp);
         }
 
         // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
@@ -483,7 +485,7 @@ void WriteDeclared(InstrumentationRequest request, IReadOnlyList<string> declare
 // `x < 0`, and string `+` is not mutated as arithmetic.
 (CSharpCompilation Comp, CSharpCompilationOptions Options, List<MetadataReference> Refs, Dictionary<string, SyntaxTree> PathToTree, GeneratorRun? GeneratorRun) LoadCompilation(
     CSharpCommandLineArguments parsed, List<string> allSources, string baseDir,
-    Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider? analyzerOptions)
+    Microsoft.CodeAnalysis.Diagnostics.AnalyzerConfigOptionsProvider? analyzerOptions, bool runGenerators = true)
 {
     var parseOptions = parsed.ParseOptions;
     var phase = Stopwatch.StartNew();
@@ -541,6 +543,10 @@ void WriteDeclared(InstrumentationRequest request, IReadOnlyList<string> declare
         .WithStrongNameProvider(new DesktopStrongNameProvider());
     var comp = CSharpCompilation.Create(asmName, trees, refs, compOptions);
     Log($"[csc-mutato] phase parse+refs {phase.ElapsedMilliseconds}ms ({trees.Count} trees)");
+    if (!runGenerators)
+    {
+        return (comp, compOptions, refs, pathToTree, null);
+    }
     trace["parse_ms"] = phase.ElapsedMilliseconds;
     phase.Restart();
     // Add generator output (LoggerMessage partials etc.) so the semantic model and the

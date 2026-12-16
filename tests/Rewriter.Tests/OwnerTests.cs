@@ -65,4 +65,28 @@ public class OwnerTests
         await Assert.That(r.Catalog.Where(m => m.Owner == "F:Probe.Calc.Seed").Select(m => m.MethodName).Distinct())
             .IsEquivalentTo(new[] { ".cctor" }).Because(r.Dump());
     }
+
+    private const string Extensions = """
+        namespace Probe;
+        public static class ExtHost
+        {
+            extension(int self)
+            {
+                public int Plus(int y) => self + y;
+            }
+        }
+        """;
+
+    [Test]
+    public async Task An_extension_block_member_is_its_static_class_s_method()
+    {
+        // A filter naming it reaches the block, and the mutant's owner is the method the class declares.
+        var r = Snippets.Rewrite(Extensions, typeFilter: Mutato.TypeFilter.For("Probe.ExtHost.Plus"));
+
+        await Assert.That(r.Catalog.Select(m => m.Owner).Distinct())
+            .IsEquivalentTo(new[] { "M:Probe.ExtHost.Plus(System.Int32,System.Int32)" }).Because(r.Dump());
+        var files = r.Pristine.SyntaxTrees.Select(t => t.FilePath).Where(f => f.EndsWith("Snippet.cs")).ToList();
+        await Assert.That(Mutato.Declarations.MembersIn(r.Pristine, files, Mutato.TypeFilter.For("Probe.ExtHost.Plus")))
+            .Contains("M:Probe.ExtHost.Plus(System.Int32,System.Int32)");
+    }
 }

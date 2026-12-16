@@ -2267,15 +2267,7 @@ let private patternConsts (p: SynPat) : (Range * SynConst) list =
 //  * binding scopes — collected during the generic expression walk below, for
 //    MethodName (innermost binding wins; local functions attribute to themselves).
 
-/// A named stretch of a file. `Owner` is the member a mutant in it belongs to, for `CatalogMutant.Owner`: a binding's
-/// name, or an auto-property's, which attributes no `Name`; "" for none.
-type private Scope =
-    {
-        Name: string
-        Owner: string
-        Start: int
-        End: int
-    }
+type private Scope = { Name: string; Start: int; End: int }
 
 let private identPath (ids: Ident list) =
     String.Join(".", ids |> List.map (fun i -> i.idText))
@@ -2288,13 +2280,7 @@ let private typeScopes (ft: FileText) (input: ParsedInput) : Scope list =
         let e = offsetAt ft m.EndLine m.EndColumn
 
         if s >= 0 && e > s then
-            acc.Add
-                {
-                    Name = name
-                    Owner = ""
-                    Start = s
-                    End = e
-                }
+            acc.Add { Name = name; Start = s; End = e }
 
     let rec decls (path: string) (ds: SynModuleDecl list) =
         for d in ds do
@@ -2341,19 +2327,41 @@ let private bindingName (b: SynBinding) =
     | SynPat.Named(ident = SynIdent(id, _)) -> Some id.idText
     | _ -> None
 
-/// The bindings a file declares at the top of its modules and types, each as a mutant's `Owner` names it
-/// (`Ns.Module.parse`, `Ns.Type.Member`), for the CLI to tell a member selector that names nothing from one that names
-/// a binding with nothing to mutate. Only those in a scope `reached` takes.
-let private declaredBindings (reached: string -> bool) (input: ParsedInput) : string list =
-    let acc = ResizeArray<string>()
+/// A member a file declares at the top of its modules and types, named as a mutant's `Owner` names it
+/// (`Ns.Module.parse`, `Ns.Type.Member`), with the type or module it is in and the stretch of text it owns.
+type private MemberScope =
+    {
+        Path: string
+        Name: string
+        Start: int
+        End: int
+    }
+
+/// The members a file declares: its modules' and types' `let`s, members, auto-properties and the members of the
+/// interfaces they implement, and abstract members, which own no code. A mutant belongs to the outermost one around it,
+/// and the CLI's member selectors are checked against the same list, so the two can't disagree.
+let private memberScopes (ft: FileText) (input: ParsedInput) : MemberScope list =
+    let acc = ResizeArray<MemberScope>()
 
     let join (path: string) (name: string) =
         if path = "" then name else path + "." + name
 
+    let addAt (path: string) (name: string) (m: Range) =
+        let s = offsetAt ft m.StartLine m.StartColumn
+        let e = offsetAt ft m.EndLine m.EndColumn
+
+        acc.Add
+            {
+                Path = path
+                Name = join path name
+                Start = s
+                End = (if s >= 0 && e > s then e else s)
+            }
+
     let add (path: string) (b: SynBinding) =
         match bindingName b with
-        | Some n when reached path -> acc.Add(join path n)
-        | _ -> ()
+        | Some n -> addAt path n b.RangeOfBindingWithRhs
+        | None -> ()
 
     let rec decls (path: string) (ds: SynModuleDecl list) =
         for d in ds do
@@ -2379,14 +2387,12 @@ let private declaredBindings (reached: string -> bool) (input: ParsedInput) : st
                             | SynMemberDefn.LetBindings(bindings = bs) ->
                                 for b in bs do
                                     add p b
-                            | SynMemberDefn.AutoProperty(ident = id) when reached p -> acc.Add(join p id.idText)
+                            | SynMemberDefn.AutoProperty(ident = id) -> addAt p id.idText md.Range
                             | SynMemberDefn.GetSetMember(memberDefnForGet = g; memberDefnForSet = s) ->
                                 Option.iter (add p) g
                                 Option.iter (add p) s
-                            // An abstract member has no code, but naming it is no miss.
-                            | SynMemberDefn.AbstractSlot(slotSig = SynValSig(ident = SynIdent(id, _))) when reached p ->
-                                acc.Add(join p id.idText)
-                            // An interface's members, implemented in the type, belong to it.
+                            | SynMemberDefn.AbstractSlot(slotSig = SynValSig(ident = SynIdent(id, _))) ->
+                                addAt p id.idText md.Range
                             | SynMemberDefn.Interface(members = Some ims) -> members ims
                             | _ -> ()
 
@@ -2400,6 +2406,13 @@ let private declaredBindings (reached: string -> bool) (input: ParsedInput) : st
     | _ -> ()
 
     List.ofSeq acc
+
+/// The members a file declares in the scopes `reached` takes, for the CLI to tell a member selector that names nothing
+/// from one that names a member with nothing to mutate.
+let private declaredBindings (reached: string -> bool) (ft: FileText) (input: ParsedInput) : string list =
+    memberScopes ft input
+    |> List.filter (fun m -> reached m.Path)
+    |> List.map (fun m -> m.Name)
 
 /// How far an annotated name reaches: a pattern's name through the binding it is a parameter
 /// of, a value's through the binding that holds it, a record field's through the file.
@@ -2845,12 +2858,9 @@ let private collectExprsAndBindings
                     // Every binding is recorded, a tuple pattern (`let (f, g) = …`) too: its range bounds the
                     // member hash. Only a named one attributes MethodName, so an unnamed one gets "".
                     if s >= 0 && e > s then
-                        let name = bindingName b |> Option.defaultValue ""
-
                         bindings.Add
                             {
-                                Name = name
-                                Owner = name
+                                Name = bindingName b |> Option.defaultValue ""
                                 Start = s
                                 End = e
                             }
@@ -2871,19 +2881,13 @@ let private collectExprsAndBindings
                 // `member val P = e` is no SynBinding either, but it is a member: its range bounds the member
                 // hash of everything in its initializer, a local `let` in it too. Unnamed, so it attributes
                 // no MethodName.
-                | SynMemberDefn.AutoProperty(ident = id) ->
+                | SynMemberDefn.AutoProperty _ ->
                     let m = md.Range
                     let s = offsetAt ft m.StartLine m.StartColumn
                     let e = offsetAt ft m.EndLine m.EndColumn
 
                     if s >= 0 && e > s then
-                        bindings.Add
-                            {
-                                Name = ""
-                                Owner = id.idText
-                                Start = s
-                                End = e
-                            }
+                        bindings.Add { Name = ""; Start = s; End = e }
 
                     pushFields md
                 | _ -> pushFields md
@@ -3289,6 +3293,8 @@ type private FileScan =
         TypeScopes: Scope list
         AllBindings: Scope list
         Bindings: Scope list
+        /// The members the file declares, each owning the mutants inside it (`CatalogMutant.Owner`).
+        Members: MemberScope list
         Tokens: (int * int * int * int * string)[] option
         MemberHashes: Dictionary<int * int, string>
         GuardSpans: HashSet<int * int>
@@ -3401,11 +3407,11 @@ let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (c
                             |> Option.defaultValue "<module>"
                         Member = memberHash ft tokens memberHashes allBindings types s
                         Owner =
-                            allBindings
-                            |> List.filter (fun b -> b.Owner <> "" && s >= b.Start && s < b.End)
+                            cx.Members
+                            |> List.filter (fun b -> s >= b.Start && s < b.End)
                             |> List.sortByDescending (fun b -> b.End - b.Start)
                             |> List.tryHead
-                            |> Option.map (fun b -> if declType = "" then b.Owner else declType + "." + b.Owner)
+                            |> Option.map (fun b -> b.Name)
                             |> Option.toObj
                         Line = mFull.StartLine
                         Col = mFull.StartColumn
@@ -4596,6 +4602,7 @@ let private candidatesInFile
             Say = say
             TypeScopes = types
             AllBindings = allBindings
+            Members = memberScopes ft parsed
             Bindings = bindings
             Tokens = tokens
             MemberHashes = memberHashes
@@ -5658,10 +5665,12 @@ let private collectFiles
                 addProjectDecls decls parsed.ParseTree
 
                 if declareTypes then
-                    for scope in typeScopes (mkFileText text) parsed.ParseTree do
+                    let ft = mkFileText text
+
+                    for scope in typeScopes ft parsed.ParseTree do
                         declaredTypes.Add scope.Name
 
-                    declaredMembers.AddRange(declaredBindings typeMatches parsed.ParseTree)
+                    declaredMembers.AddRange(declaredBindings typeMatches ft parsed.ParseTree)
             else
                 typesComplete <- false
         with _ ->

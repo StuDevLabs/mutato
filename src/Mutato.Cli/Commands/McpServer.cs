@@ -853,6 +853,13 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
             return ToolResult.Error($"run {result.Id} stopped before running anything: {ended.SelectorMiss} "
                 + "Fix it and call start_run again.");
         }
+        // A run that ended otherwise before its baseline (a build error, a config the run refused) is this call's
+        // error too, not a run to wait for.
+        if (ended is { Phase: RunPhase.Failed or RunPhase.Cancelled })
+        {
+            return ToolResult.Error($"run {result.Id} {ended.Phase} before running anything: "
+                + $"{ended.Outcome ?? "see its log"} (log: {RunStore.LogPath(result.RunDir!)})");
+        }
 
         return Json(new StartRunResult
         {

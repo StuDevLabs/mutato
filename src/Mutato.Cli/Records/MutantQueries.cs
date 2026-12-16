@@ -299,7 +299,7 @@ internal static class MutantQueries
         }
         var source = hits[0].Status;
         var files = RecheckFiles(source.Files ?? string.Join(',', FilesFlags(source.Args)),
-            hits.Select(h => h.Mutant.File), repoDir);
+            hits.Select(h => (h.Mutant.File, h.Mutant.Line, h.Mutant.EndLine)), repoDir);
         var target = new RecheckTarget
         {
             OfRun = source.Id,
@@ -334,22 +334,27 @@ internal static class MutantQueries
         }, null);
     }
 
-    /// <summary>The <c>--files</c> a recheck of mutants in <paramref name="mutantFiles"/> (paths from
-    /// <paramref name="repoDir"/>) takes: each file by its path, narrowed to the line range of each entry of the run's
-    /// own <c>--files</c> (<paramref name="runFiles"/>, from its flags or its config) that matches it, so the recheck
-    /// keeps the run's selectors.</summary>
-    internal static string RecheckFiles(string? runFiles, IEnumerable<string> mutantFiles, string repoDir)
+    /// <summary>The <c>--files</c> a recheck of <paramref name="mutants"/> (their files by paths from
+    /// <paramref name="repoDir"/>, and their lines) takes: each file by its path, narrowed to the line range of each
+    /// entry of the run's own <c>--files</c> (<paramref name="runFiles"/>, from its flags or its config) that matches
+    /// it and holds one of them, so the recheck keeps the run's selectors. A range that holds none may run past the
+    /// file's end, which the run's guard allowed for another file the entry matched.</summary>
+    internal static string RecheckFiles(string? runFiles, IEnumerable<(string File, int Line, int EndLine)> mutants,
+        string repoDir)
     {
         var selectors = FileSelector.Split(runFiles);
         var entries = new List<string>();
-        foreach (var file in mutantFiles.Distinct(StringComparer.Ordinal))
+        foreach (var group in mutants.GroupBy(m => m.File, StringComparer.Ordinal))
         {
+            var file = group.Key;
             var full = Path.GetFullPath(file, repoDir);
             var matching = selectors.Where(s => s.Matches(full)).ToList();
+            var holding = matching.Where(s => s.HasRange && group.Any(m => m.Line <= s.To && m.EndLine >= s.From))
+                .ToList();
             // An entry without a range takes the whole file, and so does the recheck.
-            entries.AddRange(matching.Count == 0 || matching.Any(s => !s.HasRange)
+            entries.AddRange(matching.Count == 0 || matching.Any(s => !s.HasRange) || holding.Count == 0
                 ? [file]
-                : matching.Select(s => s.For(file)));
+                : holding.Select(s => s.For(file)));
         }
         return string.Join(',', entries.Distinct(StringComparer.Ordinal));
     }

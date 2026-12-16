@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Mutato.Cli.Scope;
@@ -55,8 +54,8 @@ internal static partial class MemberSelector
         {
             "#ctor" => ".ctor",
             "#cctor" => ".cctor",
-            "Item" when o.Kind == 'P' && o.Parameters is { Count: > 0 } => "this[]",
-            var m => WithoutBraces(m).Replace('#', '.').Replace("``", "`"),
+            _ when o.IsIndexer && o.MemberParts.Count == 1 => "this[]",
+            var m => Angled(WithoutBraces(m)).Replace('#', '.').Replace("``", "`"),
         };
         return $"{type}.{member}";
     }
@@ -91,7 +90,10 @@ internal static partial class MemberSelector
     /// <summary>A signature's member name as the parts an explicit implementation joins with <c>#</c>; a constructor's
     /// <c>#ctor</c> is one part.</summary>
     static string[] Parts(string name) =>
-        name.StartsWith('#') ? [name] : WithoutBraces(name).Split('#', StringSplitOptions.RemoveEmptyEntries);
+        name.StartsWith('#') ? [name] : Angled(WithoutBraces(name)).Split('#', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A compiler-made name as C# readers see it: <c>{Main}$</c> is <c>&lt;Main&gt;$</c>.</summary>
+    static string Angled(string name) => name.Replace('{', '<').Replace('}', '>');
 
     /// <summary>Does what follows the type in an entry name the owner's member: one name, or for an explicit
     /// interface implementation the interface as it is written (its namespace optional) and then the member?</summary>
@@ -128,9 +130,6 @@ internal static partial class MemberSelector
                 break;
             case "#cctor" or "cctor" or ".cctor":
                 names.Add("#cctor");
-                break;
-            case "this" or "this[]":
-                names.Add("Item");
                 break;
         }
         foreach (var prefix in (string[])["get_", "set_", "add_", "remove_"])
@@ -207,7 +206,10 @@ internal static partial class MemberSelector
                 }
             }
             var rest = Segments.Skip(o.Type.Count).SelectMany(s => Parts(s.Name)).ToList();
-            if (!NamesMember(Operators ?? Spellings(rest[^1]), rest, o))
+            // this[] is the indexer whatever its metadata name ([IndexerName]), and nothing else.
+            var indexer = Same(rest[^1], "this");
+            if (indexer && !o.IsIndexer
+                || !NamesMember(indexer ? [o.MemberParts[^1]] : Operators ?? Spellings(rest[^1]), rest, o))
             {
                 return false;
             }
@@ -267,12 +269,16 @@ internal static partial class MemberSelector
                 var lt = text.IndexOf('<');
                 if (lt > 0)
                 {
-                    arity = text[lt..].Count(c => c == ',') + 1;
+                    var arguments = text.EndsWith('>') ? text[(lt + 1)..^1] : text[(lt + 1)..];
+                    arity = SplitOutside(arguments, [','], '<', '>', '(', ')', '[', ']').Count();
                     text = text[..lt];
                 }
                 if (BacktickArity().Match(text) is { Success: true } tick)
                 {
-                    arity = int.Parse(tick.Groups[1].Value);
+                    if (!int.TryParse(tick.Groups[1].Value, out arity))
+                    {
+                        return null;
+                    }
                     text = text[..tick.Index];
                 }
                 segments.Add(new Segment(text, arity));
@@ -299,8 +305,8 @@ internal static partial class MemberSelector
             var parameters = inner.Trim().Length == 0
                 ? entry[close] == ']' ? null : []
                 : SplitOutside(inner, [','], '<', '>', '{', '}', '(', ')', '[', ']')
-                    .Select(TypeName.FromParameter).ToList();
-            return (entry[..open], parameters);
+                    .Select(p => TypeName.FromParameter(p)).ToList();
+            return (entry[..open].TrimEnd(), parameters);
         }
     }
 
@@ -321,11 +327,11 @@ internal static partial class MemberSelector
             var wanted = owner.Kind is 'P' or 'E' && Kind == 'M' ? AsAccessed() ?? this : this;
             return wanted.Kind == owner.Kind && Same(wanted.Name, owner.Name)
                 && (wanted.Parameters ?? []) is var want && (owner.Parameters ?? []) is var have
-                && want.Count == have.Count && want.Zip(have).All(p => p.First.Matches(p.Second))
+                && want.Count == have.Count && want.Zip(have).All(p => p.First.Matches(p.Second, strict: true))
                 && (wanted.Returns, owner.Returns) switch
                 {
                     (null, null) => true,
-                    ({ } a, { } b) => a.Matches(b),
+                    ({ } a, { } b) => a.Matches(b, strict: true),
                     _ => false,
                 };
         }
@@ -361,7 +367,7 @@ internal static partial class MemberSelector
             var tilde = text.IndexOf('~');
             if (tilde > 0)
             {
-                returns = TypeName.Parse(text[(tilde + 1)..]);
+                returns = TypeName.FromParameter(text[(tilde + 1)..], docId: true);
                 text = text[..tilde];
             }
             IReadOnlyList<TypeName>? parameters = null;
@@ -371,8 +377,8 @@ internal static partial class MemberSelector
                 var inner = text[(open + 1)..^1];
                 parameters = inner.Trim().Length == 0
                     ? []
-                    : SplitOutside(inner, [','], '{', '}', '<', '>', '[', ']', '(', ')').Select(TypeName.FromParameter)
-                        .ToList();
+                    : SplitOutside(inner, [','], '{', '}', '<', '>', '[', ']', '(', ')')
+                        .Select(p => TypeName.FromParameter(p, docId: true)).ToList();
                 text = text[..open];
             }
             return new DocId(kind, string.Concat(text.Where(c => !char.IsWhiteSpace(c))), parameters, returns);
@@ -386,6 +392,8 @@ internal static partial class MemberSelector
         IReadOnlyList<int> TypeArity, string MemberRaw, IReadOnlyList<string> MemberParts, int Arity,
         IReadOnlyList<TypeName>? Parameters)
     {
+        public bool IsIndexer => Kind == 'P' && Parameters is { Count: > 0 };
+
         public static Owner? Parse(string owner)
         {
             char? kind = null;
@@ -406,7 +414,8 @@ internal static partial class MemberSelector
                 var inner = owner[(open + 1)..^1];
                 parameters = inner.Length == 0
                     ? []
-                    : SplitOutside(inner, [','], '{', '}', '[', ']').Select(TypeName.Parse).ToList();
+                    : SplitOutside(inner, [','], '{', '}', '[', ']').Select(p => TypeName.FromParameter(p, docId: true))
+                        .ToList();
                 owner = owner[..open];
             }
             var dot = LastDotOutside(owner);
@@ -422,7 +431,7 @@ internal static partial class MemberSelector
                 arity = int.Parse(m.Groups[1].Value);
             }
             var bare = MethodArity().Replace(member, "");
-            var parts = WithoutBraces(bare).Split('#', StringSplitOptions.RemoveEmptyEntries)
+            var parts = Angled(WithoutBraces(bare)).Split('#', StringSplitOptions.RemoveEmptyEntries)
                 .Select(p => BacktickArity().Replace(p, "")).ToList();
             if (bare.StartsWith('#'))
             {
@@ -459,35 +468,45 @@ internal static partial class MemberSelector
 
     /// <summary>A parameter type, as a signature or a reader writes it, reduced to what both spell alike: the name's
     /// last segment with C# keywords as their runtime names, the name in full when it is written qualified, the type
-    /// arguments, those of the types it is nested in, and the array, pointer and by-ref marks. A reader's type stands
-    /// for a signature's type parameter (<c>`0</c>, <c>``0</c>) with the same marks.</summary>
+    /// arguments, those of the types it is nested in, and the array, pointer and by-ref marks, arrays in the order a
+    /// signature writes them. A reader's name that may be a type parameter stands for a signature's (<c>`0</c>,
+    /// <c>``0</c>) with the same marks.</summary>
     internal sealed record TypeName(string Name, string? Qualified, IReadOnlyList<TypeName> Arguments,
         IReadOnlyList<TypeName> Outer, string Marks, bool Nullable)
     {
         bool Any => Name.StartsWith('`');
 
-        public bool Matches(TypeName signature)
+        /// <summary>Is this type, as an entry writes it, the <paramref name="signature"/>'s? <paramref name="strict"/>
+        /// for an entry that is itself a signature, whose type parameters are written as the signature's.</summary>
+        public bool Matches(TypeName signature, bool strict = false)
         {
             if (Any || signature.Any)
             {
-                return signature.Any && Marks == signature.Marks && (!Any || Name == signature.Name);
+                return signature.Any && Marks == signature.Marks
+                    && (Any ? Name == signature.Name : !strict && MayBeTypeParameter);
             }
             if (Nullable)
             {
                 // int? is Nullable<int>; string? is string.
                 var plain = this with { Nullable = false };
                 return signature is { Name: "nullable", Arguments: [var inner] } && signature.Marks == Marks
-                    && (plain with { Marks = "" }).Matches(inner)
-                    || !ValueTypes.Contains(Name) && plain.Matches(signature);
+                    && (plain with { Marks = "" }).Matches(inner, strict)
+                    || !ValueTypes.Contains(Name) && plain.Matches(signature, strict);
             }
             return Same(Name, signature.Name) && Marks == signature.Marks
                 && (Qualified is null || signature.Qualified is null || EndsWithName(signature.Qualified, Qualified)
                     || EndsWithName(Qualified, signature.Qualified))
                 && (Outer.Count == 0 || Outer.Count == signature.Outer.Count
-                    && Outer.Zip(signature.Outer).All(p => p.First.Matches(p.Second)))
-                && (Arguments.Count == 0 && Name != "valuetuple" || Arguments.Count == signature.Arguments.Count
-                    && Arguments.Zip(signature.Arguments).All(p => p.First.Matches(p.Second)));
+                    && Outer.Zip(signature.Outer).All(p => p.First.Matches(p.Second, strict)))
+                && Arguments.Count == signature.Arguments.Count
+                && Arguments.Zip(signature.Arguments).All(p => p.First.Matches(p.Second, strict));
         }
+
+        /// <summary>Could a reader's name be a type parameter (<c>T</c>, <c>TKey</c>): simple, without type arguments,
+        /// and no built-in type?</summary>
+        bool MayBeTypeParameter =>
+            Qualified is null && Arguments.Count == 0 && Outer.Count == 0 && !ValueTypes.Contains(Name)
+            && Name is not ("string" or "object");
 
         /// <summary>Is <paramref name="name"/> <paramref name="tail"/>, or does it end with it after a dot?</summary>
         static bool EndsWithName(string name, string tail) =>
@@ -524,27 +543,22 @@ internal static partial class MemberSelector
 
         /// <summary>A parameter as C# declares it: modifiers, the type, and a name or default value after it, which
         /// are dropped.</summary>
-        public static TypeName FromParameter(string parameter)
+        /// <para><paramref name="docId"/> for a signature's, which writes an array of arrays inside out.</para>
+        public static TypeName FromParameter(string parameter, bool docId = false)
         {
             var text = parameter.Trim();
             var byRef = false;
             while (Modifier().Match(text) is { Success: true } m)
             {
-                byRef |= m.Groups[1].Value is "ref" or "out" or "in";
+                byRef |= m.Groups[1].Value.ToLowerInvariant() is "ref" or "out" or "in";
                 text = text[m.Length..];
             }
             var i = 0;
-            var type = Read(text, ref i);
+            var type = Read(text, ref i, docId);
             return byRef ? type with { Marks = type.Marks + "@" } : type;
         }
 
-        public static TypeName Parse(string text)
-        {
-            var i = 0;
-            return Read(text.Trim(), ref i);
-        }
-
-        static TypeName Read(string s, ref int i)
+        static TypeName Read(string s, ref int i, bool docId)
         {
             Skip(s, ref i);
             string name;
@@ -554,7 +568,7 @@ internal static partial class MemberSelector
             {
                 i++;
                 name = "valuetuple";
-                arguments.AddRange(List(s, ref i, ')'));
+                arguments.AddRange(List(s, ref i, ')', docId));
             }
             else
             {
@@ -563,12 +577,12 @@ internal static partial class MemberSelector
                     or '(' or ')' or ' '))
                 {
                     i++;
-                    // A nested type continues after its outer type's arguments: Outer{T}.Inner.
+                    // A nested type continues after its outer type's arguments: Outer{T}.Inner, Outer<T>+Inner.
                     if (i < s.Length && s[i] is '<' or '{' && Closing(s, i) is var end && end + 1 < s.Length
-                        && s[end + 1] == '.')
+                        && s[end + 1] is '.' or '+')
                     {
                         var j = i + 1;
-                        outer.AddRange(List(s, ref j, s[i] == '<' ? '>' : '}'));
+                        outer.AddRange(List(s, ref j, s[i] == '<' ? '>' : '}', docId));
                         i = end + 2;
                     }
                 }
@@ -577,10 +591,10 @@ internal static partial class MemberSelector
                 {
                     var close = s[i] == '<' ? '>' : '}';
                     i++;
-                    arguments.AddRange(List(s, ref i, close));
+                    arguments.AddRange(List(s, ref i, close, docId));
                 }
             }
-            var marks = new StringBuilder();
+            var marks = new List<string>();
             var nullable = false;
             while (i < s.Length)
             {
@@ -589,28 +603,51 @@ internal static partial class MemberSelector
                     case '[':
                         var end = s.IndexOf(']', i);
                         end = end < 0 ? s.Length - 1 : end;
-                        marks.Append('[').Append(',', s[i..end].Count(c => c == ',')).Append(']');
+                        marks.Add($"[{new string(',', s[i..end].Count(c => c == ','))}]");
                         i = end + 1;
                         continue;
                     case '*' or '@':
-                        marks.Append(s[i++]);
+                        marks.Add(s[i++].ToString());
                         continue;
+                    // int?[] is an array of Nullable<int>; int[]? an array that may be null.
                     case '?':
-                        nullable = true;
+                        nullable |= marks.Count == 0;
                         i++;
                         continue;
                 }
                 break;
             }
-            return new TypeName(Simple(name), Qualify(name), arguments, outer, marks.ToString(), nullable);
+            return new TypeName(Simple(name), Qualify(name), arguments, outer, string.Concat(
+                docId ? marks : InsideOut(marks)),
+                nullable);
         }
 
-        static IEnumerable<TypeName> List(string s, ref int i, char close)
+        /// <summary>A reader's array marks as a signature writes them: C# reads int[][,] as an array of int[,], which
+        /// a signature writes element first, Int32[0:,0:][].</summary>
+        static List<string> InsideOut(List<string> marks)
+        {
+            var result = new List<string>(marks.Count);
+            for (var k = 0; k < marks.Count;)
+            {
+                var run = marks.Skip(k).TakeWhile(m => m.StartsWith('[')).ToList();
+                if (run.Count == 0)
+                {
+                    result.Add(marks[k++]);
+                    continue;
+                }
+                run.Reverse();
+                result.AddRange(run);
+                k += run.Count;
+            }
+            return result;
+        }
+
+        static IEnumerable<TypeName> List(string s, ref int i, char close, bool docId)
         {
             var items = new List<TypeName>();
             while (i < s.Length)
             {
-                items.Add(Read(s, ref i));
+                items.Add(Read(s, ref i, docId));
                 Skip(s, ref i);
                 // A tuple element's name: (int count, string name).
                 while (i < s.Length && s[i] is not (',' or '>' or '}' or ')'))
@@ -662,6 +699,7 @@ internal static partial class MemberSelector
             {
                 return name;
             }
+            name = name.Replace('+', '.');
             var last = BacktickArity().Replace(name[(name.LastIndexOf('.') + 1)..], "").ToLowerInvariant();
             return Keywords.GetValueOrDefault(last, last);
         }
@@ -673,7 +711,7 @@ internal static partial class MemberSelector
             {
                 return null;
             }
-            var bare = WithoutBraces(TypeFilter.StripGenerics(name));
+            var bare = WithoutBraces(TypeFilter.StripGenerics(name)).Replace('+', '.');
             return bare.Contains('.')
                 ? string.Join('.', bare.Split('.').Select(p => BacktickArity().Replace(p, ""))).ToLowerInvariant()
                 : null;
@@ -686,6 +724,7 @@ internal static partial class MemberSelector
             ["short"] = "int16",
             ["ushort"] = "uint16",
             ["int"] = "int32",
+            ["dynamic"] = "object",
             ["uint"] = "uint32",
             ["long"] = "int64",
             ["ulong"] = "uint64",
@@ -738,9 +777,9 @@ internal static partial class MemberSelector
     [GeneratedRegex(@"``(\d+)")]
     private static partial Regex MethodArity();
 
-    [GeneratedRegex(@"\{[^{}]*\}")]
+    [GeneratedRegex(@"(?<=[\w`])\{[^{}]*\}")]
     private static partial Regex Braces();
 
-    [GeneratedRegex(@"^(ref|out|in|params|this|scoped|readonly)\s+")]
+    [GeneratedRegex(@"^(ref|out|in|params|this|scoped|readonly)\s+", RegexOptions.IgnoreCase)]
     private static partial Regex Modifier();
 }

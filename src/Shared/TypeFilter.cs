@@ -22,7 +22,8 @@ internal static partial class TypeFilter
             ? _ => true
             : t =>
             {
-                var b = Normalize(t);
+                // An extension block's members are its static class's: Ns.Host.extension(int) is reached as Ns.Host.
+                var b = ExtensionBlock().Replace(Normalize(t), "");
                 return filters.Any(f => Names(f, b) || f.StartsWith(b + ".", StringComparison.OrdinalIgnoreCase));
             };
     }
@@ -38,9 +39,11 @@ internal static partial class TypeFilter
         for (var i = 0; i <= s.Length; i++)
         {
             var c = i < s.Length ? s[i] : ',';
-            // An operator's < (Ns.T.<, operator <) opens nothing: a type argument list follows a name.
+            // An operator's < (Ns.T.<, operator <, operator<=) opens nothing: a type argument list follows a name.
             if (c is '(' or '[' or '{' || c == '<' && i > 0 && (char.IsLetterOrDigit(
-                    s[i - 1]) || s[i - 1] is '_' or '`'))
+                    s[i - 1]) || s[i - 1] is '_' or '`') && !s[..i].EndsWith(
+                    "operator",
+                    StringComparison.OrdinalIgnoreCase))
             {
                 depth++;
             }
@@ -118,6 +121,9 @@ internal static partial class TypeFilter
         }
         return sb.ToString();
     }
+
+    [GeneratedRegex(@"\.extension\(.*\)$")]
+    private static partial Regex ExtensionBlock();
 
     [GeneratedRegex(@"`+\d+")]
     private static partial Regex Arity();
