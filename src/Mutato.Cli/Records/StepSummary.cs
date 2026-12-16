@@ -6,17 +6,15 @@ using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Records;
 
-/// <summary>What a summary says the workflow could add to have the report linked from it.</summary>
-[Flags]
+/// <summary>What a summary says the workflow could add to have the report linked from it. Only the token for the
+/// pull request is suggested: the step that would let the report upload as an artifact of the run is more to ask, and
+/// one tip is enough.</summary>
 internal enum SummaryTip
 {
-    None = 0,
-
-    /// <summary>The step that hands mutato the token to upload the report as an artifact of the run.</summary>
-    Upload = 1,
+    None,
 
     /// <summary>The workflow's token in mutato's step, to publish the reports to the pull request.</summary>
-    PullRequest = 2,
+    PullRequest,
 }
 
 /// <summary>
@@ -28,9 +26,6 @@ internal enum SummaryTip
 internal static class StepSummary
 {
     public const long MaxBytes = 1024 * 1024;
-
-    /// <summary>Where the summary's tip sends a reader whose workflow doesn't let the report be uploaded.</summary>
-    public const string UploadDocsUrl = "https://mutato.dev/docs/ci/#the-report-as-an-artifact";
 
     /// <summary>Where the summary's tip sends a reader whose workflow doesn't let the run publish to the pull request.
     /// </summary>
@@ -125,19 +120,11 @@ internal static class StepSummary
             }
         }
 
-        if (tip.HasFlag(SummaryTip.PullRequest))
+        if (tip == SummaryTip.PullRequest)
         {
             md.AppendLine()
                 .Append(
                     $"> [!TIP]\n> Give mutato's step the workflow's token to have the reports published to the pull request's Artifacts tab and linked here: [how]({PullRequestDocsUrl}).")
-                .AppendLine();
-        }
-
-        if (tip.HasFlag(SummaryTip.Upload))
-        {
-            md.AppendLine()
-                .Append(
-                    $"> [!TIP]\n> Add one step to the workflow to have the HTML report uploaded as an artifact and linked here: [how]({UploadDocsUrl}).")
                 .AppendLine();
         }
 

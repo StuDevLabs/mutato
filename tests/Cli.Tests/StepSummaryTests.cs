@@ -165,26 +165,25 @@ public class StepSummaryTests
     }
 
     [Test]
-    public async Task The_uploaded_report_is_linked_and_otherwise_the_tip_says_how()
+    public async Task The_uploaded_report_is_linked_and_only_the_pull_request_gets_a_tip()
     {
         var o = Outcome((Sourced(1, "src/Calc.cs", 10), MutantStatus.Killed));
 
         var linked = Render(o, reportUrl: "https://github.com/acme/calc/actions/runs/42/artifacts/7");
         await Assert.That(linked).StartsWith(
             "### 🟢 Mutato: 100.0% — Calc.dll · [View report](https://github.com/acme/calc/actions/runs/42/artifacts/7)");
-        await Assert.That(linked).DoesNotContain(StepSummary.UploadDocsUrl);
-
-        await Assert.That(Render(o, tip: SummaryTip.Upload)).Contains($"[how]({StepSummary.UploadDocsUrl})");
+        await Assert.That(linked).DoesNotContain("[!TIP]");
+        // No report uploaded and no tip asked for: the summary doesn't suggest the step that would upload one.
+        await Assert.That(Render(o)).DoesNotContain("[!TIP]");
 
         var both = StepSummary.Render(o, Summary(o, null), "Calc.dll", null, Gh,
             "https://github.com/acme/calc/actions/runs/42/artifacts/7", SummaryTip.None, StepSummary.MaxBytes,
             pullRequestUrl: "https://github.com/acme/calc/pull/9/artifacts/1")!;
         await Assert.That(both).StartsWith(
             "### 🟢 Mutato: 100.0% — Calc.dll · [View report](https://github.com/acme/calc/actions/runs/42/artifacts/7) · [On the pull request](https://github.com/acme/calc/pull/9/artifacts/1)");
-        await Assert.That(Render(o, tip: SummaryTip.PullRequest)).Contains($"[how]({StepSummary.PullRequestDocsUrl})");
-        var bothTips = Render(o, tip: SummaryTip.PullRequest | SummaryTip.Upload);
-        await Assert.That(bothTips).Contains($"[how]({StepSummary.PullRequestDocsUrl})");
-        await Assert.That(bothTips).Contains($"[how]({StepSummary.UploadDocsUrl})");
+        var tip = Render(o, tip: SummaryTip.PullRequest);
+        await Assert.That(tip).Contains($"[how]({StepSummary.PullRequestDocsUrl})");
+        await Assert.That(tip.Split("[!TIP]")).HasCount().EqualTo(2);
     }
 
     [Test]

@@ -173,7 +173,9 @@ from the summary's heading. The artifact is the HTML file itself, not a zip, so
 the link opens the report in the browser. It is the step TUnit's docs give for
 its own report, so a workflow that already has it for TUnit needs nothing more.
 
-Without that step, the summary says how to add it. To keep the step but not upload, set `MUTATO_NO_ARTIFACT_UPLOAD=1`.
+Without that step, the summary has no link to the report unless the run
+published it to the pull request. To keep the step but not upload, set
+`MUTATO_NO_ARTIFACT_UPLOAD=1`.
 Or upload the report yourself:
 
 ```yaml
