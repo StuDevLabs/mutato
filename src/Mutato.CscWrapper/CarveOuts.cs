@@ -46,7 +46,7 @@ static class CarveOuts
 {
     // ILogger message-emitting methods, matched by NAME on a member-access receiver (`.` or
     // `?.`), the rule the String carve-out has used since it shipped: `LoggerExtensions` methods and
-    // `[LoggerMessage]`-generated partials share no containing type to key on. Removing the
+    // a user's own `Log*` helpers share no containing type to key on. Removing the
     // call is only carved when the receiver IS an ILogger, though: a user's own `audit.Log(x)`
     // is a side effect a test can read back, and loses nothing but its message mutants.
     internal static readonly HashSet<string> LogMethods = new(StringComparer.Ordinal)
@@ -110,6 +110,11 @@ static class CarveOuts
                     return Carve.Invariant;
                 }
 
+                if (IsLoggerMessage(m))
+                {
+                    return Carve.Call;
+                }
+
                 var name = inv.Expression switch
                 {
                     MemberAccessExpressionSyntax ma => ma.Name.Identifier.ValueText,
@@ -153,6 +158,13 @@ static class CarveOuts
 
         return conditional;
     }
+
+    // A `[LoggerMessage]` method: the logging source generator writes its body, which only logs. Keyed
+    // on the attribute of the resolved method, as the method can have any name and be declared static,
+    // as an extension or on an instance.
+    private static bool IsLoggerMessage(IMethodSymbol? m) =>
+        (m?.ReducedFrom ?? m)?.OriginalDefinition.GetAttributes().Any(a =>
+            a.AttributeClass?.ToDisplayString() == "Microsoft.Extensions.Logging.LoggerMessageAttribute") == true;
 
     // A call to the disposal pattern: `Dispose()` or the protected `Dispose(bool)` on a type that
     // is or implements IDisposable (`base.Dispose(disposing)` included), or `DisposeAsync()` on an

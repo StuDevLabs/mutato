@@ -22,8 +22,8 @@ public class GeneratedPartialsTests
         // Send: a + b, total * 2. Phantom CS8795s would have reverted the file to zero.
         await Assert.That(rows.Count(m => m.Mutato == "Arithmetic") >= 2).IsTrue().Because(
             "expected >= 2 Arithmetic mutants in the [LoggerMessage] file, got:\n" + string.Join("\n", rows));
-        // The LogSent(total) call statement (the generated partial's own invocation).
-        await Assert.That(rows).Contains(m => m.Mutato == "BlockRemoval");
+        // The LogSent(total) call statement only logs, so the [LoggerMessage] carve leaves it in place.
+        await Assert.That(rows).DoesNotContain(m => m.Mutato == "BlockRemoval");
         // IsLowerWord: s.Length > 0 && Lower().IsMatch(s) beside the [GeneratedRegex].
         await Assert.That(rows).Contains(m => m.Mutato == "Comparison");
         await Assert.That(rows).Contains(m => m.Mutato == "Logical");

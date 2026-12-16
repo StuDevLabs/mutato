@@ -68,6 +68,9 @@ public class ParityTests
         ("C# behaviour: disposal calls are invariants",
             "C# carves `Dispose()`, `Dispose(bool)` and `DisposeAsync()` on a type that is or implements "
             + "IDisposable / IAsyncDisposable; not ported to F#, whose idiom is `use`"),
+        ("C# behaviour: [LoggerMessage] calls are carved",
+            "C# carves a call whose resolved method carries `[LoggerMessage]`, like an ILogger `Log*` call; the "
+            + "logging source generator is C#-only, and untyped F# sees no attributes on a callee declared elsewhere"),
     ];
 
     [Test]
