@@ -22,6 +22,44 @@ internal static class TestHostEnv
         "TUNIT_SHARED_PARALLEL_BUDGET",
     ];
 
+    /// <summary>Where a GitHub Actions step writes its job summary, and what it needs to upload an artifact: mutato's
+    /// own, which a test framework would otherwise write to once per mutant.</summary>
+    public static readonly string[] JobOutputVariables = [
+        "GITHUB_STEP_SUMMARY",
+        "ACTIONS_RUNTIME_TOKEN",
+        "ACTIONS_RESULTS_URL"
+    ];
+
+    /// <summary>The names CI systems give the credentials they issue a job (some always, some once the workflow or
+    /// project enables them): each can act as the repository or its pipeline (GitHub's OIDC token can sign in to a cloud
+    /// the repository trusts). A test has no use for them, and the code it runs here is mutated. They are removed
+    /// whoever set them.</summary>
+    public static readonly string[] CiCredentialVariables =
+    [
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+        "ACTIONS_ID_TOKEN_REQUEST_URL",
+        "SYSTEM_ACCESSTOKEN",
+        "CI_JOB_TOKEN",
+        "CI_JOB_JWT",
+        "CI_JOB_JWT_V2",
+        "CI_REPOSITORY_URL",
+        "CI_REGISTRY_PASSWORD",
+        "CI_DEPENDENCY_PROXY_PASSWORD",
+        "CI_DEPLOY_PASSWORD",
+        "CI_BUILD_TOKEN",
+        "CI_BUILD_REPO",
+        "BITBUCKET_STEP_OAUTH_ACCESS_TOKEN",
+        "BITBUCKET_OAUTH_TOKEN",
+        "BITBUCKET_STEP_OIDC_TOKEN",
+        "BITBUCKET_PACKAGES_TOKEN",
+        "CIRCLE_OIDC_TOKEN",
+        "CIRCLE_OIDC_TOKEN_V2",
+        "CIRCLE_OIDC_TOKEN_V3",
+        "BUILDKITE_AGENT_ACCESS_TOKEN",
+    ];
+
     public static void Scrub(ProcessStartInfo psi)
     {
         // Verify-based snapshot tests pop a diff tool and write the clipboard on failure.
@@ -45,15 +83,18 @@ internal static class TestHostEnv
         // is on by default) APPEND a results section to $GITHUB_STEP_SUMMARY at end of run, so a
         // mutation run posts one section per mutant — and every KILLED mutant, i.e. the outcome
         // we want, renders as a red "❌ <suite> — 1 failed". The job passes and its summary reads
-        // like a failure. Drop the sink: the run's own report is mutato's summary.
-        psi.Environment.Remove("GITHUB_STEP_SUMMARY");
-        // The token a workflow exports so mutato can upload its report would let a framework upload one per mutant.
-        psi.Environment.Remove("ACTIONS_RUNTIME_TOKEN");
-        psi.Environment.Remove("ACTIONS_RESULTS_URL");
-        // The token a workflow hands mutato's step to publish to the pull request can write to the repository: the
-        // code under test, mutated or not, has no use for it.
-        psi.Environment.Remove("GITHUB_TOKEN");
-        psi.Environment.Remove("GH_TOKEN");
+        // like a failure. Drop the sink: the run's own report is mutato's summary. The token a workflow exports so
+        // mutato can upload its report would let a framework upload one per mutant.
+        foreach (var name in JobOutputVariables)
+        {
+            psi.Environment.Remove(name);
+        }
+        // The token a workflow hands mutato's step to publish to the pull request can write to the repository, and the
+        // other credentials a CI system hands a job act as the repository or pipeline too.
+        foreach (var name in CiCredentialVariables)
+        {
+            psi.Environment.Remove(name);
+        }
 
         // The same misread, one layer down. TUnit writes a JSON sidecar next to its HTML report
         // and — when pointed at a directory shared by sibling test processes — merges every

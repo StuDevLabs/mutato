@@ -182,20 +182,6 @@ internal readonly record struct AloneRescoreTally(int Held, int NoTest, int Surv
     internal string Row =>
         Kinds + BesideLanes("beside other lanes, where a busy machine or a neighbour's mutant can end a run")
         + $"; {ReadAgain}{Outcome}";
-
-    /// <summary>The HTML report's trust note.</summary>
-    internal string Note =>
-        $"{Held:N0} warm run(s) ended in a way a busy machine or a neighbour's mutant can cause: {Kinds}"
-        + BesideLanes("while other lanes ran") + ". "
-        + (NoTest < Held
-            ? "A suite whose tests start or call databases or containers, wait on a machine-wide lock, or share cores "
-                + "with a mutant that spins does this when several lanes run them at once. "
-            : "")
-        + (AllRead
-            ? "None was scored from that run: each was run again on one lane once nothing else ran, and its verdict "
-                + $"comes from there: {Outcome}."
-            : $"{Read:N0} of them were run again on one lane once nothing else ran, and their verdict comes from there: "
-                + $"{Outcome}.");
 }
 
 /// <summary>The alone re-score's run of reads that confirmed the kill the sweep read: hung again, killed by

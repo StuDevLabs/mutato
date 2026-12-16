@@ -45,6 +45,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0 # --since needs the base branch's history
+          persist-credentials: false # keep the token out of git config, where tests could read it
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -100,7 +101,16 @@ The run needs two things from the workflow:
 
 Set the token on mutato's step rather than the whole job, so other steps don't
 see it. Mutato doesn't pass it on to the test processes it starts; the build
-sees it, as it sees every variable of the step.
+sees it, as it sees every variable of the step. Nor do the test processes get
+the other credentials a CI system hands a job: GitHub's OIDC request token
+(`ACTIONS_ID_TOKEN_REQUEST_TOKEN`), Azure Pipelines' `SYSTEM_ACCESSTOKEN`,
+GitLab's `CI_JOB_TOKEN` (and the repository URL and registry passwords that
+carry it), and the like. Those names are removed even if your workflow sets
+them itself; secrets under any other name are passed on as usual, since your
+tests may need them. Mutato can't reach a
+credential kept outside the environment, though: by default `actions/checkout`
+stores the token in the repository's git config, which is why the example
+sets `persist-credentials: false`.
 
 When the job is on a pull request but the step has no token, the summary says
 how to add it. A pull request from a fork is the exception: GitHub gives its
