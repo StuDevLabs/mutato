@@ -42,6 +42,63 @@ public class TestHostEnvTests
     }
 
     [Test]
+    [Arguments("GITHUB_TOKEN")]
+    [Arguments("GH_TOKEN")]
+    [Arguments("ACTIONS_ID_TOKEN_REQUEST_TOKEN")]
+    [Arguments("ACTIONS_ID_TOKEN_REQUEST_URL")]
+    [Arguments("SYSTEM_ACCESSTOKEN")]
+    [Arguments("CI_JOB_TOKEN")]
+    [Arguments("CI_JOB_JWT")]
+    [Arguments("CI_JOB_JWT_V2")]
+    [Arguments("CI_REPOSITORY_URL")]
+    [Arguments("CI_REGISTRY_PASSWORD")]
+    [Arguments("CI_DEPENDENCY_PROXY_PASSWORD")]
+    [Arguments("CI_DEPLOY_PASSWORD")]
+    [Arguments("CI_BUILD_TOKEN")]
+    [Arguments("CI_BUILD_REPO")]
+    [Arguments("BITBUCKET_STEP_OAUTH_ACCESS_TOKEN")]
+    [Arguments("BITBUCKET_OAUTH_TOKEN")]
+    [Arguments("BITBUCKET_STEP_OIDC_TOKEN")]
+    [Arguments("BITBUCKET_PACKAGES_TOKEN")]
+    [Arguments("CIRCLE_OIDC_TOKEN")]
+    [Arguments("CIRCLE_OIDC_TOKEN_V2")]
+    [Arguments("CIRCLE_OIDC_TOKEN_V3")]
+    [Arguments("BUILDKITE_AGENT_ACCESS_TOKEN")]
+    public async Task A_test_host_does_not_inherit_a_credential_CI_hands_the_job(string name)
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        psi.Environment[name] = "secret";
+        TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment.ContainsKey(name)).IsFalse();
+    }
+
+    [Test]
+    public async Task The_server_mode_probe_launches_the_test_app_without_CI_credentials()
+    {
+        var env = ServerModeProbe.Options(TimeSpan.FromSeconds(5)).EnvironmentVariables;
+        foreach (var name in new[]
+        {
+            "GITHUB_TOKEN",
+            "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+            "ACTIONS_RUNTIME_TOKEN",
+            "ACTIONS_RESULTS_URL",
+            "GITHUB_STEP_SUMMARY"
+        })
+        {
+            await Assert.That(env.TryGetValue(name, out var value) && value is null).IsTrue().Because(name);
+        }
+    }
+
+    [Test]
+    public async Task A_secret_the_workflow_sets_itself_reaches_the_test_host()
+    {
+        var psi = new ProcessStartInfo("dotnet");
+        psi.Environment["MY_APP_SECRET"] = "kept";
+        TestHostEnv.Scrub(psi);
+        await Assert.That(psi.Environment["MY_APP_SECRET"]).IsEqualTo("kept");
+    }
+
+    [Test]
     [Arguments("DOTNET_TieredPGO")]
     [Arguments("COMPlus_TieredPGO")]
     public async Task A_tiered_PGO_setting_the_user_made_is_kept(string name)
