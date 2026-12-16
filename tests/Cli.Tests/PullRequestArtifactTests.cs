@@ -212,4 +212,50 @@ public class PullRequestArtifactTests
         await Assert.That(GitHubActionsRun.PullRequestOf(broken)).IsNull();
         await Assert.That(GitHubActionsRun.PullRequestOf(Path.Combine(dir, "missing.json"))).IsNull();
     }
+
+    [Test]
+    [Arguments("""{"full_name":"slang25/Polly","fork":true}""", true)]
+    [Arguments("""{"full_name":"App-vNext/Polly","fork":false}""", false)]
+    [Arguments("""{"full_name":"app-vnext/polly","fork":false}""", false)]
+    [Arguments("null", true)]
+    public async Task A_head_in_another_repository_is_a_fork(string headRepo, bool fork)
+    {
+        var path = Path.Combine(dir, "pr.json");
+        File.WriteAllText(path, $$"""
+            {"pull_request":{"number":7,
+              "head":{"sha":"{{HeadSha}}","repo":{{headRepo}} },
+              "base":{"sha":"base","repo":{"full_name":"App-vNext/Polly","fork":false} } } }
+            """);
+
+        await Assert.That(GitHubActionsRun.PullRequestOf(path)).IsEqualTo(new PullRequestRef(7, HeadSha, fork));
+    }
+
+    [Test]
+    public async Task A_branch_of_a_fork_into_the_fork_itself_is_no_fork_pull_request()
+    {
+        // The repository is a fork, so both ends say fork: true; the pull request is still within one repository.
+        var path = Path.Combine(dir, "pr.json");
+        File.WriteAllText(path, $$"""
+            {"pull_request":{"number":7,
+              "head":{"sha":"{{HeadSha}}","repo":{"full_name":"slang25/Polly","fork":true} },
+              "base":{"sha":"base","repo":{"full_name":"slang25/Polly","fork":true} } } }
+            """);
+
+        await Assert.That(GitHubActionsRun.PullRequestOf(path)!.FromFork).IsFalse();
+    }
+
+    [Test]
+    public async Task A_fork_pull_request_neither_publishes_nor_asks_for_the_token()
+    {
+        // GitHub hands a fork's pull_request run a read-only token by default, so mutato never publishes there, and a
+        // tip to add the token would ask for something that doesn't help.
+        var fork = Gh with { PullRequest = new PullRequestRef(7, HeadSha, FromFork: true), EventName = "pull_request" };
+        await Assert.That(fork.PublishesToPullRequest).IsFalse();
+        await Assert.That((fork with { Token = null }).CouldPublishToPullRequest).IsFalse();
+
+        // pull_request_target runs with the base repository's token: a fork's pull request can be published to.
+        var target = fork with { EventName = "pull_request_target" };
+        await Assert.That(target.PublishesToPullRequest).IsTrue();
+        await Assert.That((target with { Token = null }).CouldPublishToPullRequest).IsTrue();
+    }
 }

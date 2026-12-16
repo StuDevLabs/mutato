@@ -28,8 +28,12 @@ resolve against the folder holding `.mutato/`.
 ```
 
 `filter` is a type or namespace prefix to mutate and `timeout` is the per-mutant
-timeout in seconds (at least 2). `thresholds` colour the score in the run summary, and
-`break` also gates the exit code (see [Exit codes](#exit-codes) below;
+timeout in seconds (at least 2). `thresholds` colour the score in the run summary, the
+HTML report and the GitHub job summary: green at or above `high`, red below `break`,
+and amber in between. With `break` alone, a score that clears it is green, and
+when `break` is above `high` (say `--threshold-break` raises it), `high` counts
+as `break`, so a score that fails the run is never green. `break`
+also gates the exit code (see [Exit codes](#exit-codes) below;
 `--threshold-break <n>` overrides it). Mutants with no covering test count as
 survived in the mutation score (matching Stryker), and when more than 10% of
 mutants have no covering test the summary names the files they are in. Unknown

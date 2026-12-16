@@ -103,10 +103,15 @@ see it. Mutato doesn't pass it on to the test processes it starts; the build
 sees it, as it sees every variable of the step.
 
 When the job is on a pull request but the step has no token, the summary says
-how to add it. GitHub gives a workflow run for a pull request from a fork a
-token that can't write to it: the publish is refused, mutato says so in its
-output, and the summary links the report uploaded to the run instead, if there
-is one. GitHub Enterprise Server has no pull request artifacts. Set
+how to add it. A pull request from a fork is the exception: GitHub gives its
+`pull_request` runs a read-only token by default, so mutato never publishes
+there (even where a private repository sends write tokens to fork workflows),
+doesn't suggest the token, and the summary links the report uploaded to the run,
+if there is one.
+A `pull_request_target` run has the base repository's token, so it publishes
+as any other. Don't use it to test a fork's code: checking out and building the
+pull request's head there hands that token to the fork's code. A pull request is from a fork when its head is in another
+repository than its base. GitHub Enterprise Server has no pull request artifacts. Set
 `MUTATO_NO_PR_ARTIFACTS=1` to keep the token in the step but not publish.
 
 ### The job summary
@@ -170,7 +175,9 @@ from the summary's heading. The artifact is the HTML file itself, not a zip, so
 the link opens the report in the browser. It is the step TUnit's docs give for
 its own report, so a workflow that already has it for TUnit needs nothing more.
 
-Without that step, the summary says how to add it. To keep the step but not upload, set `MUTATO_NO_ARTIFACT_UPLOAD=1`.
+Without that step, the summary has no link to the report unless the run
+published it to the pull request. To keep the step but not upload, set
+`MUTATO_NO_ARTIFACT_UPLOAD=1`.
 Or upload the report yourself:
 
 ```yaml
