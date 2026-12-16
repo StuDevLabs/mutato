@@ -67,6 +67,33 @@ public class FileScopeTests
     }
 
     [Test]
+    public async Task Every_source_and_type_is_declared_whatever_the_scope_leaves()
+    {
+        // The record the CLI checks each selector against: a file --files leaves out, and a type --filter leaves out,
+        // are still named, so a selector naming them is an empty scope rather than a miss.
+        var r = Snippets.Collect(Main, typeFilter: "Probe.Main", fileGlobs: "Snippet.fs",
+            extraSources: [(ExtraName, Extra)]);
+
+        var declared = DeclaredCode.Read(Path.Combine(r.Dir, "catalog.json")) ?? throw new InvalidOperationException(
+            r.Dump());
+        await Assert.That(declared.Files.Select(Path.GetFileName).Order().SequenceEqual([ExtraName, "Snippet.fs"]))
+            .IsTrue().Because(string.Join(", ", declared.Files));
+        await Assert.That(declared.Types!.Order().SequenceEqual(["Probe.Extra", "Probe.Main"])).IsTrue()
+            .Because(string.Join(", ", declared.Types!));
+    }
+
+    [Test]
+    public async Task Without_a_filter_no_types_are_declared()
+    {
+        var r = Snippets.Collect(Main, extraSources: [(ExtraName, Extra)]);
+
+        var declared = DeclaredCode.Read(Path.Combine(r.Dir, "catalog.json")) ?? throw new InvalidOperationException(
+            r.Dump());
+        await Assert.That(declared.Types).IsNull();
+        await Assert.That(declared.Files).Count().IsEqualTo(2);
+    }
+
+    [Test]
     public async Task Exclude_files_leaves_the_matching_file_out_and_counts_it()
     {
         var r = Snippets.Collect(Main, excludeFileGlobs: "Extra*.fs", extraSources: [(ExtraName, Extra)]);

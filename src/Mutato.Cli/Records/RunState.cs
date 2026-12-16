@@ -131,6 +131,12 @@ internal sealed record RunStatus
     {
         get; init;
     }
+    /// <summary>The selectors that named nothing, with what each might have meant, when the run stopped for them
+    /// (<see cref="RunProblem.SelectorMiss"/>).</summary>
+    public string? SelectorMiss
+    {
+        get; init;
+    }
     /// <summary>Why the run ended with nothing to mutate, when it did: "no .cs changes since main
     /// (merge-base 1a2b3c4d5e6f)". The outcome carries it, since the log is the only other place that says.</summary>
     public string? NothingToMutate
@@ -220,6 +226,8 @@ internal static class RunProblem
     /// <summary>A green baseline that reached no mutant.</summary>
     public const string BaselineReachedNothing = "baseline-reached-nothing";
     public const string Refused = "refused";
+    /// <summary>A <c>--filter</c> or <c>--files</c> entry named nothing in the run's code (ADR 0005).</summary>
+    public const string SelectorMiss = "selector-miss";
 }
 
 /// <summary>Who holds the one-run-per-clone lock: written beside it by the holder.</summary>

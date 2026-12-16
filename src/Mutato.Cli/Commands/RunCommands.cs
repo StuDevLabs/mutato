@@ -152,7 +152,7 @@ internal static class RunCommands
         };
         var files = new Option<string[]>("--files")
         {
-            Description = "only mutants in source files matching these globs (repeatable or comma-separated; the --files rule)"
+            Description = "only mutants in source files matching these globs, each with an optional line range (repeatable or comma-separated; the --files rule, e.g. \"Parser.cs:400-420\")"
         };
         var group = new Option<string?>("--group")
         { Description = "one group only: survived, untrusted or noCoverage (default: a page of each)" };

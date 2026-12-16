@@ -103,7 +103,7 @@ internal sealed partial record RunPlan(
         OnlyAssembly = onlyAssembly,
         OnlyTargetFramework = onlyTargetFramework,
         TypeFilter = Filter,
-        FileGlobs = Files,
+        FileGlobs = FileSelector.Globs(Files),
         ExcludeFileGlobs = ExcludeFiles,
         SinceFiles = SinceScope?.ChangedFiles,
         NumericLiterals = NumericLiterals,

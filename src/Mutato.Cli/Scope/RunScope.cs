@@ -21,6 +21,15 @@ internal static class RunScope
     {
         stop = null;
         disabled = [];
+        CheckSelectors(plan, builds);
+        var built = catalog.Count;
+        var files = FileSelector.Split(plan.Files);
+        if (files.Any(f => f.HasRange))
+        {
+            catalog = catalog.Where(m => m.Source is null
+                || FileSelector.InScope(files, m.Source.File, m.Source.StartLine, m.Source.EndLine)).ToList();
+            SetupLog.Line($"  --files {plan.Files}: {catalog.Count} of {built} mutants on the lines named");
+        }
         // --since line filter: csc-mutato already skipped unchanged FILES (via
         // MUTATO_SINCE_FILES; fsc-mutato doesn't read it and instruments the whole
         // project — this filter is what keeps --since CORRECT there, at the cost of
@@ -40,11 +49,19 @@ internal static class RunScope
                 disabled = catalog;
                 // What the build left out explains an empty run only when the build itself had nothing; mutants the
                 // changed lines miss are not its doing.
+                // The selectors named code (CheckSelectors): it is the change that left none of it.
+                var named = (plan.Filter, plan.Files) switch
+                {
+                    (null, null) => "",
+                    ({ } f, null) => $"{f} matched, but has ",
+                    (null, { } g) => $"{g} matched, but has ",
+                    ({ } f, { } g) => $"{f} in {g} matched, but has ",
+                };
                 stop = SinceNothingToMutate(plan,
-                    catalog.Count == 0 ? "no mutants in the changed lines"
-                        : "only mutants disabled by comments in the changed lines",
+                    catalog.Count == 0 ? $"{named}no mutants in the changed lines"
+                        : $"{named}only mutants disabled by comments in the changed lines",
                     GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, sinceScope.ChangedFiles),
-                    total == 0 ? Excluded(builds) : null, disabled);
+                    built == 0 ? Excluded(builds) : null, disabled);
                 return [];
             }
         }
@@ -61,10 +78,45 @@ internal static class RunScope
             stop = NothingToMutate(plan,
                 NothingToMutateWhy(GeneratedInScope(GeneratedSkips(builds), plan.Files, plan.ExcludeFiles, null),
                     plan.ScopeLabel(),
-                    Excluded(builds)),
+                    built == 0 ? Excluded(builds) : null),
                 disabled);
         }
         return catalog;
+    }
+
+    /// <summary>Stops the run, before the baseline, when a selector names nothing in the code its targets declare
+    /// (<see cref="SelectorGuard"/>). A target whose compile left no record of what it declares can't be checked
+    /// against, and a selector may name its code, so then nothing is checked.</summary>
+    private static void CheckSelectors(RunPlan plan, IReadOnlyList<BuildOutput> builds)
+    {
+        if (plan.Filter is null && plan.Files is null)
+        {
+            return;
+        }
+        var targets = builds.SelectMany(b => b.Parts)
+            .GroupBy(p => p.Project, PathCanon.Comparer)
+            .Select(g => (Project: g.Key, Declared: g.Select(p => p.Declared).FirstOrDefault(d => d is not null)))
+            .ToList();
+        if (targets.Any(t => t.Declared is null))
+        {
+            return;
+        }
+        var origin = new SelectorGuard.Origin(
+            plan.Config.Filter is { } configFilter && plan.Filter == configFilter,
+            plan.Config.Files is { Length: > 0 } configFiles && plan.Files == string.Join(',', configFiles));
+        var misses = SelectorGuard.Misses(plan.Filter, plan.Files,
+            [
+                .. targets.Select(
+                    t => new SelectorGuard.Declared(Path.GetFileNameWithoutExtension(t.Project), t.Declared!))
+            ],
+            origin);
+        if (misses.Count == 0)
+        {
+            return;
+        }
+        RunReporter.Current?.SelectorMiss(string.Join(" ", misses));
+        throw ExitException.Refused(misses.Select(m => $"mutato: {m}")
+            .Append("  A selector that names nothing stops the run, so it can't pass for code that was checked."));
     }
 
     /// <summary>--since found nothing to run: report the empty scope as a pass (exit 0).
@@ -104,7 +156,7 @@ internal static class RunScope
     internal static int GeneratedInScope(IReadOnlyList<GeneratedSkip> skipped, string? files, string? excludeFiles,
         IReadOnlyCollection<string>? changed)
     {
-        var include = FileGlob.Split(files);
+        var include = FileSelector.Split(files).Select(s => s.Glob).ToArray();
         var exclude = FileGlob.Split(excludeFiles);
         var changedSet = changed is null ? null : new HashSet<string>(changed, PathCanon.Comparer);
         return skipped.SelectMany(s => s.Files)

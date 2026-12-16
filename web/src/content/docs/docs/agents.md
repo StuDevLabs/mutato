@@ -23,7 +23,7 @@ On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
 | Tool | What it does | CLI |
 | --- | --- | --- |
 | `describe_setup` | What a run would use (targets, test projects, config), and any run in progress. Nothing is built. | `mutato setup --json` |
-| `start_run` | Starts a detached run and returns its id at once. Scope: `since`, `files`, `filter`, or `scope: "all"`; with none, the working tree's changes against the default branch. `excludeFiles` leaves files out without changing the scope. | `mutato run --detach` |
+| `start_run` | Starts a detached run and returns its id. Scope: `since`, `files` (globs, each optionally with a line range: `src/Parser.cs:120-180`), `filter`, or `scope: "all"`; with none, the working tree's changes against the default branch. With `files` or `filter` it waits for the build to check each entry, and returns one that names nothing as its error, with the nearest names. `excludeFiles` leaves files out without changing the scope. | `mutato run --detach` |
 | `run_status` | Phase, progress, time left, and the outcome in words. `waitSeconds` (up to 50) waits for the run to end. | `mutato status --wait` |
 | `list_survivors` | The survivors, a page at a time, in three groups. | `mutato survivors --json` |
 | `get_mutant` | One mutant in full: the diff with context, the verdict and why, the covering tests with their baselines. | `mutato mutant <handle> --json` |
@@ -52,6 +52,12 @@ With no `--since`, `--files` or `--filter`, on the command line or in
 against the default branch** (`origin/HEAD`, else `origin/main`, `origin/master`,
 `main` or `master`), uncommitted edits included. So nobody starts a two-hour
 whole-repo run by accident. `--all` widens it to the whole repo.
+
+To look at less than the change, or at code that hasn't changed, name it:
+`--files "src/Parser.cs:120-180"` takes the mutants on those lines, `--filter
+MyLib.Parsing.Lexer` a type (see [Scope a run](/docs/configuration/#scope-a-run)).
+An entry that names nothing stops the run with the nearest names, so a typo never
+reads as code with no survivors.
 
 **One run at a time per clone.** Every worktree of a clone shares the lock, as
 they share the [run history](/docs/configuration/#run-history). A second start is

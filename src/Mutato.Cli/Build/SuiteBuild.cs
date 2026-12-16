@@ -172,7 +172,7 @@ internal static class SuiteBuild
 
         return new BuildOutput(tests,
             targets.Select((t, k) => new BuiltPart(t.Project, t.TargetFileName, catalogs[k], t.LoadedIn(testDir),
-                t.Recovery, t.Generated)).ToList());
+                t.Recovery, t.Generated, t.Declared)).ToList());
     }
 
     /// <summary>What a single-pass target's framework read also reads, for a single-framework target to use in place of
@@ -267,6 +267,11 @@ internal static class SuiteBuild
         {
             get; private set;
         } = new([], 0);
+        /// <summary>What the compile declared, once <see cref="Finish"/> has read it.</summary>
+        public DeclaredCode? Declared
+        {
+            get; private set;
+        }
         public bool UpToDate
         {
             get; private set;
@@ -410,6 +415,7 @@ internal static class SuiteBuild
                 return null;
             }
             Generated = BuildTooling.ReportSkippedSources(catFile, TargetFileName, Cache.Persisted);
+            Declared = BuildTooling.ReadDeclared(catFile, Cache.Persisted);
             Recovery = BuildTooling.ReportRecovery(catFile, Cache.Persisted, said, (Project, Tf));
             if (Recovery is { Bailed: true } bailed)
             {
@@ -722,6 +728,6 @@ internal static class SuiteBuild
         }
         return new BuildOutput(tests,
             [new BuiltPart(plan.Project, targetFileName, instrumented.Catalog, target, instrumented.Recovery,
-                instrumented.Generated)]);
+                instrumented.Generated, instrumented.Declared)]);
     }
 }

@@ -12,22 +12,31 @@ internal static class TypeFilter
 {
     public static Func<string, bool> For(string? csv)
     {
-        var filters = (csv ?? "")
-            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(StripGenerics).ToArray();
+        var filters = Split(csv).Select(StripGenerics).ToArray();
         return filters.Length == 0
             ? _ => true
             : t =>
             {
                 var b = StripGenerics(t);
-                return filters.Any(f => b == f || b.StartsWith(f + ".", StringComparison.Ordinal));
+                return filters.Any(f => Reaches(f, b));
             };
     }
+
+    /// <summary>A comma-separated <c>--filter</c> value as its entries, as written.</summary>
+    public static string[] Split(string? csv) =>
+        (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+
+    /// <summary>Does the <c>--filter</c> entry <paramref name="entry"/> take in the type named <paramref name="type"/>
+    /// (as the catalog's <c>DeclaringType</c> names it)?</summary>
+    public static bool Selects(string entry, string type) => Reaches(StripGenerics(entry), StripGenerics(type));
+
+    static bool Reaches(string filter, string type) =>
+        type == filter || type.StartsWith(filter + ".", StringComparison.Ordinal);
 
     // Remove every angle-bracket type-parameter/argument group from a type display string:
     // "Ns.Chunk<TEnumerator, TSource>" -> "Ns.Chunk", "Outer<T>.Inner<U>" -> "Outer.Inner".
     // Depth-counted to survive nested generics.
-    static string StripGenerics(string s)
+    internal static string StripGenerics(string s)
     {
         if (s.IndexOf('<') < 0)
         {

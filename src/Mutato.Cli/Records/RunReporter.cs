@@ -63,6 +63,9 @@ internal sealed class RunReporter : IDisposable
 
     public void Problem(string problem) => Update(s => s with { Problem = problem }, force: true);
 
+    public void SelectorMiss(string misses) =>
+        Update(s => s with { Problem = RunProblem.SelectorMiss, SelectorMiss = misses }, force: true);
+
     public void NothingToMutate(string why) => Update(s => s with { NothingToMutate = why }, force: true);
 
     public void Catalog(int total) => Interlocked.Exchange(ref mutants, total);

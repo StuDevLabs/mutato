@@ -11,10 +11,11 @@ namespace Mutato.Cli.Build;
 internal sealed record BuildOutput(string Tests, IReadOnlyList<BuiltPart> Parts);
 
 /// <summary>One target as a suite's build left it: its project, the file the tests load and where they load it from,
-/// its catalog numbered from 1, what its instrumentation kept of what it collected, and what it skipped as
-/// generated.</summary>
+/// its catalog numbered from 1, what its instrumentation kept of what it collected, what it skipped as generated, and
+/// what its compile declared, for the run's selectors to be checked against (null when the compile left no record).
+/// </summary>
 internal sealed record BuiltPart(string Project, string TargetFileName, IReadOnlyList<Mutant> Catalog,
-    string Loaded, InstrumentationRecovery? Recovery, GeneratedSkip Generated);
+    string Loaded, InstrumentationRecovery? Recovery, GeneratedSkip Generated, DeclaredCode? Declared = null);
 
 /// <summary>The run's catalog over every suite's build (ADR 0002).</summary>
 /// <param name="Targets">Each target with its id base and how many mutants it has, in the run's order: target

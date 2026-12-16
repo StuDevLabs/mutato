@@ -280,7 +280,7 @@ See the full mapping table at
 
 | Flag | What it does |
 | --- | --- |
-| `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file when a partial type spans files. |
+| `--filter <prefix>` / `--files <glob>` | Scope by type/namespace, or by source file, optionally to a line range (`--files "src/Parser.cs:120-180"`). An entry that names nothing stops the run with the nearest names. |
 | `--exclude-files <glob>` | Never mutate matching source files (checked-in generator output); not a scope, so it applies under any `--files`. |
 | `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
 | `--host <xunit\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |

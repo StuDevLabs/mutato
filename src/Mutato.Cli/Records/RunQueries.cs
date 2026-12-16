@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Scope;
 using Mutato.Cli.Setup;
 using Mutato.Cli.Verdicts;
 
@@ -390,8 +391,9 @@ internal static class RunQueries
 
         offset = Math.Max(0, offset);
         limit = Math.Clamp(limit, 1, MaxLimit);
-        var globs = FileGlob.Split(files);
-        var mutants = results.Mutants.Where(m => globs.Length == 0 || globs.Any(g => FileGlob.Matches(g, m.File)))
+        var selectors = FileSelector.Split(files);
+        var mutants = results.Mutants
+            .Where(m => FileSelector.InScope(selectors, m.File, m.Line, Math.Max(m.Line, m.EndLine)))
             .ToList();
         var groups = (group is null ? Groups.All : [group])
             .Select(name =>

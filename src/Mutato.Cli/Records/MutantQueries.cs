@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Mutato.Cli.Model;
+using Mutato.Cli.Scope;
 
 namespace Mutato.Cli.Records;
 
@@ -290,7 +291,7 @@ internal static class MutantQueries
                 + "handles on their own, naming the run");
         }
         var source = hits[0].Status;
-        var files = string.Join(',', hits.Select(h => h.Mutant.File).Distinct(StringComparer.Ordinal));
+        var files = RecheckFiles(source.Args, hits.Select(h => h.Mutant.File));
         var target = new RecheckTarget
         {
             OfRun = source.Id,
@@ -323,6 +324,37 @@ internal static class MutantQueries
             Next = $"run_status with runId \"{result.Id}\" and waitSeconds to wait: once it ends it gives each handle's "
                 + "verdict now",
         }, null);
+    }
+
+    /// <summary>The <c>--files</c> a recheck of mutants in <paramref name="mutantFiles"/> takes from the run's
+    /// <paramref name="args"/>: the run's own entries that match one of those files, line ranges and all, so the
+    /// recheck keeps the run's selectors; a file no entry of the run matches, as when it had none, by its path.</summary>
+    internal static string RecheckFiles(IReadOnlyList<string> args, IEnumerable<string> mutantFiles)
+    {
+        var selectors = FileSelector.Split(string.Join(',', FilesFlags(args)));
+        var entries = new List<string>();
+        foreach (var file in mutantFiles.Distinct(StringComparer.Ordinal))
+        {
+            var matching = selectors.Where(s => s.Matches(file)).Select(s => s.Entry).ToList();
+            entries.AddRange(matching.Count > 0 ? matching : [file]);
+        }
+        return string.Join(',', entries.Distinct(StringComparer.Ordinal));
+    }
+
+    /// <summary>The values of every <c>--files</c> in a run's flags.</summary>
+    static IEnumerable<string> FilesFlags(IReadOnlyList<string> args)
+    {
+        for (var i = 0; i < args.Count; i++)
+        {
+            if (args[i] == "--files" && i + 1 < args.Count)
+            {
+                yield return args[++i];
+            }
+            else if (args[i].StartsWith("--files=", StringComparison.Ordinal))
+            {
+                yield return args[i]["--files=".Length..];
+            }
+        }
     }
 
     /// <summary>A run's mutate flags without its file scope (each <c>--files</c> with its value), which a recheck

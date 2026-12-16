@@ -72,9 +72,17 @@ try
         catch { }
     }
 
-    var (allSources, userSources) = SourcesInScope(parsed, request, baseDir, ledger);
+    var (allSources, declaredSources, userSources) = SourcesInScope(parsed, request, baseDir, ledger);
     if (userSources.Count == 0)
     {
+        if (request.CatalogPath.Length > 0)
+        {
+            DeclaredCode.Write(request.CatalogPath, declaredSources,
+                string.IsNullOrEmpty(request.TypeFilter)
+                    ? null
+                    : Declarations.TypesIn(declaredSources, parsed.ParseOptions));
+        }
+
         // "Nothing in scope" is a legitimate outcome of EVERY narrowing input — a --files
         // glob matching no file, a --since diff touching none, a project whose only sources
         // are generated — and the CLI must be able to tell it apart from "the compile never
@@ -100,6 +108,11 @@ try
         Log);
     var (comp, compOptions, refs, pathToTree, generatorRun) =
         LoadCompilation(parsed, allSources, baseDir, analyzerOptions);
+    if (request.CatalogPath.Length > 0)
+    {
+        DeclaredCode.Write(request.CatalogPath, declaredSources,
+            string.IsNullOrEmpty(request.TypeFilter) ? null : Declarations.TypesIn(comp, declaredSources));
+    }
 
     // Where the rewritten sources (plus the injected runtime, the analyzer config and the
     // rewritten rsp) land: a `mutants/` folder inside csc's OWN intermediate output directory
@@ -362,8 +375,9 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
     return request;
 }
 
-// The user sources this compile mutates, narrowed by every scoping input; allSources is everything csc compiles.
-(List<string> AllSources, HashSet<string> UserSources) SourcesInScope(
+// The user sources this compile mutates, narrowed by every scoping input; allSources is everything csc compiles, and
+// declaredSources the user sources before any scope narrowed them, which every selector is checked against.
+(List<string> AllSources, IReadOnlyList<string> DeclaredSources, HashSet<string> UserSources) SourcesInScope(
     CSharpCommandLineArguments parsed, InstrumentationRequest request, string baseDir, RecoveryLedger ledger)
 {
     // Which source files are real user code we should mutate? Skip anything the
@@ -381,6 +395,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
 
     var allSources = parsed.SourceFiles.Select(sf => Path.GetFullPath(sf.Path, baseDir)).ToList();
     var userSources = allSources.Where(IsUserSource).ToHashSet(StringComparer.OrdinalIgnoreCase);
+    var declaredSources = userSources.ToList();
 
     // Files from NuGet packages (a source-only package's contentFiles) are compiled but never mutated: the code
     // is the package's, nobody in the repo can act on its survivors. Recorded beside the catalog for the CLI's one-line
@@ -454,7 +469,7 @@ InstrumentationRequest? RequestFor(CSharpCommandLineArguments parsed, string bas
         Log($"[csc-mutato] left out {excluded.Count} source file(s) matching --exclude-files");
     }
 
-    return (allSources, userSources);
+    return (allSources, declaredSources, userSources);
 }
 
 // Build a real compilation so the rewriter has a semantic model — that is the

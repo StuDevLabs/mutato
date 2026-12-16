@@ -5461,6 +5461,7 @@ type private Rewrite =
 let private collectFiles
     (cx: Rewrite)
     (typeMatches: string -> bool)
+    (declareTypes: bool)
     (fileInScope: string -> bool)
     (fileExcluded: string -> bool)
     (includeGenerated: bool)
@@ -5548,14 +5549,29 @@ let private collectFiles
         )
 
     // Every source declares types for the others, whether it is mutated or not.
+    let declaredTypes = ResizeArray<string>()
+
     for _, full in userSources do
         try
-            let parsed = parse full (File.ReadAllText full)
+            let text = File.ReadAllText full
+            let parsed = parse full text
 
             if not parsed.ParseHadErrors then
                 addProjectDecls decls parsed.ParseTree
+
+                if declareTypes then
+                    for scope in typeScopes (mkFileText text) parsed.ParseTree do
+                        declaredTypes.Add scope.Name
         with _ ->
             ()
+
+    // What a selector is checked against: every source and type, before any scope narrows them (DeclaredCode).
+    if cx.CatalogPath <> "" then
+        DeclaredCode.Write(
+            cx.CatalogPath,
+            userSources |> Array.map snd,
+            (if declareTypes then declaredTypes :> seq<string> else null)
+        )
 
     for a, full in userSources do
         if headerGenerated.Contains full then
@@ -6910,7 +6926,17 @@ let Run
                 DerivedProbeBoundMs = 0
             }
 
-        collectFiles cx typeMatches fileInScope fileExcluded includeGenerated mutateGenerated typedIndexFor gated newId
+        collectFiles
+            cx
+            typeMatches
+            (typeFilter <> "")
+            fileInScope
+            fileExcluded
+            includeGenerated
+            mutateGenerated
+            typedIndexFor
+            gated
+            newId
         // ---------- recovery record ----------
         // Collected is snapshotted HERE, before the first gate: `mf.Cands` is mutable and
         // every recovery path narrows it, so after the fact there is nothing left to count.

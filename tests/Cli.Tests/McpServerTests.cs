@@ -86,7 +86,8 @@ public class McpServerTests
         await Assert.That(discover.GetProperty("supportedVersions")[0].GetString()).IsEqualTo(
             McpServer.ModernProtocolVersion);
         var instructions = discover.GetProperty("instructions").GetString()!;
-        await Assert.That(instructions).Contains("Start narrow");
+        await Assert.That(instructions).Contains(
+            "An entry that names nothing in the code comes back as start_run's error");
         await Assert.That(instructions).Contains("equivalent mutants");
         await Assert.That(instructions).Contains("never edits code");
         await Assert.That(discover.GetProperty("_meta").GetProperty("io.modelcontextprotocol/serverInfo")
@@ -146,9 +147,10 @@ public class McpServerTests
             Call(5, "describe_setup", """{"path":"/no/such/dir"}"""),
             Call(6, "list_survivors", """{"offset":"ten"}"""),
             Call(7, "describe_setup", "[1]"),
-            Call(8, "start_run", """{"project":["src/Lib.csproj"]}"""));
+            Call(8, "start_run", """{"project":["src/Lib.csproj"]}"""),
+            Call(9, "start_run", """{"files":["src/Lib.cs:20-10"]}"""));
 
-        foreach (var id in new[] { "1", "2", "3", "4", "5", "6", "7", "8" })
+        foreach (var id in new[] { "1", "2", "3", "4", "5", "6", "7", "8", "9" })
         {
             var (text, isError) = ToolText(r[id]);
             await Assert.That(isError).IsTrue();
@@ -157,6 +159,8 @@ public class McpServerTests
         await Assert.That(ToolText(r["2"]).Text).Contains("unknown argument 'limt'");
         // The list arguments are plural, as the config's keys are: the singular name is refused, not ignored.
         await Assert.That(ToolText(r["8"]).Text).Contains("unknown argument 'project'");
+        // A line range that names no line is refused before a run starts.
+        await Assert.That(ToolText(r["9"]).Text).Contains("the range ends before it starts");
     }
 
     [Test]
