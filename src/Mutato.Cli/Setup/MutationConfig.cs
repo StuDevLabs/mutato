@@ -261,19 +261,14 @@ internal sealed class MutationConfig
             }
         }
 
-        var cfg = ReadChain(path, diag, refuseRenamed: true);
+        var cfg = ReadChain(path, diag);
         loadedFrom = path;
         return cfg;
     }
 
     /// <summary>The config a run in <paramref name="baseDir"/> would read, without any of <see cref="Load"/>'s exits or
-    /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope). Null when
-    /// there is none, or it can't be read.</summary>
-    internal static MutationConfig? TryPeek(string? explicitPath, string baseDir) => Peek(explicitPath, baseDir).Config;
-
-    /// <summary>As <see cref="TryPeek"/>, with the file a run would read (null when there is none) and, when it can't
-    /// be read, why a run would refuse it. Renamed keys aren't a problem here: they are left in
-    /// <see cref="UnknownKeys"/> for <see cref="RenamedKeyErrors"/>.</summary>
+    /// warnings, for a caller that only peeks at it: the file (null when there is none), the merged config (null when
+    /// there is none or a run would refuse it) and, when a run would refuse it, why.</summary>
     internal static (string? Path, MutationConfig? Config, string? Problem) Peek(string? explicitPath, string baseDir)
     {
         string path;
@@ -296,7 +291,7 @@ internal sealed class MutationConfig
 
         try
         {
-            return (path, ReadChain(path, TextWriter.Null, refuseRenamed: false), null);
+            return (path, ReadChain(path, TextWriter.Null), null);
         }
         catch (ExitException e)
         {
@@ -310,7 +305,7 @@ internal sealed class MutationConfig
 
     /// <summary><paramref name="path"/> and every config it extends, merged: each file's warnings name that file, and
     /// each file's relative paths resolve as they would if it were read alone.</summary>
-    static MutationConfig ReadChain(string path, TextWriter diag, bool refuseRenamed)
+    static MutationConfig ReadChain(string path, TextWriter diag)
     {
         var chain = new List<string>();
         var configs = new List<MutationConfig>();
@@ -322,7 +317,7 @@ internal sealed class MutationConfig
                     $"invalid config {path}: extends goes round in a circle: {string.Join(" → ", chain.Append(at))}");
             }
             chain.Add(at);
-            var cfg = ReadOne(at, diag, refuseRenamed);
+            var cfg = ReadOne(at, diag);
             configs.Add(cfg);
             at = cfg.Extends is null ? null : Parent(at, cfg.Extends);
         }
@@ -345,14 +340,22 @@ internal sealed class MutationConfig
         {
             throw ExitException.Refused($"invalid config {child}: extends is empty: name the config to inherit from");
         }
-        var parent = Path.GetFullPath(extends, Path.GetDirectoryName(child)!);
+        string parent;
+        try
+        {
+            parent = Path.GetFullPath(extends, Path.GetDirectoryName(child)!);
+        }
+        catch (ArgumentException)
+        {
+            throw ExitException.Refused($"invalid config {child}: extends '{extends}' isn't a usable path");
+        }
         return File.Exists(parent)
             ? parent
             : throw ExitException.Refused($"invalid config {child}: extends '{extends}', but {parent} doesn't exist");
     }
 
     /// <summary>One config file, read alone: its warnings, and its relative paths made absolute.</summary>
-    static MutationConfig ReadOne(string path, TextWriter diag, bool refuseRenamed)
+    static MutationConfig ReadOne(string path, TextWriter diag)
     {
         MutationConfig cfg;
         try
@@ -366,7 +369,7 @@ internal sealed class MutationConfig
 
         // A key renamed before the first release fails rather than warning: ignoring `project` would let the
         // run auto-discover a different target than the config names.
-        if (refuseRenamed && cfg.RenamedKeyErrors() is { Count: > 0 } renamed)
+        if (cfg.RenamedKeyErrors() is { Count: > 0 } renamed)
         {
             throw ExitException.Refused(renamed.Select(error => $"invalid config {path}: {error}"));
         }

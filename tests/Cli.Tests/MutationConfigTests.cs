@@ -465,6 +465,8 @@ public class MutationConfigTests : IDisposable
         await Assert.That(() => MutationConfig.Load(child, _root, out _, new StringWriter()))
             .Throws<ExitException>()
             .WithMessageContaining($"invalid config {parent}: 'tf' was renamed to 'target-framework'");
+        await Assert.That(MutationConfig.Peek(child, _root).Problem!)
+            .Contains($"invalid config {parent}: 'tf' was renamed to 'target-framework'");
     }
 
     [Test]
@@ -493,6 +495,17 @@ public class MutationConfigTests : IDisposable
             .WithMessageContaining(
                 $"invalid config {child}: extends 'base.json', but {Path.Combine(_root, ".mutato", "base.json")} doesn't exist");
         await Assert.That(MutationConfig.Peek(null, _root).Problem!).Contains("extends 'base.json'");
+    }
+
+    [Test]
+    public async Task A_parent_that_isnt_a_path_is_refused()
+    {
+        var child = Write(".mutato/config.json", """{ "extends": "bad\u0000.json" }""");
+
+        await Assert.That(() => MutationConfig.Load(null, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining($"invalid config {child}: extends 'bad\0.json' isn't a usable path");
+        await Assert.That(MutationConfig.Peek(null, _root).Problem!).Contains("isn't a usable path");
     }
 
     [Test]

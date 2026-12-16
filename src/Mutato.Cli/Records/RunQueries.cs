@@ -259,15 +259,7 @@ internal static class RunQueries
     {
         repoDir = PathCanon.Full(repoDir);
         var (configPath, config, peekProblem) = MutationConfig.Peek(null, repoDir);
-        string? configProblem = configPath is null
-            ? null
-            : config is null
-                ? $"{peekProblem}: a run would refuse it"
-                : config.RenamedKeyErrors() is { Count: > 0 } renamed
-                    // As Load refuses it: the old key is otherwise only unknown, and discovery below would describe a
-                    // setup the run never reaches.
-                    ? $"{RunResults.Relative(repoDir, configPath)}: {string.Join("; ", renamed)}: a run would refuse it"
-                    : null;
+        string? configProblem = peekProblem is null ? null : $"{peekProblem}: a run would refuse it";
 
         string Full(string p) => PathCanon.Full(Path.GetFullPath(p, repoDir));
 
