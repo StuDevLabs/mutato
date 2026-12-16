@@ -22,6 +22,7 @@ internal static class RunScope
         stop = null;
         disabled = [];
         CheckSelectors(plan, builds);
+        RunReporter.Current?.SelectorsChecked();
         var built = catalog.Count;
         var files = FileSelector.Split(plan.Files);
         if (files.Any(f => f.HasRange))

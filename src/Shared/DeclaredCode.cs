@@ -18,6 +18,9 @@ internal sealed record DeclaredCode(IReadOnlyList<string> Files, IReadOnlyList<s
     {
         try
         {
+            // Gone first: a write that fails leaves no record, which the CLI reads as "can't check", rather than the
+            // last compile's, which it would check this one's selectors against.
+            File.Delete(PathFor(catalogPath));
             var code = new DeclaredCode(
                 [.. files.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
                 types is null ? null : [.. types.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);

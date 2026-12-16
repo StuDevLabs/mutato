@@ -137,6 +137,11 @@ internal sealed record RunStatus
     {
         get; init;
     }
+    /// <summary>The run is past checking its selectors: a miss would have stopped it by now.</summary>
+    public bool SelectorsChecked
+    {
+        get; init;
+    }
     /// <summary>Why the run ended with nothing to mutate, when it did: "no .cs changes since main
     /// (merge-base 1a2b3c4d5e6f)". The outcome carries it, since the log is the only other place that says.</summary>
     public string? NothingToMutate

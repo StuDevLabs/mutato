@@ -875,7 +875,7 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
                 return null;
             }
             var status = RunStore.Live(read, time);
-            if (RunPhase.IsFinal(status.Phase))
+            if (RunPhase.IsFinal(status.Phase) || status.SelectorsChecked)
             {
                 return status;
             }
