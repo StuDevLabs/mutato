@@ -108,8 +108,9 @@ how to add it. A pull request from a fork is the exception: GitHub gives its
 there (even where a private repository sends write tokens to fork workflows),
 doesn't suggest the token, and the summary links the report uploaded to the run,
 if there is one.
-(A `pull_request_target` run has the base repository's token, so it publishes
-as any other.) A pull request is from a fork when its head is in another
+A `pull_request_target` run has the base repository's token, so it publishes
+as any other. Don't use it to test a fork's code: checking out and building the
+pull request's head there hands that token to the fork's code. A pull request is from a fork when its head is in another
 repository than its base. GitHub Enterprise Server has no pull request artifacts. Set
 `MUTATO_NO_PR_ARTIFACTS=1` to keep the token in the step but not publish.
 
