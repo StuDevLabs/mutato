@@ -54,10 +54,12 @@ public class TestHostEnvTests
     [Arguments("CI_REGISTRY_PASSWORD")]
     [Arguments("CI_DEPENDENCY_PROXY_PASSWORD")]
     [Arguments("BITBUCKET_STEP_OAUTH_ACCESS_TOKEN")]
+    [Arguments("BITBUCKET_OAUTH_TOKEN")]
     [Arguments("BITBUCKET_STEP_OIDC_TOKEN")]
     [Arguments("BITBUCKET_PACKAGES_TOKEN")]
     [Arguments("CIRCLE_OIDC_TOKEN")]
     [Arguments("CIRCLE_OIDC_TOKEN_V2")]
+    [Arguments("CIRCLE_OIDC_TOKEN_V3")]
     [Arguments("BUILDKITE_AGENT_ACCESS_TOKEN")]
     public async Task A_test_host_does_not_inherit_a_credential_CI_hands_the_job(string name)
     {
