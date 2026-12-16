@@ -274,13 +274,20 @@ internal static class RunReport
                 + "them):");
             ui.Report(MutantPresenter.RenderReport(outcome.UnverifiedSurvivors.ToList(), outcome));
         }
+        string? strykerReport = null;
+
+        string StrykerReport() => strykerReport ??= ReportSchema.BuildReport(
+            outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
+            ctx.Tests, ctx.TargetOf);
+
         if (plan.Json is { } jf)
         {
-            WriteArtifact(jf, ReportSchema.BuildReport(
-                outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
-                ctx.Tests, ctx.TargetOf));
+            WriteArtifact(jf, StrykerReport());
             ui.Report($"  Stryker JSON: {jf}");
         }
+        var dashboardUrl = plan.Dashboard is { } dashboard
+            ? PublishToDashboard(ui, dashboard, plan, ctx.Aborted, StrykerReport)
+            : null;
         if (htmlPath is { } hf)
         {
             // The default path lands inside .mutato/ — created (with its self-hiding
@@ -302,7 +309,7 @@ internal static class RunReport
         }
         if (ctx.GitHub is { } gh)
         {
-            WriteGitHub(ui, gh, outcome, summary, ctx, htmlPath);
+            WriteGitHub(ui, gh, outcome, summary, ctx, htmlPath, dashboardUrl);
         }
         // A detached run also keeps every mutant in a form its queries read: handle, change, verdict, tests.
         if (RunReporter.Current is { } reporter)
@@ -332,11 +339,44 @@ internal static class RunReport
                 outcome.Unverified) ? ExitCodes.BelowBreak
                 : ExitCodes.Completed;
 
+    /// <summary>The Stryker-schema report on a Stryker dashboard, when the run has the key to publish it.</summary>
+    /// <returns>The report's page on the dashboard, or null when it wasn't published.</returns>
+    private static string? PublishToDashboard(RunUi ui, DashboardOptions options, RunPlan plan, bool aborted,
+        Func<string> report)
+    {
+        const string NotPublished = "  note      : the report wasn't published to the dashboard: ";
+        // A partial report would stand on the dashboard as the version's result.
+        if (aborted)
+        {
+            ui.Report($"{NotPublished}the run was aborted");
+            return null;
+        }
+        var (place, missing) = StrykerDashboard.Locate(options, Environment.GetEnvironmentVariable, plan.Projects);
+        if (place is null)
+        {
+            ui.Report(NotPublished + missing);
+            return null;
+        }
+        if (Environment.GetEnvironmentVariable(StrykerDashboard.ApiKeyVariable) is not { Length: > 0 } key)
+        {
+            ui.Report($"{NotPublished}{StrykerDashboard.ApiKeyVariable} isn't set");
+            return null;
+        }
+
+        // The files are named below the run's only target, as Stryker names them, else below the working directory.
+        var root = plan.Projects.Count == 1
+            ? Path.GetDirectoryName(Path.GetFullPath(plan.Project))!
+            : Directory.GetCurrentDirectory();
+        var published = StrykerDashboard.Publish(place, key, StrykerDashboard.ForUpload(report(), root), plan.Time);
+        ui.Report(published.Url is { } url ? $"  dashboard : {url}" : NotPublished + published.Failure);
+        return published.Url;
+    }
+
     /// <summary>The survivors as annotations on their lines; the HTML report as an artifact of the workflow run, when
     /// the workflow lets the step upload one; the reports on the pull request's Artifacts tab, when the job is on one
     /// and has the token to publish; and the run's section of the job summary, linking the report.</summary>
     private static void WriteGitHub(RunUi ui, GitHubActionsRun gh, RunOutcome outcome, RunSummary summary,
-        ReportContext ctx, string? htmlPath)
+        ReportContext ctx, string? htmlPath, string? dashboardUrl)
     {
         if (!gh.AnnotationsOff)
         {
@@ -362,7 +402,7 @@ internal static class RunReport
         }
 
         var pullRequestUrl = gh.PublishesToPullRequest
-            ? PublishToPullRequest(ui, gh, outcome, summary, ctx, htmlPath, uploadedUrl)
+            ? PublishToPullRequest(ui, gh, outcome, summary, ctx, htmlPath, uploadedUrl, dashboardUrl)
             : null;
 
         if (!gh.WritesSummary)
@@ -378,7 +418,7 @@ internal static class RunReport
         // turned its preview on, so it leads only when it is the one there is.
         var reportUrl = uploadedUrl ?? pullRequestUrl;
         var section = StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl, tip, room,
-            pullRequestUrl: uploadedUrl is null ? null : pullRequestUrl);
+            pullRequestUrl: uploadedUrl is null ? null : pullRequestUrl, dashboardUrl: dashboardUrl);
         if (section is null)
         {
             ui.Report("  note      : no room left in the GitHub job summary (1 MiB a step) for the run's section");
@@ -401,7 +441,7 @@ internal static class RunReport
     /// report itself couldn't be published to the pull request.</param>
     /// <returns>The HTML report's page on the pull request, or null when it wasn't published.</returns>
     private static string? PublishToPullRequest(RunUi ui, GitHubActionsRun gh, RunOutcome outcome, RunSummary summary,
-        ReportContext ctx, string? htmlPath, string? uploadedUrl)
+        ReportContext ctx, string? htmlPath, string? uploadedUrl, string? dashboardUrl)
     {
         string? reportUrl = null;
         if (htmlPath is not null)
@@ -427,7 +467,7 @@ internal static class RunReport
 
         var footer = gh.RunUrl is { } run ? $"<sub>From workflow run [{gh.RunId}]({run}).</sub>" : null;
         if (StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl ?? uploadedUrl,
-                SummaryTip.None, StepSummary.MaxBytes, footer) is not { } markdown)
+                SummaryTip.None, StepSummary.MaxBytes, footer, dashboardUrl: dashboardUrl) is not { } markdown)
         {
             return reportUrl;
         }

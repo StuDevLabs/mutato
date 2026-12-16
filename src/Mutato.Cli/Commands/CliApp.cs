@@ -182,6 +182,24 @@ internal static class CliApp
         {
             Description = "compile the instrumented C# projects without optimizations, as the configuration builds them. By default mutato compiles them with /optimize+ and keeps the configuration's defines (DEBUG, so Debug.Assert still runs) and the test projects as built: instrumented Debug code runs several times slower, and its larger stack frames can overflow deep-recursion tests that pass in your own build"
         };
+        var dashboard = new Option<bool>("--dashboard")
+        {
+            Description = $"also publish the Stryker-schema report to a Stryker dashboard, with the project's API key in {StrykerDashboard.ApiKeyVariable}. Best effort: a run that can't publish says why and exits as it would have. In GitHub Actions the project, version and module default to the repository, the branch or tag (PR-<n> on a pull request) and the run's only target"
+        };
+        var dashboardUrl = new Option<string?>("--dashboard-url")
+        { Description = $"the dashboard to publish to (default: {StrykerDashboard.DefaultUrl})" };
+        var dashboardProject = new Option<string?>("--dashboard-project")
+        {
+            Description = "the project's name on the dashboard, e.g. github.com/owner/repo (Stryker's project-info.name; default in GitHub Actions: github.com/$GITHUB_REPOSITORY)"
+        };
+        var dashboardVersion = new Option<string?>("--dashboard-version")
+        {
+            Description = "the version the report is for (Stryker's project-info.version and --version; default in GitHub Actions: the branch or tag, or PR-<n> on a pull request)"
+        };
+        var dashboardModule = new Option<string?>("--dashboard-module")
+        {
+            Description = "the report's module within the project (Stryker's project-info.module; default: the target's name, none with several targets)"
+        };
         var sharedOutput = new Option<bool>("--shared-output")
         {
             // Hidden, and command-line only: an escape hatch for a build that can't take the private tree, never a
@@ -243,6 +261,11 @@ internal static class CliApp
             noAwaitGuard,
             noPrecompile,
             noOptimize,
+            dashboard,
+            dashboardUrl,
+            dashboardProject,
+            dashboardVersion,
+            dashboardModule,
             detach,
             all,
             runDir,
@@ -318,7 +341,12 @@ internal static class CliApp
                 NoPrecompile: pr.GetValue(noPrecompile),
                 NoOptimize: pr.GetValue(noOptimize),
                 Gui: pr.GetValue(gui),
-                GuiFeed: pr.GetValue(guiFeed));
+                GuiFeed: pr.GetValue(guiFeed),
+                Dashboard: pr.GetValue(dashboard),
+                DashboardUrl: pr.GetValue(dashboardUrl),
+                DashboardProject: pr.GetValue(dashboardProject),
+                DashboardVersion: pr.GetValue(dashboardVersion),
+                DashboardModule: pr.GetValue(dashboardModule));
             if (pr.GetValue(runDir) is { } reportTo)
             {
                 using var reporter = RunReporter.Start(reportTo, time);

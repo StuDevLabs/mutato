@@ -315,6 +315,29 @@
           "description": "Minimum score percentage required to pass; scores below this display as failing and exit with code 2 (useful as a CI gate). Overridden by --threshold-break."
         }
       }
+    },
+    "dashboard": {
+      "type": "boolean",
+      "default": false,
+      "description": "Also publish the Stryker-schema report to a Stryker dashboard, with the project's API key in the STRYKER_DASHBOARD_API_KEY environment variable. Best effort: a run that can't publish says why and exits as it would have. Turn on for one run with --dashboard."
+    },
+    "dashboard-url": {
+      "type": "string",
+      "format": "uri",
+      "default": "https://dashboard.stryker-mutator.io",
+      "description": "The dashboard to publish to, for a self-hosted one (Stryker's dashboard-url)."
+    },
+    "dashboard-project": {
+      "type": "string",
+      "description": "The project's name on the dashboard, for example github.com/owner/repo (Stryker's project-info.name). Default in GitHub Actions: github.com/ followed by the repository."
+    },
+    "dashboard-version": {
+      "type": "string",
+      "description": "The version the report is for, usually a branch or a tag (Stryker's project-info.version). Default in GitHub Actions: the branch or tag the job runs for, or PR-<number> on a pull request."
+    },
+    "dashboard-module": {
+      "type": "string",
+      "description": "The report's module within the project (Stryker's project-info.module). Default: the name of the run's target; with several targets, none (the report is the project's whole)."
     }
   }
 }

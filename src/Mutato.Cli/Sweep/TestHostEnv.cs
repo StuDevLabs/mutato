@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Mutato.Cli.Infra;
+using Mutato.Cli.Records;
 
 namespace Mutato.Cli.Sweep;
 
@@ -54,6 +55,8 @@ internal static class TestHostEnv
         // code under test, mutated or not, has no use for it.
         psi.Environment.Remove("GITHUB_TOKEN");
         psi.Environment.Remove("GH_TOKEN");
+        // Likewise the key mutato publishes its report to a Stryker dashboard with.
+        psi.Environment.Remove(StrykerDashboard.ApiKeyVariable);
 
         // The same misread, one layer down. TUnit writes a JSON sidecar next to its HTML report
         // and — when pointed at a directory shared by sibling test processes — merges every

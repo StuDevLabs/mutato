@@ -1,6 +1,7 @@
 using Mutato.Cli.Build;
 using Mutato.Cli.Coverage;
 using Mutato.Cli.Presentation;
+using Mutato.Cli.Records;
 using Mutato.Cli.Scope;
 
 namespace Mutato.Cli.Setup;
@@ -85,7 +86,9 @@ internal sealed partial record RunPlan(
     bool TargetsFound = false,
     /// <summary>With several suites, the TFM each builds for where it lists it: the newest they all list, so
     /// they load one build of each target. Null: each builds for its own newest.</summary>
-    string? TestsTf = null)
+    string? TestsTf = null,
+    /// <summary>Where to publish the report on a Stryker dashboard; null when the run doesn't.</summary>
+    DashboardOptions? Dashboard = null)
 {
     /// <summary>The run's clock: every reading, wait and timer of the run goes through it.</summary>
     public required TimeProvider Time

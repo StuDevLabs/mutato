@@ -3,6 +3,7 @@ using Mutato.Cli.Coverage;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
+using Mutato.Cli.Records;
 using Mutato.Cli.Scope;
 using Mutato.Cli.Sweep;
 
@@ -40,6 +41,18 @@ internal sealed partial record RunPlan
         if (TimeoutRefusal(opts.Timeout ?? config.Timeout) is { } timeoutRefusal)
         {
             SetupLog.Refuse(timeoutRefusal);
+            return null;
+        }
+
+        var dashboard = opts.Dashboard || config.Dashboard == true
+            ? new DashboardOptions(opts.DashboardUrl ?? config.DashboardUrl,
+                opts.DashboardProject ?? config.DashboardProject, opts.DashboardVersion ?? config.DashboardVersion,
+                opts.DashboardModule ?? config.DashboardModule)
+            : null;
+        if (dashboard?.Url is { } dashboardUrl
+            && !(Uri.TryCreate(dashboardUrl, UriKind.Absolute, out var parsed) && parsed.Scheme is "https" or "http"))
+        {
+            SetupLog.Refuse($"dashboard-url must be an absolute http(s) URL, got '{dashboardUrl}'");
             return null;
         }
 
@@ -318,7 +331,8 @@ internal sealed partial record RunPlan
             Optimize: !opts.NoOptimize && (config.Optimize ?? true),
             SuitesFound: suitesFound,
             TargetsFound: targetsFound,
-            TestsTf: testsTf)
+            TestsTf: testsTf,
+            Dashboard: dashboard)
         {
             Time = time,
         };

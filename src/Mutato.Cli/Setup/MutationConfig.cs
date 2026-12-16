@@ -189,6 +189,32 @@ internal sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Publish the report to a Stryker dashboard (<c>--dashboard</c>), with the API key in
+    /// <see cref="Records.StrykerDashboard.ApiKeyVariable"/>.</summary>
+    public bool? Dashboard
+    {
+        get; set;
+    }
+    /// <summary>The dashboard's base URL, for a self-hosted one (Stryker's <c>dashboard-url</c>).</summary>
+    public string? DashboardUrl
+    {
+        get; set;
+    }
+    /// <summary>The project's name on the dashboard (Stryker's <c>project-info.name</c>).</summary>
+    public string? DashboardProject
+    {
+        get; set;
+    }
+    /// <summary>The version the report is for (Stryker's <c>project-info.version</c>).</summary>
+    public string? DashboardVersion
+    {
+        get; set;
+    }
+    /// <summary>The report's module within the project (Stryker's <c>project-info.module</c>).</summary>
+    public string? DashboardModule
+    {
+        get; set;
+    }
 
     public sealed class ThresholdConfig
     {

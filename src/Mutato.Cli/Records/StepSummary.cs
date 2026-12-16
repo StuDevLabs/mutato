@@ -55,14 +55,16 @@ internal static class StepSummary
     /// <param name="footer">A last line, kept at every level of detail.</param>
     /// <param name="pullRequestUrl">The report on the pull request's Artifacts tab, linked beside
     /// <paramref name="reportUrl"/>: the tab shows only to those who have turned its preview on.</param>
+    /// <param name="dashboardUrl">The report on a Stryker dashboard, linked last.</param>
     /// <returns>The section, or null when not even its headline fits.</returns>
     public static string? Render(RunOutcome outcome, RunSummary summary, string target, Func<Mutant, string>? targetOf,
         GitHubActionsRun gh, string? reportUrl, SummaryTip tip, long room, string? footer = null,
-        string? pullRequestUrl = null)
+        string? pullRequestUrl = null, string? dashboardUrl = null)
     {
         foreach (var detail in new[] { Detail.Full, Detail.Brief, Detail.Headline })
         {
-            var text = Render(outcome, summary, target, targetOf, gh, reportUrl, pullRequestUrl, tip, footer, detail);
+            var text = Render(outcome, summary, target, targetOf, gh, reportUrl, pullRequestUrl, dashboardUrl, tip,
+                footer, detail);
             if (Encoding.UTF8.GetByteCount(text) <= room)
             {
                 return text;
@@ -73,14 +75,16 @@ internal static class StepSummary
     }
 
     private static string Render(RunOutcome outcome, RunSummary s, string target, Func<Mutant, string>? targetOf,
-        GitHubActionsRun gh, string? reportUrl, string? pullRequestUrl, SummaryTip tip, string? footer, Detail detail)
+        GitHubActionsRun gh, string? reportUrl, string? pullRequestUrl, string? dashboardUrl, SummaryTip tip,
+        string? footer, Detail detail)
     {
         var md = new StringBuilder();
         var (color, verdict) = SummaryRenderer.ScoreStyle(s);
         var (score, measured) = SummaryRenderer.MeasuredScore(s);
         var scoreText = measured ? $"{Pct(score)}{(verdict.Length > 0 ? $" · {verdict}" : "")}" : verdict;
         var link = (reportUrl is null ? "" : $" · [View report]({reportUrl})")
-            + (pullRequestUrl is null ? "" : $" · [On the pull request]({pullRequestUrl})");
+            + (pullRequestUrl is null ? "" : $" · [On the pull request]({pullRequestUrl})")
+            + (dashboardUrl is null ? "" : $" · [Stryker dashboard]({dashboardUrl})");
         md.Append($"### {Dot(color)} Mutato: {Cell(scoreText)} — {Cell(target)}{link}")
             .AppendLine()
             .AppendLine();

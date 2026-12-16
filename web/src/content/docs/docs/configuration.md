@@ -242,7 +242,8 @@ What maps, and what doesn't:
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |
 | `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below). An operator two mutators share, `pattern` (`Equality`, `Logical`) or `forced-conditional` (`Boolean`, `Conditional`), is excluded only when both are ignored, since an operator list can't split it; with one of them, init lists the entry as imported in part. A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
-| `mutation-level`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
+| `reporters`, `dashboard-url`, `project-info` | Not imported: mutato's [`dashboard` keys](/docs/ci/#the-stryker-dashboard) do the same, with GitHub Actions defaults. |
+| `mutation-level`, `baseline`, … | Not imported (no equivalent). |
 
 Every key that isn't imported is listed in init's output with the reason. YAML
 configs are detected but not read — copy their settings by hand. An existing

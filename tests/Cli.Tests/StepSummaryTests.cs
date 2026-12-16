@@ -62,6 +62,21 @@ public class StepSummaryTests
     }
 
     [Test]
+    public async Task The_heading_links_the_report_on_the_stryker_dashboard()
+    {
+        var o = Outcome((Sourced(1, "src/Calc.cs", 10), MutantStatus.Killed));
+        const string Dashboard = "https://dashboard.stryker-mutator.io/reports/github.com/acme/calc/main#mutant/Calc";
+
+        var md = StepSummary.Render(o, Summary(o, null), "Calc.dll", null, Gh,
+            "https://github.com/acme/calc/actions/runs/42/artifacts/7", SummaryTip.None, StepSummary.MaxBytes,
+            dashboardUrl: Dashboard)!;
+
+        await Assert.That(md).StartsWith("### 🟢 Mutato: 100.0% — Calc.dll · "
+            + "[View report](https://github.com/acme/calc/actions/runs/42/artifacts/7) · "
+            + $"[Stryker dashboard]({Dashboard})");
+    }
+
+    [Test]
     public async Task A_mutant_left_unscored_by_a_run_that_finished_is_called_out()
     {
         var md = Render(Outcome(

@@ -193,6 +193,50 @@ On GitHub Enterprise Server, which has no API for unzipped artifacts, the upload
 fails, mutato says so in its output, and the summary is written without the
 link.
 
+### The Stryker dashboard
+
+Mutato's JSON report is the schema the
+[Stryker dashboard](https://dashboard.stryker-mutator.io) reads, and
+`--dashboard` (`"dashboard": true` in the config) publishes it there at the end
+of the run, as Stryker's `dashboard` reporter does. The project's API key goes
+in `STRYKER_DASHBOARD_API_KEY`, set from a secret on mutato's step:
+
+```yaml
+      - name: Mutation test
+        run: dotnet tool run mutato --dashboard --plain
+        env:
+          STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
+```
+
+The summary's heading then links the report on the dashboard, and the log
+prints its address. The key is never printed, and mutato doesn't pass it on to
+the test processes it starts.
+
+Where the report goes:
+
+| Key | Flag | Default |
+| --- | --- | --- |
+| `dashboard-url` | `--dashboard-url` | `https://dashboard.stryker-mutator.io`; set it for a self-hosted dashboard. |
+| `dashboard-project` | `--dashboard-project` | In GitHub Actions, `github.com/` and the repository (`github.com/App-vNext/Polly`). |
+| `dashboard-version` | `--dashboard-version` | In GitHub Actions, the branch or tag the job runs for, or `PR-<number>` on a pull request. |
+| `dashboard-module` | `--dashboard-module` | The target's name (`Polly.Core`). A run with several targets publishes one report for the whole project, with no module, unless one is named. |
+
+The report's files are named by their path below the target's folder, as
+Stryker names them, rather than by their absolute path on the runner.
+
+Publishing is best effort. A run with no key (a pull request from a fork gets
+no secrets), with no project or version to publish under (outside GitHub
+Actions, set both), or whose upload fails or times out says why in its output
+and exits as it would have. An aborted run publishes nothing, since its partial
+report would stand as the version's result.
+
+Coming from Stryker.NET: its `dashboard-url` key is the same; its
+`project-info` `name`, `version` and `module` are the `dashboard-project`,
+`dashboard-version` and `dashboard-module` keys (mutato's own `--version` prints
+its version); and its `--dashboard-api-key` flag has no counterpart, since a
+flag's value lands in logs. Stryker.NET takes no defaults from the CI: the
+ones above are Stryker's JavaScript runner's, which mutato follows.
+
 ### Gating on the score
 
 A run that completes exits `0` whatever its score, so survivors don't fail the

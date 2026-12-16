@@ -110,10 +110,12 @@ internal static class StrykerImport
         ["additional-timeout"] = "Stryker's slack on top of the measured test time — not mutato's per-mutant ceiling (timeout)",
         ["timeout-ratio"] = "mutato budgets each mutant from its own coverage, not a ratio of the baseline",
         ["mutation-level"] = "mutato has one operator set (plus opt-in flags such as --numeric-literals)",
-        ["reporters"] = "mutato always writes its HTML report (and --json for the Stryker-schema JSON)",
+        ["reporters"] = "mutato always writes its HTML report (and --json for the Stryker-schema JSON); for Stryker's "
+            + "dashboard reporter set dashboard: true",
         ["report-file-name"] = "set html-report / json-report to the report paths instead",
-        ["project-info"] = "dashboard identifiers — mutato has no dashboard upload",
-        ["dashboard-url"] = "mutato has no dashboard upload",
+        ["project-info"] = "dashboard identifiers: set dashboard-project, dashboard-version and dashboard-module by hand "
+            + "(in GitHub Actions they default to the repository, the branch and the target)",
+        ["dashboard-url"] = "set dashboard-url by hand (needed only for a self-hosted dashboard)",
         ["baseline"] = "no mutato equivalent (Stryker's baseline also implies since — set since by hand for incremental runs)",
         ["coverage-analysis"] = "mutato always routes each mutant by per-test coverage",
         ["test-case-filter"] = "mutato selects tests by class (test-classes, exclude-test-classes), not by a test-case filter expression",

@@ -47,4 +47,10 @@ internal sealed record MutateOptions(
     /// <summary>Open the run's window (--gui, docs/run-gui).</summary>
     bool Gui = false,
     /// <summary>Also write the window's feed to this file (--gui-feed, hidden), with or without the window.</summary>
-    string? GuiFeed = null);
+    string? GuiFeed = null,
+    /// <summary>Publish the report to a Stryker dashboard (--dashboard).</summary>
+    bool Dashboard = false,
+    string? DashboardUrl = null,
+    string? DashboardProject = null,
+    string? DashboardVersion = null,
+    string? DashboardModule = null);
