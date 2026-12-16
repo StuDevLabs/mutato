@@ -376,6 +376,10 @@ internal static class RunQueries
         {
             return (null, $"unknown group '{group}': one of {string.Join(", ", Groups.All)}");
         }
+        if (FileSelector.ProblemIn(files) is { } problem)
+        {
+            return (null, problem);
+        }
         if (RunStore.Find(repoDir, id) is not var (dir, status))
         {
             return (null, id is null ? "no detached runs here: start one first" : $"no run {id} here");
@@ -393,7 +397,8 @@ internal static class RunQueries
         limit = Math.Clamp(limit, 1, MaxLimit);
         var selectors = FileSelector.Split(files);
         var mutants = results.Mutants
-            .Where(m => FileSelector.InScope(selectors, m.File, m.Line, Math.Max(m.Line, m.EndLine)))
+            .Where(m => FileSelector.InScope(selectors, Path.GetFullPath(m.File, repoDir), m.Line,
+                Math.Max(m.Line, m.EndLine)))
             .ToList();
         var groups = (group is null ? Groups.All : [group])
             .Select(name =>

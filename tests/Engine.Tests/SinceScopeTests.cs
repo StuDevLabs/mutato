@@ -155,6 +155,25 @@ public class SinceScopeTests
         await Assert.That(Harness.ParseReport(json)).IsEmpty();
     }
 
+    /// <summary>A clean tree still checks the selectors: a typo must stop the run, not pass with it.</summary>
+    [Test]
+    public async Task Clean_tree_still_checks_the_selectors()
+    {
+        var dir = SetUpRepo("since-clean-selectors");
+
+        var miss = Mutate(dir, "--project", Target, "--test-project", Tests, "--since", "HEAD", "--filter",
+            "SinceScope.Clac", "--no-html");
+        var hit = Mutate(dir, "--project", Target, "--test-project", Tests, "--since", "HEAD", "--filter",
+            "SinceScope.Calc", "--no-html");
+
+        await Assert.That(miss.ExitCode).IsEqualTo(1).Because(miss.Merged);
+        await Assert.That(miss.Merged).Contains("--filter entry 'SinceScope.Clac' names no");
+        await Assert.That(hit.ExitCode).IsEqualTo(0).Because(hit.Merged);
+        await Assert.That(hit.StdOut).Contains("SinceScope.Calc matched, but has no mutants in the changed lines")
+            .Because(hit.Merged);
+        await Assert.That(hit.StdOut).DoesNotContain("baseline green");
+    }
+
     [Test]
     public async Task Bad_ref_fails_fast_with_an_actionable_error()
     {

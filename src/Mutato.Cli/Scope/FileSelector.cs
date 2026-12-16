@@ -5,23 +5,28 @@ namespace Mutato.Cli.Scope;
 /// <summary>One <c>--files</c> entry (ADR 0005): a glob (<see cref="FileGlob"/>), and the lines it names in each file
 /// the glob matches, <c>glob:START-END</c> or <c>glob:LINE</c>; no range names every line. Only a trailing
 /// <c>:digits</c> or <c>:digits-digits</c> is a range, so a glob never needs escaping for it.</summary>
-internal readonly partial record struct FileSelector(string Entry, string Glob, int From, int To)
+/// <param name="HasRange">The entry ends in a range: without one, <paramref name="From"/> and <paramref name="To"/>
+/// take in every line.</param>
+/// <param name="TooLarge">A line number in the range is too large to be one.</param>
+internal readonly partial record struct FileSelector(string Entry, string Glob, int From, int To, bool HasRange,
+    bool TooLarge = false)
 {
-    public bool HasRange => From > 1 || To < int.MaxValue;
-
     public static FileSelector Parse(string entry)
     {
         var m = RangeSuffix().Match(entry);
         if (!m.Success || m.Groups["glob"].Value.Length == 0)
         {
-            return new FileSelector(entry, entry, 1, int.MaxValue);
+            return new FileSelector(entry, entry, 1, int.MaxValue, HasRange: false);
         }
-        var from = ParseLine(m.Groups["from"].Value);
-        var to = m.Groups["to"].Success ? ParseLine(m.Groups["to"].Value) : from;
-        return new FileSelector(entry, m.Groups["glob"].Value, from, to);
+        var fromOk = int.TryParse(m.Groups["from"].Value, out var from);
+        var toOk = true;
+        var to = from;
+        if (m.Groups["to"].Success)
+        {
+            toOk = int.TryParse(m.Groups["to"].Value, out to);
+        }
+        return new FileSelector(entry, m.Groups["glob"].Value, from, to, HasRange: true, TooLarge: !fromOk || !toOk);
     }
-
-    static int ParseLine(string digits) => int.TryParse(digits, out var n) ? n : int.MaxValue;
 
     /// <summary>A comma-separated <c>--files</c> value as its entries.</summary>
     public static IReadOnlyList<FileSelector> Split(string? csv) => [.. FileGlob.Split(csv).Select(Parse)];
@@ -37,9 +42,18 @@ internal readonly partial record struct FileSelector(string Entry, string Glob, 
     /// <summary>What is wrong with an entry's range, or null when it has none or it reads as a range.</summary>
     public string? Problem() =>
         !HasRange ? null
-            : From < 1 ? $"--files entry '{Entry}': lines count from 1"
-                : To < From ? $"--files entry '{Entry}': the range ends before it starts"
-                    : null;
+            : TooLarge ? $"--files entry '{Entry}': a line number is too large"
+                : From < 1 ? $"--files entry '{Entry}': lines count from 1"
+                    : To < From ? $"--files entry '{Entry}': the range ends before it starts"
+                        : null;
+
+    /// <summary>The first problem with any entry of a <c>--files</c> value, or null.</summary>
+    public static string? ProblemIn(string? csv) => Split(csv)
+        .Select(s => s.Problem())
+        .FirstOrDefault(p => p is not null);
+
+    /// <summary>The entry narrowed to one file the glob matches, its range kept.</summary>
+    public string For(string file) => HasRange ? $"{file}:{From}-{To}" : file;
 
     public bool Matches(string path) => FileGlob.Matches(Glob, path);
 

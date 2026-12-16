@@ -22,9 +22,39 @@ internal static class TypeFilter
             };
     }
 
-    /// <summary>A comma-separated <c>--filter</c> value as its entries, as written.</summary>
-    public static string[] Split(string? csv) =>
-        (csv ?? "").Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    /// <summary>A comma-separated <c>--filter</c> value as its entries, as written. A comma inside brackets separates
+    /// parameter or type arguments (<c>Ns.T.Parse(string, int)</c>), not entries.</summary>
+    public static string[] Split(string? csv)
+    {
+        var entries = new List<string>();
+        var s = csv ?? "";
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i <= s.Length; i++)
+        {
+            var c = i < s.Length ? s[i] : ',';
+            // An operator's < (Ns.T.<, operator <) opens nothing: a type argument list follows a name.
+            if (c is '(' or '[' or '{' || c == '<' && i > 0 && (char.IsLetterOrDigit(
+                    s[i - 1]) || s[i - 1] is '_' or '`'))
+            {
+                depth++;
+            }
+            else if (c is ')' or ']' or '>' or '}')
+            {
+                depth = Math.Max(0, depth - 1);
+            }
+            else if (c == ',' && (depth == 0 || i == s.Length))
+            {
+                if (s[start..i].Trim() is { Length: > 0 } entry)
+                {
+                    entries.Add(entry);
+                }
+                start = i + 1;
+                depth = 0;
+            }
+        }
+        return [.. entries];
+    }
 
     /// <summary>Does the <c>--filter</c> entry <paramref name="entry"/> take in the type named <paramref name="type"/>
     /// (as the catalog's <c>DeclaringType</c> names it)?</summary>

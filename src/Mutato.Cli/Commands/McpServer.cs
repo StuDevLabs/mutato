@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mutato.Cli.Records;
 using Mutato.Cli.Scope;
+using Mutato.Cli.Setup;
 
 namespace Mutato.Cli.Commands;
 
@@ -607,9 +608,10 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
         Description = "Start a mutation run in the background and return its id at once (a run takes minutes or "
             + "longer). With no scope it mutates only the working tree's changes against the default branch; since, "
             + "files and filter narrow or move it, and scope \"all\" drops that default (a scope set in the repo's "
-            + ".mutato/ config still applies, as it does to every run). With files or filter, the call waits for the "
-            + "build (up to 50 s) to check that each entry names something in the code, and an entry that names "
-            + "nothing comes back as this call's error with the nearest names. Refused, naming the run, "
+            + ".mutato/ config still applies, as it does to every run). With files or filter (here or in the config), "
+            + "the call waits for the build (up to 50 s) to check that each entry names something in the code, and an "
+            + "entry that names nothing comes back as this call's error with the nearest names; a longer build leaves "
+            + "the check to run_status, as the result's next step says. Refused, naming the run, "
             + "while another run is going in this clone. Never edits code.",
         InputSchema = new InputSchema
         {
@@ -833,9 +835,11 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
 
         // A selector is checked once the build has said what the code declares: waited for here, so one that names
         // nothing comes back as this call's error rather than as a run that seemed to start.
-        var ended = filter is not null || files is not null
-            ? await PastScopeCheckAsync(result.RunDir!, ct)
-            : null;
+        // The config's selectors are checked as the call's are.
+        var config = MutationConfig.Peek(null, repoDir).Config;
+        var selectors = filter is not null || files is not null || config?.Filter is not null
+            || config?.Files is { Length: > 0 };
+        var ended = selectors ? await PastScopeCheckAsync(result.RunDir!, ct) : null;
         if (ended is { Problem: RunProblem.SelectorMiss })
         {
             return ToolResult.Error($"run {result.Id} stopped before running anything: {ended.SelectorMiss} "
@@ -851,7 +855,11 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
             Outcome = ended?.Outcome,
             Next = ended is { Phase: RunPhase.Done, Totals: null }
                 ? "nothing in this scope has a mutant to run: widen it if that is unexpected"
-                : $"run_status with runId \"{result.Id}\" and waitSeconds {McpServer.MaxWaitSeconds} to wait for it",
+                : selectors && ended is null
+                    ? $"the build outlasted this call, so the selectors are not checked yet: run_status with runId "
+                        + $"\"{result.Id}\" and waitSeconds {McpServer.MaxWaitSeconds} to wait for it; its outcome says "
+                        + "if one names nothing"
+                    : $"run_status with runId \"{result.Id}\" and waitSeconds {McpServer.MaxWaitSeconds} to wait for it",
         }, Compact.StartRunResult);
     }
 

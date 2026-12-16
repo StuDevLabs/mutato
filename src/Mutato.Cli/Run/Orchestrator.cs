@@ -90,8 +90,9 @@ internal static partial class Orchestrator
     {
         // --since with an empty diff is a PASS, not an error (a docs-only PR in CI must go
         // green) — say why and exit 0 before building anything. --baseline-only still runs:
-        // its point is the suite green-check, not the mutants.
-        if (plan.SinceScope is { IsEmpty: true } && !plan.BaselineOnly)
+        // its point is the suite green-check, not the mutants. A run with selectors builds anyway: only the build says
+        // what the code declares, and a selector that names nothing must stop the run, not pass with it.
+        if (plan.SinceScope is { IsEmpty: true } && !plan.BaselineOnly && plan.Filter is null && plan.Files is null)
         {
             return RunScope.SinceNothingToMutate(plan, "no .cs changes");
         }

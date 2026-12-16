@@ -5550,6 +5550,8 @@ let private collectFiles
 
     // Every source declares types for the others, whether it is mutated or not.
     let declaredTypes = ResizeArray<string>()
+    // A source that didn't parse declares types no one can list, so the list is left out rather than short.
+    let mutable typesComplete = true
 
     for _, full in userSources do
         try
@@ -5562,15 +5564,27 @@ let private collectFiles
                 if declareTypes then
                     for scope in typeScopes (mkFileText text) parsed.ParseTree do
                         declaredTypes.Add scope.Name
+            else
+                typesComplete <- false
         with _ ->
-            ()
+            typesComplete <- false
 
-    // What a selector is checked against: every source and type, before any scope narrows them (DeclaredCode).
+    // What a selector is checked against: every source and type, before any scope narrows them (DeclaredCode). A
+    // signature file is a source a --files entry may name, though it has nothing to mutate.
     if cx.CatalogPath <> "" then
+        let signatures =
+            argv
+            |> Array.filter (fun a -> isSourceArg a && a.EndsWith ".fsi")
+            |> Array.map Path.GetFullPath
+            |> Array.filter (fun full -> not (isGenerated full))
+
         DeclaredCode.Write(
             cx.CatalogPath,
-            userSources |> Array.map snd,
-            (if declareTypes then declaredTypes :> seq<string> else null)
+            Array.append (userSources |> Array.map snd) signatures,
+            (if declareTypes && typesComplete then
+                 declaredTypes :> seq<string>
+             else
+                 null)
         )
 
     for a, full in userSources do

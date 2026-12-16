@@ -62,7 +62,9 @@ public class ScopeSelectorTests
 
     [Test]
     [Arguments("Foo.cs:0", "lines count from 1")]
+    [Arguments("Foo.cs:0-2147483647", "lines count from 1")]
     [Arguments("Foo.cs:20-10", "ends before it starts")]
+    [Arguments("Foo.cs:2147483648-2147483647", "too large")]
     public async Task A_range_that_names_no_line_is_refused(string entry, string problem)
     {
         await Assert.That(FileSelector.Parse(entry).Problem()).Contains(problem);
@@ -79,6 +81,15 @@ public class ScopeSelectorTests
         await Assert.That(misses[0]).IsEqualTo(
             "--filter entry 'ByteSizeLib.Bytesize' names no type or namespace in ByteSizeLib. "
             + "Did you mean ByteSizeLib.ByteSize?");
+    }
+
+    [Test]
+    public async Task A_comma_inside_brackets_is_not_an_entry_separator()
+    {
+        await Assert.That(TypeFilter.Split("Ns.Map<TKey, TValue>, Ns.U ,,Ns.W"))
+            .IsEquivalentTo(new[] { "Ns.Map<TKey, TValue>", "Ns.U", "Ns.W" });
+        await Assert.That(SelectorGuard.Misses("ByteSizeLib.EnumerableExtensions<T, U>", null, [ByteSizeLib], Flags))
+            .IsEmpty();
     }
 
     [Test]
@@ -162,11 +173,32 @@ public class ScopeSelectorTests
     [Test]
     public async Task A_recheck_keeps_the_runs_file_entries_that_match_its_mutants_ranges_and_all()
     {
-        string[] args = ["run", "--files", "src/Foo.cs:10-20,Bar.cs", "--files=Other.cs:5"];
+        var repo = Path.Combine(Path.GetTempPath(), "mutato-recheck-" + Guid.NewGuid().ToString("N"));
+        string[] args = ["run", "--files", $"{repo}/src/Foo.cs:10-20,Bar.cs", "--files=*.cs:5"];
 
-        await Assert.That(MutantQueries.RecheckFiles(args, ["src/Foo.cs", "src/Baz.cs"]))
-            .IsEqualTo("src/Foo.cs:10-20,src/Baz.cs");
-        await Assert.That(MutantQueries.RecheckFiles(["run", "--since", "main"], ["src/Foo.cs", "src/Foo.cs"]))
+        // Each file by its own path, with each range an entry of the run names it under, absolute or a glob.
+        await Assert.That(MutantQueries.RecheckFiles(args, ["src/Foo.cs", "src/Qux.cs"], repo))
+            .IsEqualTo("src/Foo.cs:10-20,src/Foo.cs:5-5,src/Qux.cs:5-5");
+        // An entry without a range takes the whole file.
+        await Assert.That(MutantQueries.RecheckFiles(args, ["src/Bar.cs"], repo)).IsEqualTo("src/Bar.cs");
+        await Assert.That(MutantQueries.RecheckFiles(["run", "--since", "main"], ["src/Foo.cs", "src/Foo.cs"], repo))
             .IsEqualTo("src/Foo.cs");
+    }
+
+    [Test]
+    public async Task A_recheck_keeps_the_ranges_the_config_named()
+    {
+        var repo = Path.Combine(Path.GetTempPath(), "mutato-recheck-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(repo, ".mutato"));
+        try
+        {
+            File.WriteAllText(Path.Combine(repo, ".mutato", "config.json"), """{ "files": ["Foo.cs:10-20"] }""");
+
+            await Assert.That(MutantQueries.RecheckFiles(["run"], ["src/Foo.cs"], repo)).IsEqualTo("src/Foo.cs:10-20");
+        }
+        finally
+        {
+            Directory.Delete(repo, recursive: true);
+        }
     }
 }

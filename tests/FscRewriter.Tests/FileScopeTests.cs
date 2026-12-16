@@ -83,6 +83,23 @@ public class FileScopeTests
     }
 
     [Test]
+    public async Task A_signature_file_is_a_declared_source()
+    {
+        // --files Snippet.fsi names a file in the compile: an empty scope, not a miss.
+        var r = Snippets.Collect(Main, signature: """
+            namespace Probe
+
+            module Main =
+                val minus: int -> int -> int
+            """);
+
+        var declared = DeclaredCode.Read(Path.Combine(r.Dir, "catalog.json")) ?? throw new InvalidOperationException(
+            r.Dump());
+        await Assert.That(declared.Files.Select(Path.GetFileName).Order().SequenceEqual(["Snippet.fs", "Snippet.fsi"]))
+            .IsTrue().Because(string.Join(", ", declared.Files));
+    }
+
+    [Test]
     public async Task Without_a_filter_no_types_are_declared()
     {
         var r = Snippets.Collect(Main, extraSources: [(ExtraName, Extra)]);
