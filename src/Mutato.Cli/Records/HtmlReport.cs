@@ -25,7 +25,7 @@ internal static class HtmlReport
         string title,
         TimeProvider time,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
-        IReadOnlyList<string>? trustNotes = null,
+        IReadOnlyList<TrustNote>? trustNotes = null,
         Func<Mutant, string>? targetOf = null,
         ReportTests? tests = null,
         string? noScore = null)
@@ -87,7 +87,24 @@ internal static class HtmlReport
                 w.WriteStartArray("trust");
                 foreach (var n in trustNotes)
                 {
-                    w.WriteStringValue(n);
+                    w.WriteStartObject();
+                    w.WriteString("title", n.Title);
+                    w.WriteStartArray("facts");
+                    foreach (var f in n.Facts)
+                    {
+                        w.WriteStartArray();
+                        w.WriteStringValue(f.Label);
+                        w.WriteStringValue(f.Value);
+                        w.WriteEndArray();
+                    }
+                    w.WriteEndArray();
+                    w.WriteString("effect", n.Effect);
+                    if (n.Fix is not null)
+                    {
+                        w.WriteString("fix", n.Fix);
+                    }
+                    w.WriteBoolean("caution", n.Caution);
+                    w.WriteEndObject();
                 }
                 w.WriteEndArray();
             }

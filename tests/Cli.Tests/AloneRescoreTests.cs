@@ -230,13 +230,13 @@ public class AloneRescoreTests
         // A kind with none held isn't named: a guard kill alone says nothing of hard kills.
         var guard = new AloneRescoreTally(1, 0, 0, 0, 1, 0, 0, TimedOut: 1);
         await Assert.That(guard.Row).StartsWith("1 timed out or ended by a deadline guard, beside other lanes");
-        await Assert.That(guard.Note).DoesNotContain("hard-killed");
+        await Assert.That(TrustNotes.Alone(guard).Facts[0].Value).IsEqualTo("1 timeout, while other mutants ran");
         // With one lane, only kills before any test started are held: nothing says other lanes ran.
         var oneLane = new AloneRescoreTally(2, 2, 0, 0, 2, 0, 0);
         await Assert.That(oneLane.Row).StartsWith("2 hard-killed (2 before any test of theirs started); each was read");
         await Assert.That(oneLane.Row).DoesNotContain("other lanes");
-        await Assert.That(oneLane.Note).DoesNotContain("other lanes");
-        await Assert.That(oneLane.Note).DoesNotContain("several lanes");
+        await Assert.That(TrustNotes.Alone(oneLane).Facts[0].Value).IsEqualTo(
+            "2 forced stops, before any of their tests started");
         // Some of each: the lanes are the rest's.
         var mixed = new AloneRescoreTally(3, 1, 0, 0, 3, 0, 0, TimedOut: 1);
         await Assert.That(mixed.Row).StartsWith("2 hard-killed (1 before any test of theirs started), 1 timed out or "
@@ -262,13 +262,23 @@ public class AloneRescoreTests
         await Assert.That(stopped.Lead).IsEqualTo("7 kill(s) held, 5 re-scored alone, 0 flipped to survived");
         await Assert.That(stopped.Row).Contains("5 of them were read again on one lane");
         await Assert.That(stopped.Row).DoesNotContain("each was read again");
-        await Assert.That(stopped.Note).DoesNotContain("None was scored from that run");
-        await Assert.That(stopped.Note).Contains("5 of them were run again on one lane");
+        var note = TrustNotes.Alone(stopped);
+        await Assert.That(note.Facts.Skip(1)).IsEquivalentTo(new TrustFact[]
+        {
+            new("Re-run alone", "5: 0 survived, 5 killed again"),
+            new("Kept as killed", $"2, after {AloneRescore.StreakToStop} in a row were killed again"),
+        });
+        // None of those read alone flipped, so the two kept are no more in doubt than the five.
+        await Assert.That(note.Caution).IsFalse();
+        var doubtful = TrustNotes.Alone(new AloneRescoreTally(8, 0, 1, 0, 5, 0, 2));
+        await Assert.That(doubtful.Caution).IsTrue();
+        await Assert.That(doubtful.Effect).Contains("a few of the 2 kept as killed may be survivors too");
         // All read: the wording stays.
         var all = new AloneRescoreTally(26, 0, 11, 15, 0, 0, 0);
         await Assert.That(all.Lead).IsEqualTo("26 kill(s) re-scored alone, 11 flipped to survived");
         await Assert.That(all.Row).Contains("each was read again on one lane");
-        await Assert.That(all.Note).Contains("None was scored from that run");
+        await Assert.That(TrustNotes.Alone(all).Facts).Contains(
+            new TrustFact("Re-run alone", "26: 11 survived, 15 killed again"));
     }
 
     [Test]
@@ -283,9 +293,13 @@ public class AloneRescoreTests
         await Assert.That(TrustNotes.For(audit: null, scan)).IsEmpty();
         var notes = TrustNotes.For(audit: null, scan, alone: new AloneRescoreTally(26, 3, 11, 15, 0, 0, 0));
         await Assert.That(notes).Count().IsEqualTo(1);
-        await Assert.That(notes[0]).Contains(
-            "26 warm run(s) ended in a way a busy machine or a neighbour's mutant can cause: 26 hard-killed (3 before "
-            + "any test of theirs started), the rest while other lanes ran");
-        await Assert.That(notes[0]).Contains("11 survived, 15 killed by a failing test");
+        await Assert.That(notes[0].Title).IsEqualTo("26 kills checked again on their own");
+        await Assert.That(notes[0].Facts).IsEquivalentTo(new TrustFact[]
+        {
+            new("Stopped by", "26 forced stops, 3 before any of their tests started, the rest while other mutants ran"),
+            new("Re-run alone", "26: 11 survived, 15 killed again"),
+        });
+        // Every one was read alone, so no verdict on the page rests on the first reading.
+        await Assert.That(notes[0].Caution).IsFalse();
     }
 }

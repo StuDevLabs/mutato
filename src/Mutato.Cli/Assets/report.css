@@ -389,21 +389,40 @@ td .cov.split .tmore { flex: none }
 }
 .viewbtn:hover { border-color: var(--faint); color: var(--fg) }
 
-/* Trust banner: a run-level caveat on the verdicts themselves. Deliberately loud and
-   full-width — it qualifies the score, so it must not read as a dismissible footnote. */
+/* Trust banner: run-level notes on the verdicts. A caution, a verdict that may be wrong, is
+   loud and full-width: it qualifies the score, so it must not read as a dismissible footnote.
+   The other notes only say how the run went, so they sit folded and quiet. */
 .trust {
   /* row 1 of the two-row grid, so <main> keeps column 2 below it. Without the explicit
      row, auto-placement pushes <main> to row 2 / column 1 — under the sidebar. */
   grid-column: 2; grid-row: 1; align-self: start;
   margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.trust .caution {
   padding: 12px 16px;
   border-left: 3px solid var(--survived);
   background: color-mix(in srgb, var(--survived) 10%, transparent);
   border-radius: 4px;
-  font-size: 13px;
-  line-height: 1.55;
 }
-.trust b { display: block; margin-bottom: 4px; color: var(--survived) }
+.trust .caution > b { display: block; margin-bottom: 8px; color: var(--survived) }
+.trust .notes { padding: 8px 16px }
+.trust .notes summary { color: var(--dim) }
+/* One finding: a title, its numbers as a label/value grid, what it means, what to do. */
+.trust .tn + .tn { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line) }
+.trust .notes .tn:first-of-type { margin-top: 2px }
+.trust .tt { font-weight: 600 }
+.trust dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 14px; margin: 6px 0 }
+.trust dt { color: var(--dim) }
+.trust dd { margin: 0; font-variant-numeric: tabular-nums }
+.trust .tn p { margin: 4px 0 0; color: var(--dim) }
+.trust .tn p.fix::before { content: "→ " }
+.trust code { font: 12px var(--mono); padding: 0 4px; border-radius: 3px; background: var(--panel2) }
+.trust .caution + .notes { margin-top: 6px }
+.trust .notes summary { cursor: pointer; font-size: 12px }
+.trust .notes summary:hover { color: var(--fg) }
+.trust .notes[open] summary { margin-bottom: 6px }
 
 /* Narrow layout. Must come LAST: it resets the explicit grid placement above, and
    `.trust` is defined after the main-pane rules — at equal specificity source order

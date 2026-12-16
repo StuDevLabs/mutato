@@ -310,7 +310,7 @@ internal static class RunReport
             reporter.WriteResults(RunResults.From(outcome, ctx.KeyCatalog ?? outcome.Catalog,
                 Directory.GetCurrentDirectory(), reportedCoverage ??= ctx.ReportedCoverage(),
                 ctx.Baselines ?? new Dictionary<string, double>(), ctx.Tests ?? ReportTests.None,
-                TrustNotesOf(), ctx.TargetOf, ctx.TargetFileName, sweep.Runs.TimeoutKilled + sweep.Runs.CrashKilled,
+                [.. TrustNotesOf().Select(n => n.Text)], ctx.TargetOf, ctx.TargetFileName, sweep.Runs.TimeoutKilled + sweep.Runs.CrashKilled,
                 ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
         }
         // Every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.
@@ -318,7 +318,7 @@ internal static class RunReport
             ? ExitCodes.NoResult
             : ExitCode(outcome, ctx.Aborted, plan.ThresholdBreak);
 
-        IReadOnlyList<string> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
+        IReadOnlyList<TrustNote> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Runs.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says.
             leakSpreads: failing.Count > 1, systemicHardKills: sweep.Runs.SystemicHardKills, alone: sweep.Alone);

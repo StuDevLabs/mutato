@@ -856,8 +856,11 @@ public class RunHistoryTests
             pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
         await Assert.That(TrustNotes.For(null, scan, reuse: new ReuseSummary(0, 0, 0, 3, 0))).IsEmpty();
         var note = TrustNotes.For(null, scan, reuse: new ReuseSummary(12, 30, 4, 3, 1)).Single();
-        await Assert.That(note).Contains("12 survivor(s), 30 kill(s) and 4 hang(s) were taken from the run history");
-        await Assert.That(note).Contains("1 disagreed");
+        await Assert.That(note.Facts).IsEquivalentTo(new TrustFact[]
+        {
+            new("Reused", "12 survived, 30 killed, 4 hung"),
+            new("Spot-checked", "3 run again: 1 disagreed (no longer reused)"),
+        });
     }
 }
 

@@ -180,7 +180,7 @@ public class LinkedSourcesTests
         var notes = TrustNotes.For(audit: null, scan, linked: "Lib.Tests.dll compiles its own copy of …");
 
         await Assert.That(notes).Count().IsEqualTo(1);
-        await Assert.That(notes[0]).Contains("compiles its own copy");
+        await Assert.That(notes[0].Effect).Contains("compiles its own copy");
     }
 
     private static string Emit(string dir, DebugInformationFormat format, params (string Path, string Source)[] files)
