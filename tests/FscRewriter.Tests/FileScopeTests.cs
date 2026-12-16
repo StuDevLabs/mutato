@@ -94,6 +94,12 @@ public class FileScopeTests
             let twice = n * 2
             member _.Add(m: int) = n + m + twice
             member val Size = n - 1 with get, set
+            interface System.IDisposable with
+                member _.Dispose() = ignore (n + 1)
+
+        [<AbstractClass>]
+        type Shape() =
+            abstract Area: int -> int
         """;
 
     [Test]
@@ -109,23 +115,33 @@ public class FileScopeTests
             .IsEquivalentTo(new[] { "Probe.Box.Add" }).Because(string.Join("; ", owners));
         await Assert.That(r.Catalog.Where(m => m.StartLine == 9).Select(m => m.Owner).Distinct())
             .IsEquivalentTo(new[] { "Probe.Box.twice" }).Because(string.Join("; ", owners));
+        // An auto-property's initializer is the property's, an interface member's body the member's.
+        await Assert.That(r.Catalog.Where(m => m.StartLine == 11).Select(m => m.Owner).Distinct())
+            .IsEquivalentTo(new[] { "Probe.Box.Size" }).Because(string.Join("; ", owners));
+        await Assert.That(r.Catalog.Where(m => m.StartLine == 13).Select(m => m.Owner).Distinct())
+            .IsEquivalentTo(new[] { "Probe.Box.Dispose" }).Because(string.Join("; ", owners));
         // MethodName keeps its own attribution: the mutant handle and the run history key on it.
+        var methods = string.Join("; ", r.Catalog.Select(m => $"{m.StartLine} {m.MethodName}"));
         await Assert.That(r.Catalog.Where(m => m.StartLine == 5).Select(m => m.MethodName).Distinct())
-            .IsEquivalentTo(new[] { "inner" }).Because(
-                string.Join("; ", r.Catalog.Select(m => $"{m.StartLine} {m.MethodName}")));
+            .IsEquivalentTo(new[] { "inner" }).Because(methods);
+        await Assert.That(r.Catalog.Where(m => m.StartLine == 11).Select(m => m.MethodName).Distinct())
+            .DoesNotContain("Size").Because(methods);
     }
 
     [Test]
     public async Task Under_a_filter_the_members_of_the_types_it_reaches_are_declared()
     {
-        var r = Snippets.Collect(Owners, typeFilter: "Probe.Box.Add");
+        var r = Snippets.Collect(Owners, typeFilter: "Probe.Box.Add,Probe.Shape.Area");
 
         var declared = DeclaredCode.Read(Path.Combine(r.Dir, "catalog.json")) ?? throw new InvalidOperationException(
             r.Dump());
-        await Assert.That(declared.Members!.Order().SequenceEqual([
+        // An interface's members, implemented in the type, and an abstract member, which has no code.
+        await Assert.That(declared.Members!.Order(StringComparer.Ordinal).SequenceEqual([
                 "Probe.Box.Add",
+                "Probe.Box.Dispose",
                 "Probe.Box.Size",
-                "Probe.Box.twice"
+                "Probe.Box.twice",
+                "Probe.Shape.Area"
             ]))
             .IsTrue().Because(string.Join(", ", declared.Members!));
     }

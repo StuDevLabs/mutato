@@ -202,6 +202,29 @@ public class ScopeSelectorTests
     [Arguments("M:ByteSizeLib.ByteSize.get_Bytes", "P:ByteSizeLib.ByteSize.Bytes", true)]
     [Arguments("P:ByteSizeLib.ByteSize.Parse(System.String)", "M:ByteSizeLib.ByteSize.Parse(System.String)", false)]
     [Arguments("M:Ns.T.Sort``1(``0[])", "M:Ns.T.Sort``1(``0[])", true)]
+    [Arguments("m:Ns.T.Run", "M:Ns.T.Run", true)]
+    [Arguments("M:Ns.T.set_Bytes(System.Int64)", "P:Ns.T.Bytes", true)]
+    // A signature names one member: its arities, return type and interface's type arguments are its own.
+    [Arguments("M:Ns.T.Run", "M:Ns.T.Run``1", false)]
+    [Arguments("M:Ns.T.F(System.Int32)", "M:Ns.T.F``1(System.Int32)", false)]
+    [Arguments("M:Ns.Box`1.Get", "M:Ns.Box`2.Get", false)]
+    [Arguments("M:Ns.T.op_Implicit(Ns.T)~System.Int32", "M:Ns.T.op_Implicit(Ns.T)~System.Int32", true)]
+    [Arguments("M:Ns.T.op_Implicit(Ns.T)~System.Int32", "M:Ns.T.op_Implicit(Ns.T)~System.Int64", false)]
+    [Arguments("M:Ns.C.Ns#IFoo{System#Int32}#Run", "M:Ns.C.Ns#IFoo{System#Int32}#Run", true)]
+    [Arguments("M:Ns.C.Ns#IFoo{System#Int32}#Run", "M:Ns.C.Ns#IFoo{System#String}#Run", false)]
+    [Arguments("M:Ns.T.F``1(``0)", "M:Ns.T.F``1(``0[])", false)]
+    [Arguments("M:Ns.T.F(A.Token)", "M:Ns.T.F(B.Token)", false)]
+    // A parameter type: a type parameter's marks, a nullable value type, a qualified name, an outer type's arguments.
+    [Arguments("Ns.Box<T,U>.Get", "M:Ns.Box`1.Get", false)]
+    [Arguments("Ns.T.F(T[])", "M:Ns.T.F``1(``0)", false)]
+    [Arguments("Ns.T.F(T[])", "M:Ns.T.F``1(``0[])", true)]
+    [Arguments("Ns.T.Get(int?)", "M:Ns.T.Get(System.Int32)", false)]
+    [Arguments("Ns.T.Get(string?)", "M:Ns.T.Get(System.String)", true)]
+    [Arguments("Ns.T.F(Token)", "M:Ns.T.F(B.Token)", true)]
+    [Arguments("Ns.T.F(A.Token)", "M:Ns.T.F(Ns.A.Token)", true)]
+    [Arguments("Ns.T.F(A.Token)", "M:Ns.T.F(Ns.B.Token)", false)]
+    [Arguments("Ns.T.F(Outer<int>.Inner)", "M:Ns.T.F(Ns.Outer{System.Int32}.Inner)", true)]
+    [Arguments("Ns.T.F(Outer<int>.Inner)", "M:Ns.T.F(Ns.Outer{System.String}.Inner)", false)]
     // F# owners are by name: parameters are never compared.
     [Arguments("Ns.Module.parse", "Ns.Module.parse", true)]
     [Arguments("Ns.Module.parse(string)", "Ns.Module.parse", true)]
@@ -209,6 +232,37 @@ public class ScopeSelectorTests
     public async Task A_member_entry_names_its_owners(string entry, string owner, bool named)
     {
         await Assert.That(MemberSelector.Matches(entry, owner)).IsEqualTo(named);
+    }
+
+    [Test]
+    public async Task A_member_entry_s_type_is_the_longest_declared_one_it_starts_with()
+    {
+        var named = MemberSelector.For("Ns.Outer.Inner.Run", t => t is "Ns.Outer" or "Ns.Outer.Inner");
+
+        await Assert.That(named("M:Ns.Outer.Inner.Run")).IsTrue();
+        await Assert.That(named("M:Ns.Outer.Ns#Outer#Inner#Run")).IsFalse();
+        await Assert.That(MemberSelector.Matches("Ns.Outer.Inner.Run", "M:Ns.Outer.Ns#Outer#Inner#Run")).IsTrue();
+    }
+
+    [Test]
+    public async Task A_member_s_signature_names_no_type()
+    {
+        await Assert.That(TypeFilter.Selects("M:ByteSizeLib.ByteSize", "ByteSizeLib.ByteSize")).IsFalse();
+        await Assert.That(TypeFilter.Selects("t:ByteSizeLib.ByteSize", "ByteSizeLib.ByteSize")).IsTrue();
+        await Assert.That(TypeFilter.For("m:ByteSizeLib.ByteSize.Clamp")("ByteSizeLib.ByteSize")).IsTrue();
+        await Assert.That(SelectorGuard.Misses("M:ByteSizeLib.ByteSize", null, [ByteSizeLib], Flags)).Count()
+            .IsEqualTo(1);
+        await Assert.That(SelectorGuard.Misses("m:ByteSizeLib.ByteSize.Parse(System.String)", null, [ByteSizeLib],
+            Flags)).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_signature_with_the_wrong_arity_suggests_the_overloads()
+    {
+        var misses = SelectorGuard.Misses("M:ByteSizeLib.ByteSize.Parse(System.Int32)", null, [ByteSizeLib], Flags);
+
+        await Assert.That(misses.Single()).EndsWith("Did you mean M:ByteSizeLib.ByteSize.Parse(System.String) or "
+            + "M:ByteSizeLib.ByteSize.Parse(System.String,System.IFormatProvider)?");
     }
 
     [Test]

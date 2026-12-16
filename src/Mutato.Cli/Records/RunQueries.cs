@@ -493,6 +493,10 @@ internal static class RunQueries
             {
                 yield return $"  {i.Handle}  {i.Where}  {i.Operator}  {i.Change}";
                 yield return $"      in {i.Member}";
+                if (i.Signature is { } signature)
+                {
+                    yield return $"      signature: {signature}";
+                }
                 if (i.TestGroups is { Count: > 0 } groups)
                 {
                     // One line, each class said once by its bare name, qualified only where two would read alike.

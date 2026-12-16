@@ -24,10 +24,11 @@ internal static class SelectorGuard
         {
             var types = declared.SelectMany(d => d.Code.Types!).Distinct(StringComparer.Ordinal).ToList();
             var members = declared.SelectMany(d => d.Code.Members!).Distinct(StringComparer.Ordinal).ToList();
+            var isType = new HashSet<string>(types.Select(TypeFilter.Normalize), StringComparer.OrdinalIgnoreCase);
             foreach (var entry in TypeFilter.Split(filter))
             {
                 if (!types.Any(t => TypeFilter.Selects(entry, t))
-                    && !members.Any(m => MemberSelector.Matches(entry, m)))
+                    && !members.Any(MemberSelector.For(entry, isType.Contains)))
                 {
                     misses.Add($"{Name(origin.FilterFromConfig, "filter")} entry '{entry}' names no type, namespace "
                         + $"or member in {where}.{Suggest(MemberSuggestions(entry, members) ?? TypeSuggestions(entry, types))}");
@@ -77,14 +78,16 @@ internal static class SelectorGuard
     /// distance. Null when it starts with no declared type, or no member is near.</summary>
     internal static IReadOnlyList<string>? MemberSuggestions(string entry, IReadOnlyList<string> members)
     {
-        var open = entry.IndexOf('(');
-        var head = open > 0 ? entry[..open].Trim() : entry;
+        // A signature's overloads are those of the member its name names.
+        var open = entry.IndexOfAny(['(', '~']);
+        var head = MemberSelector.Unprefixed(open > 0 ? entry[..open].Trim() : entry);
         var ofType = MemberSelector.OfTypeNamed(head, members).ToList();
         if (ofType.Count == 0)
         {
             return null;
         }
-        if (open > 0 && ofType.Where(o => MemberSelector.Matches(head, o.Owner)).ToList() is { Count: > 0 } overloads)
+        if ((open > 0 || head != entry) && ofType.Where(o => MemberSelector.Matches(head, o.Owner)).ToList() is
+            { Count: > 0 } overloads)
         {
             return [
                 .. overloads.Select(o => MemberSelector.Signature(o.Owner) ?? o.Owner).Order(StringComparer.Ordinal)

@@ -62,8 +62,10 @@ internal static partial class TypeFilter
     }
 
     /// <summary>Does the <c>--filter</c> entry <paramref name="entry"/> name the type <paramref name="type"/> (as the
-    /// catalog's <c>DeclaringType</c> names it), or a namespace or type it is in?</summary>
-    public static bool Selects(string entry, string type) => Names(Normalize(entry), Normalize(type));
+    /// catalog's <c>DeclaringType</c> names it), or a namespace or type it is in? A member's signature
+    /// (<c>M:</c>, <c>P:</c>, <c>F:</c>, <c>E:</c>) names a member, never a type.</summary>
+    public static bool Selects(string entry, string type) =>
+        Kind(entry.TrimStart()) is null or 'T' && Names(Normalize(entry.Trim()), Normalize(type));
 
     static bool Names(string filter, string type) =>
         type.Equals(filter, StringComparison.OrdinalIgnoreCase)
@@ -73,12 +75,17 @@ internal static partial class TypeFilter
     /// arities, and nested types joined by dots.</summary>
     internal static string Normalize(string s)
     {
-        if (s.Length > 2 && s[1] == ':' && "TMPFE".Contains(s[0]))
+        if (Kind(s) is not null)
         {
             s = s[2..];
         }
         return NestedPlus().Replace(Arity().Replace(StripGenerics(s), ""), ".");
     }
+
+    /// <summary>A documentation id's kind prefix, upper-cased; null for an entry without one.</summary>
+    static char? Kind(string s) =>
+        s.Length > 2 && s[1] == ':' && "TMPFE".Contains(char.ToUpperInvariant(s[0])) ? char.ToUpperInvariant(s[0])
+            : null;
 
     // Remove every angle-bracket type-parameter/argument group from a type display string:
     // "Ns.Chunk<TEnumerator, TSource>" -> "Ns.Chunk", "Outer<T>.Inner<U>" -> "Outer.Inner".

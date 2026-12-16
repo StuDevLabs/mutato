@@ -2267,7 +2267,15 @@ let private patternConsts (p: SynPat) : (Range * SynConst) list =
 //  * binding scopes — collected during the generic expression walk below, for
 //    MethodName (innermost binding wins; local functions attribute to themselves).
 
-type private Scope = { Name: string; Start: int; End: int }
+/// A named stretch of a file. `Owner` is the member a mutant in it belongs to, for `CatalogMutant.Owner`: a binding's
+/// name, or an auto-property's, which attributes no `Name`; "" for none.
+type private Scope =
+    {
+        Name: string
+        Owner: string
+        Start: int
+        End: int
+    }
 
 let private identPath (ids: Ident list) =
     String.Join(".", ids |> List.map (fun i -> i.idText))
@@ -2280,7 +2288,13 @@ let private typeScopes (ft: FileText) (input: ParsedInput) : Scope list =
         let e = offsetAt ft m.EndLine m.EndColumn
 
         if s >= 0 && e > s then
-            acc.Add { Name = name; Start = s; End = e }
+            acc.Add
+                {
+                    Name = name
+                    Owner = ""
+                    Start = s
+                    End = e
+                }
 
     let rec decls (path: string) (ds: SynModuleDecl list) =
         for d in ds do
@@ -2358,17 +2372,25 @@ let private declaredBindings (reached: string -> bool) (input: ParsedInput) : st
                         | SynTypeDefnRepr.ObjectModel(members = om) -> om
                         | _ -> []
 
-                    for md in inRepr @ ms do
-                        match md with
-                        | SynMemberDefn.Member(memberDefn = b) -> add p b
-                        | SynMemberDefn.LetBindings(bindings = bs) ->
-                            for b in bs do
-                                add p b
-                        | SynMemberDefn.AutoProperty(ident = id) when reached p -> acc.Add(join p id.idText)
-                        | SynMemberDefn.GetSetMember(memberDefnForGet = g; memberDefnForSet = s) ->
-                            Option.iter (add p) g
-                            Option.iter (add p) s
-                        | _ -> ()
+                    let rec members (mds: SynMemberDefn list) =
+                        for md in mds do
+                            match md with
+                            | SynMemberDefn.Member(memberDefn = b) -> add p b
+                            | SynMemberDefn.LetBindings(bindings = bs) ->
+                                for b in bs do
+                                    add p b
+                            | SynMemberDefn.AutoProperty(ident = id) when reached p -> acc.Add(join p id.idText)
+                            | SynMemberDefn.GetSetMember(memberDefnForGet = g; memberDefnForSet = s) ->
+                                Option.iter (add p) g
+                                Option.iter (add p) s
+                            // An abstract member has no code, but naming it is no miss.
+                            | SynMemberDefn.AbstractSlot(slotSig = SynValSig(ident = SynIdent(id, _))) when reached p ->
+                                acc.Add(join p id.idText)
+                            // An interface's members, implemented in the type, belong to it.
+                            | SynMemberDefn.Interface(members = Some ims) -> members ims
+                            | _ -> ()
+
+                    members (inRepr @ ms)
             | _ -> ()
 
     match input with
@@ -2823,9 +2845,12 @@ let private collectExprsAndBindings
                     // Every binding is recorded, a tuple pattern (`let (f, g) = …`) too: its range bounds the
                     // member hash. Only a named one attributes MethodName, so an unnamed one gets "".
                     if s >= 0 && e > s then
+                        let name = bindingName b |> Option.defaultValue ""
+
                         bindings.Add
                             {
-                                Name = bindingName b |> Option.defaultValue ""
+                                Name = name
+                                Owner = name
                                 Start = s
                                 End = e
                             }
@@ -2846,13 +2871,19 @@ let private collectExprsAndBindings
                 // `member val P = e` is no SynBinding either, but it is a member: its range bounds the member
                 // hash of everything in its initializer, a local `let` in it too. Unnamed, so it attributes
                 // no MethodName.
-                | SynMemberDefn.AutoProperty _ ->
+                | SynMemberDefn.AutoProperty(ident = id) ->
                     let m = md.Range
                     let s = offsetAt ft m.StartLine m.StartColumn
                     let e = offsetAt ft m.EndLine m.EndColumn
 
                     if s >= 0 && e > s then
-                        bindings.Add { Name = ""; Start = s; End = e }
+                        bindings.Add
+                            {
+                                Name = ""
+                                Owner = id.idText
+                                Start = s
+                                End = e
+                            }
 
                     pushFields md
                 | _ -> pushFields md
@@ -3370,11 +3401,11 @@ let private mkAt (cx: FileScan) (mFull: Range) (repls: (Range * string) list) (c
                             |> Option.defaultValue "<module>"
                         Member = memberHash ft tokens memberHashes allBindings types s
                         Owner =
-                            bindings
-                            |> List.filter (fun b -> s >= b.Start && s < b.End)
+                            allBindings
+                            |> List.filter (fun b -> b.Owner <> "" && s >= b.Start && s < b.End)
                             |> List.sortByDescending (fun b -> b.End - b.Start)
                             |> List.tryHead
-                            |> Option.map (fun b -> if declType = "" then b.Name else declType + "." + b.Name)
+                            |> Option.map (fun b -> if declType = "" then b.Owner else declType + "." + b.Owner)
                             |> Option.toObj
                         Line = mFull.StartLine
                         Col = mFull.StartColumn

@@ -287,6 +287,9 @@ public class SurvivorsQueryTests
         await Assert.That(error).IsNull();
         await Assert.That(RunQueries.Describe(page!).First())
             .Contains("1 survived").And.Contains("1 survivor not verified: first touch, over the reroute budget");
+        // A C# survivor's signature, to scope a rerun to its overload.
+        await Assert.That(RunQueries.Describe(page!)).Contains(
+            "      signature: M:Calc.Add(System.Int32,System.Int32)");
     }
 
     [Test]

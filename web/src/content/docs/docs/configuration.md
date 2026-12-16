@@ -361,8 +361,8 @@ A member selector is the type's full name, then the member as C# names it:
 | `MyLib.Lexer.Sort<T>`, ``MyLib.Lexer.Sort`1`` | the generic overloads with one type parameter |
 
 `mutato survivors`, `mutato mutant`, `results.json` and the MCP server print each
-mutant's `member` in this form, and all but the survivor list give, for C#, its
-`signature` (the documentation id) too: either pastes back into `--filter`. An F# member is named by its binding alone
+mutant's `member` in this form and, for C#, its `signature` (the documentation id)
+too: either pastes back into `--filter`, the signature naming that one overload. An F# member is named by its binding alone
 (`MyLib.Parse.token`): F# selectors take no parameter types, and code in a class's
 `let` belongs to that `let`.
 

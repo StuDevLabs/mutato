@@ -7,62 +7,36 @@ namespace Mutato.Cli.Scope;
 /// documentation id (<c>M:Ns.T.Parse(System.String)</c>) or an F# binding's name alone (<c>Ns.Module.parse</c>).
 /// Unprefixed, the entry is the owner's type, then the member's name in any of the spellings C# readers use
 /// (<c>.ctor</c>, <c>this[]</c>, <c>get_X</c>, <c>operator +</c>, <c>Sort&lt;T&gt;</c>, <c>System.IDisposable.Dispose</c>
-/// for an explicit implementation), then optionally the parameter types. Prefixed, it is a signature, compared part by
-/// part. Case is ignored throughout; an F# owner has no signature, so its parameters are never compared.</summary>
+/// for an explicit implementation), then optionally the parameter types. Prefixed, it is a signature: one member, its
+/// name, arities and return type as the documentation id has them, its parameter types as either side spells them.
+/// Case is ignored throughout; an F# owner has no signature, so its parameters are never compared.</summary>
 internal static partial class MemberSelector
 {
     /// <summary>Does the entry name the member <paramref name="owner"/>?</summary>
-    public static bool Matches(string entry, string? owner)
+    public static bool Matches(string entry, string? owner) => For(entry)(owner);
+
+    /// <summary>The entry, read once, as a test of owners. <paramref name="isType"/> says whether a dotted name is a
+    /// type the code declares: an unprefixed entry's type is then the longest one it starts with, so
+    /// <c>Ns.Outer.Inner.Run</c> names the nested type's <c>Run</c>, not <c>Outer</c>'s implementation of
+    /// <c>Inner.Run</c>.</summary>
+    public static Func<string?, bool> For(string entry, Func<string, bool>? isType = null)
     {
-        if (owner is null || Owner.Parse(owner) is not { } o || Entry.Parse(entry) is not { } e)
+        if (DocId.Parse(entry) is { } signature)
         {
-            return false;
+            return owner => owner is not null && DocId.Parse(owner) is { } o && signature.Names(o);
         }
-        if (e.Kind is { } kind)
+        if (Entry.Parse(entry) is not { } e)
         {
-            // A signature names the type in full and the member in one segment.
-            if (e.Segments.Count != o.Type.Count + 1
-                || o.Kind is { } ownerKind && ownerKind != kind && !(kind == 'M' && AccessorKind(
-                    e.Segments[^1].Name) == ownerKind))
-            {
-                return false;
-            }
+            return _ => false;
         }
-        if (e.Segments.Count <= o.Type.Count)
-        {
-            return false;
-        }
-        for (var i = 0; i < o.Type.Count; i++)
-        {
-            if (!Same(e.Segments[i].Name, o.Type[i]))
-            {
-                return false;
-            }
-        }
-        var rest = e.Segments.Skip(o.Type.Count).SelectMany(s => Parts(s.Name)).ToList();
-        var last = e.Segments[^1];
-        if (!NamesMember(e.Operators ?? Spellings(rest[^1]), rest, o))
-        {
-            return false;
-        }
-        if (last.Arity > 0 && o.Arity != last.Arity)
-        {
-            return false;
-        }
-        if (o.Kind is null)
-        {
-            return true;
-        }
-        // Unprefixed, a name without a parameter list names every overload; a signature without one names the member
-        // that has none.
-        var wanted = e.Parameters ?? (e.Kind is null ? null : []);
-        if (wanted is null)
-        {
-            return true;
-        }
-        var have = o.Parameters ?? [];
-        return wanted.Count == have.Count && wanted.Zip(have).All(p => p.First.Matches(p.Second));
+        var typeLength = isType is null ? null : e.TypeLength(isType);
+        return owner => owner is not null && Owner.Parse(owner) is { } o && e.Names(o, typeLength);
     }
+
+    /// <summary>The entry without a signature's kind prefix: what it names read as a reader's spelling, every overload
+    /// of the member included.</summary>
+    public static string Unprefixed(string entry) =>
+        DocId.KindOf(entry.Trim()) is null ? entry : entry.Trim()[2..];
 
     /// <summary>A mutant's member as a <c>--filter</c> entry takes it back: <c>Ns.T.Member</c>, with a property,
     /// indexer or event by its own name, constructors as <c>.ctor</c>, and operators by metadata name.</summary>
@@ -210,20 +184,63 @@ internal static partial class MemberSelector
     /// <summary>One dotted segment of an entry: a name and the generic arity written on it (0 for none).</summary>
     sealed record Segment(string Name, int Arity);
 
-    /// <summary>An entry, read: its signature kind if prefixed, its dotted segments, the metadata names of an operator
-    /// it names, and its parameter types if it lists them.</summary>
-    sealed record Entry(char? Kind, IReadOnlyList<Segment> Segments, IReadOnlyList<string>? Operators,
+    /// <summary>An unprefixed entry, read: its dotted segments, the metadata names of an operator it names, and its
+    /// parameter types if it lists them.</summary>
+    sealed record Entry(IReadOnlyList<Segment> Segments, IReadOnlyList<string>? Operators,
         IReadOnlyList<TypeName>? Parameters)
     {
+        /// <summary>Does the entry name the owner? <paramref name="typeLength"/> is how many segments the entry's
+        /// type has, when known: an owner in another type is not named.</summary>
+        public bool Names(Owner o, int? typeLength)
+        {
+            if (Segments.Count <= o.Type.Count || typeLength is { } n && n != o.Type.Count)
+            {
+                return false;
+            }
+            for (var i = 0; i < o.Type.Count; i++)
+            {
+                // An F# owner's type has no arity to compare.
+                if (!Same(Segments[i].Name, o.Type[i])
+                    || o.Kind is not null && Segments[i].Arity > 0 && Segments[i].Arity != o.TypeArity[i])
+                {
+                    return false;
+                }
+            }
+            var rest = Segments.Skip(o.Type.Count).SelectMany(s => Parts(s.Name)).ToList();
+            if (!NamesMember(Operators ?? Spellings(rest[^1]), rest, o))
+            {
+                return false;
+            }
+            if (Segments[^1].Arity > 0 && o.Arity != Segments[^1].Arity)
+            {
+                return false;
+            }
+            // A name without a parameter list names every overload.
+            if (o.Kind is null || Parameters is null)
+            {
+                return true;
+            }
+            var have = o.Parameters ?? [];
+            return Parameters.Count == have.Count && Parameters.Zip(have).All(p => p.First.Matches(p.Second));
+        }
+
+        /// <summary>How many segments the longest declared type the entry starts with has, leaving a member after
+        /// it; null when it starts with none.</summary>
+        public int? TypeLength(Func<string, bool> isType)
+        {
+            for (var n = Segments.Count - 1; n > 0; n--)
+            {
+                if (isType(string.Join('.', Segments.Take(n).Select(s => s.Name))))
+                {
+                    return n;
+                }
+            }
+            return null;
+        }
+
         public static Entry? Parse(string entry)
         {
-            entry = entry.Trim();
-            char? kind = null;
-            if (entry.Length > 2 && entry[1] == ':' && "MPFE".Contains(char.ToUpperInvariant(entry[0])))
-            {
-                kind = char.ToUpperInvariant(entry[0]);
-                entry = entry[2..];
-            }
+            entry = Unprefixed(entry).Trim();
             IReadOnlyList<TypeName>? parameters = null;
             if (ParameterList(entry) is var (head, list))
             {
@@ -260,7 +277,7 @@ internal static partial class MemberSelector
                 }
                 segments.Add(new Segment(text, arity));
             }
-            return segments.Count < 2 ? null : new Entry(kind, segments, operators, parameters);
+            return segments.Count < 2 ? null : new Entry(segments, operators, parameters);
         }
 
         /// <summary>The entry without its parameter list, and the list's types: <c>Name(T1, T2)</c>, or an indexer's
@@ -287,11 +304,87 @@ internal static partial class MemberSelector
         }
     }
 
-    /// <summary>An owner, read: its kind (null for F#), its type's segments without arity, the member's parts (more
-    /// than one for an explicit interface implementation), its generic arity, and its parameter types (null for none
-    /// written).</summary>
-    sealed record Owner(char? Kind, IReadOnlyList<string> TypeRaw, IReadOnlyList<string> Type, string MemberRaw,
-        IReadOnlyList<string> MemberParts, int Arity, IReadOnlyList<TypeName>? Parameters)
+    /// <summary>A signature, as an entry or a C# owner writes it: its kind, its type and member as one name (arities and
+    /// an explicit implementation's interface, type arguments included), its parameter types (null for none written),
+    /// and a conversion's return type.</summary>
+    sealed record DocId(char Kind, string Name, IReadOnlyList<TypeName>? Parameters, TypeName? Returns)
+    {
+        public static char? KindOf(string text) =>
+            text.Length > 2 && text[1] == ':' && "MPFE".Contains(char.ToUpperInvariant(text[0]))
+                ? char.ToUpperInvariant(text[0])
+                : null;
+
+        /// <summary>Is <paramref name="owner"/> the member this signature names? A method signature for a property's
+        /// or event's accessor (<c>M:Ns.T.get_X</c>) names the property or event.</summary>
+        public bool Names(DocId owner)
+        {
+            var wanted = owner.Kind is 'P' or 'E' && Kind == 'M' ? AsAccessed() ?? this : this;
+            return wanted.Kind == owner.Kind && Same(wanted.Name, owner.Name)
+                && (wanted.Parameters ?? []) is var want && (owner.Parameters ?? []) is var have
+                && want.Count == have.Count && want.Zip(have).All(p => p.First.Matches(p.Second))
+                && (wanted.Returns, owner.Returns) switch
+                {
+                    (null, null) => true,
+                    ({ } a, { } b) => a.Matches(b),
+                    _ => false,
+                };
+        }
+
+        /// <summary>An accessor's signature as its property's or event's: a setter without its value, an event's
+        /// accessor without its handler. Null for a method that is no accessor.</summary>
+        DocId? AsAccessed()
+        {
+            var dot = Name.LastIndexOf('.');
+            var member = Name[(dot + 1)..];
+            var parameters = Parameters ?? [];
+            return AccessorKind(member) is not { } kind ? null
+                : this with
+                {
+                    Kind = kind,
+                    Name = Name[..(dot + 1)] + member[(member.IndexOf('_') + 1)..],
+                    Parameters = member.StartsWith("get_", StringComparison.OrdinalIgnoreCase) || parameters.Count == 0
+                        ? parameters
+                        : parameters.Take(parameters.Count - 1).ToList(),
+                    Returns = null,
+                };
+        }
+
+        public static DocId? Parse(string text)
+        {
+            text = text.Trim();
+            if (KindOf(text) is not { } kind)
+            {
+                return null;
+            }
+            text = text[2..];
+            TypeName? returns = null;
+            var tilde = text.IndexOf('~');
+            if (tilde > 0)
+            {
+                returns = TypeName.Parse(text[(tilde + 1)..]);
+                text = text[..tilde];
+            }
+            IReadOnlyList<TypeName>? parameters = null;
+            var open = text.IndexOf('(');
+            if (open > 0 && text.EndsWith(')'))
+            {
+                var inner = text[(open + 1)..^1];
+                parameters = inner.Trim().Length == 0
+                    ? []
+                    : SplitOutside(inner, [','], '{', '}', '<', '>', '[', ']', '(', ')').Select(TypeName.FromParameter)
+                        .ToList();
+                text = text[..open];
+            }
+            return new DocId(kind, string.Concat(text.Where(c => !char.IsWhiteSpace(c))), parameters, returns);
+        }
+    }
+
+    /// <summary>An owner, read: its kind (null for F#), its type's segments without arity and their arities, the
+    /// member's parts (more than one for an explicit interface implementation), its generic arity, and its parameter
+    /// types (null for none written).</summary>
+    sealed record Owner(char? Kind, IReadOnlyList<string> TypeRaw, IReadOnlyList<string> Type,
+        IReadOnlyList<int> TypeArity, string MemberRaw, IReadOnlyList<string> MemberParts, int Arity,
+        IReadOnlyList<TypeName>? Parameters)
     {
         public static Owner? Parse(string owner)
         {
@@ -335,8 +428,12 @@ internal static partial class MemberSelector
             {
                 parts = [bare];
             }
-            return new Owner(kind, typeRaw, [.. typeRaw.Select(t => BacktickArity().Replace(t, ""))], member, parts,
-                arity, parameters);
+            return new Owner(kind, typeRaw, [.. typeRaw.Select(t => BacktickArity().Replace(t, ""))],
+                [
+                    .. typeRaw.Select(
+                        t => BacktickArity().Match(t) is { Success: true } a ? int.Parse(a.Groups[1].Value) : 0)
+                ],
+                member, parts, arity, parameters);
         }
 
         static int LastDotOutside(string s)
@@ -360,30 +457,70 @@ internal static partial class MemberSelector
         }
     }
 
-    /// <summary>A parameter type, as a signature or a reader writes it, reduced to what both spell alike: each name by
-    /// its last segment with C# keywords as their runtime names, type arguments, and the array, pointer and by-ref
-    /// marks. A type parameter in a signature (<c>`0</c>, <c>``0</c>) stands for any type.</summary>
-    internal sealed record TypeName(string Name, IReadOnlyList<TypeName> Arguments, string Marks, bool Nullable)
+    /// <summary>A parameter type, as a signature or a reader writes it, reduced to what both spell alike: the name's
+    /// last segment with C# keywords as their runtime names, the name in full when it is written qualified, the type
+    /// arguments, those of the types it is nested in, and the array, pointer and by-ref marks. A reader's type stands
+    /// for a signature's type parameter (<c>`0</c>, <c>``0</c>) with the same marks.</summary>
+    internal sealed record TypeName(string Name, string? Qualified, IReadOnlyList<TypeName> Arguments,
+        IReadOnlyList<TypeName> Outer, string Marks, bool Nullable)
     {
         bool Any => Name.StartsWith('`');
 
         public bool Matches(TypeName signature)
         {
-            if (signature.Any)
+            if (Any || signature.Any)
             {
-                return true;
+                return signature.Any && Marks == signature.Marks && (!Any || Name == signature.Name);
             }
             if (Nullable)
             {
+                // int? is Nullable<int>; string? is string.
                 var plain = this with { Nullable = false };
-                return plain.Matches(signature)
-                    || signature is { Name: "nullable", Arguments: [var inner] } && signature.Marks == Marks
-                    && (plain with { Marks = "" }).Matches(inner);
+                return signature is { Name: "nullable", Arguments: [var inner] } && signature.Marks == Marks
+                    && (plain with { Marks = "" }).Matches(inner)
+                    || !ValueTypes.Contains(Name) && plain.Matches(signature);
             }
             return Same(Name, signature.Name) && Marks == signature.Marks
+                && (Qualified is null || signature.Qualified is null || EndsWithName(signature.Qualified, Qualified)
+                    || EndsWithName(Qualified, signature.Qualified))
+                && (Outer.Count == 0 || Outer.Count == signature.Outer.Count
+                    && Outer.Zip(signature.Outer).All(p => p.First.Matches(p.Second)))
                 && (Arguments.Count == 0 && Name != "valuetuple" || Arguments.Count == signature.Arguments.Count
                     && Arguments.Zip(signature.Arguments).All(p => p.First.Matches(p.Second)));
         }
+
+        /// <summary>Is <paramref name="name"/> <paramref name="tail"/>, or does it end with it after a dot?</summary>
+        static bool EndsWithName(string name, string tail) =>
+            name == tail || name.EndsWith("." + tail, StringComparison.Ordinal);
+
+        static readonly HashSet<string> ValueTypes = new(StringComparer.Ordinal)
+        {
+            "boolean",
+            "byte",
+            "sbyte",
+            "char",
+            "int16",
+            "uint16",
+            "int32",
+            "uint32",
+            "int64",
+            "uint64",
+            "int128",
+            "uint128",
+            "single",
+            "double",
+            "half",
+            "decimal",
+            "intptr",
+            "uintptr",
+            "datetime",
+            "datetimeoffset",
+            "dateonly",
+            "timeonly",
+            "timespan",
+            "guid",
+            "valuetuple",
+        };
 
         /// <summary>A parameter as C# declares it: modifiers, the type, and a name or default value after it, which
         /// are dropped.</summary>
@@ -412,6 +549,7 @@ internal static partial class MemberSelector
             Skip(s, ref i);
             string name;
             var arguments = new List<TypeName>();
+            var outer = new List<TypeName>();
             if (i < s.Length && s[i] == '(')
             {
                 i++;
@@ -425,10 +563,12 @@ internal static partial class MemberSelector
                     or '(' or ')' or ' '))
                 {
                     i++;
-                    // A nested type in a signature continues after its outer type's arguments: Outer{T}.Inner.
+                    // A nested type continues after its outer type's arguments: Outer{T}.Inner.
                     if (i < s.Length && s[i] is '<' or '{' && Closing(s, i) is var end && end + 1 < s.Length
                         && s[end + 1] == '.')
                     {
+                        var j = i + 1;
+                        outer.AddRange(List(s, ref j, s[i] == '<' ? '>' : '}'));
                         i = end + 2;
                     }
                 }
@@ -462,7 +602,7 @@ internal static partial class MemberSelector
                 }
                 break;
             }
-            return new TypeName(Simple(name), arguments, marks.ToString(), nullable);
+            return new TypeName(Simple(name), Qualify(name), arguments, outer, marks.ToString(), nullable);
         }
 
         static IEnumerable<TypeName> List(string s, ref int i, char close)
@@ -524,6 +664,19 @@ internal static partial class MemberSelector
             }
             var last = BacktickArity().Replace(name[(name.LastIndexOf('.') + 1)..], "").ToLowerInvariant();
             return Keywords.GetValueOrDefault(last, last);
+        }
+
+        /// <summary>A dotted name as compared in full: no type arguments or arities. Null for a simple name.</summary>
+        static string? Qualify(string name)
+        {
+            if (name.StartsWith('`'))
+            {
+                return null;
+            }
+            var bare = WithoutBraces(TypeFilter.StripGenerics(name));
+            return bare.Contains('.')
+                ? string.Join('.', bare.Split('.').Select(p => BacktickArity().Replace(p, ""))).ToLowerInvariant()
+                : null;
         }
 
         static readonly Dictionary<string, string> Keywords = new(StringComparer.Ordinal)

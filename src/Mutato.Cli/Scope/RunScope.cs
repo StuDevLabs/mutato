@@ -21,12 +21,12 @@ internal static class RunScope
     {
         stop = null;
         disabled = [];
-        CheckSelectors(plan, builds);
+        var selectorsChecked = CheckSelectors(plan, builds);
         RunReporter.Current?.SelectorsChecked(plan.Files);
         var built = catalog.Count;
         if (TypeFilter.Split(plan.Filter) is { Length: > 0 } entries)
         {
-            var named = catalog.Where(m => Named(entries, m)).ToList();
+            var named = catalog.Where(Named(entries, catalog, builds)).ToList();
             if (named.Count < catalog.Count)
             {
                 SetupLog.Line(
@@ -34,8 +34,12 @@ internal static class RunScope
                 catalog = named;
                 if (catalog.Count == 0 && !plan.BaselineOnly)
                 {
-                    // The guard has seen each entry name code: what it names has nothing to mutate.
-                    stop = NothingToMutate(plan, $"{plan.Filter} matched, but has no mutants", []);
+                    // Once the guard has seen each entry name code, what it names has nothing to mutate; unchecked,
+                    // an entry may name nothing at all.
+                    stop = NothingToMutate(plan,
+                        selectorsChecked ? $"{plan.Filter} matched, but has no mutants"
+                            : $"no mutants in the code {plan.Filter} names",
+                        []);
                     return [];
                 }
             }
@@ -66,9 +70,10 @@ internal static class RunScope
                 disabled = catalog;
                 // What the build left out explains an empty run only when the build itself had nothing; mutants the
                 // changed lines miss are not its doing.
-                // The selectors named code (CheckSelectors): it is the change that left none of it.
+                // Once the selectors are seen to name code (CheckSelectors), it is the change that left none of it.
                 var named = (plan.Filter, plan.Files) switch
                 {
+                    _ when !selectorsChecked => "",
                     (null, null) => "",
                     ({ } f, null) => $"{f} matched, but has ",
                     (null, { } g) => $"{g} matched, but has ",
@@ -101,24 +106,38 @@ internal static class RunScope
         return catalog;
     }
 
-    /// <summary>Is the mutant in code a <c>--filter</c> entry names? The front-ends compiled in every type an entry
+    /// <summary>Is a mutant in code a <c>--filter</c> entry names? The front-ends compiled in every type an entry
     /// reaches, so of the entries that reach the mutant's type, one has to name the type, or the member that owns the
-    /// mutant. A mutant no entry reaches was the front-end's to keep, and stays.</summary>
-    private static bool Named(string[] entries, Mutant m)
+    /// mutant. A mutant no entry reaches was the front-end's to keep, and stays. A member entry's type is the longest
+    /// one the code declares that it starts with.</summary>
+    private static Func<Mutant, bool> Named(string[] entries, IReadOnlyList<Mutant> catalog,
+        IReadOnlyList<BuildOutput> builds)
     {
-        var reaching = entries.Where(e => TypeFilter.For(e)(m.DeclaringType)).ToList();
-        return reaching.Count == 0
-            || reaching.Any(e => TypeFilter.Selects(e, m.DeclaringType) || MemberSelector.Matches(e, m.Owner));
+        var types = new HashSet<string>(
+            catalog.Select(m => m.DeclaringType)
+                .Concat(builds.SelectMany(b => b.Parts).SelectMany(p => p.Declared?.Types ?? []))
+                .Select(TypeFilter.Normalize),
+            StringComparer.OrdinalIgnoreCase);
+        var selectors = entries
+            .Select(e => (Entry: e, Reaches: TypeFilter.For(e), Member: MemberSelector.For(e, types.Contains)))
+            .ToList();
+        return m =>
+        {
+            var reaching = selectors.Where(s => s.Reaches(m.DeclaringType)).ToList();
+            return reaching.Count == 0
+                || reaching.Any(s => TypeFilter.Selects(s.Entry, m.DeclaringType) || s.Member(m.Owner));
+        };
     }
 
     /// <summary>Stops the run, before the baseline, when a selector names nothing in the code its targets declare
     /// (<see cref="SelectorGuard"/>). A target whose compile left no record of what it declares can't be checked
-    /// against, and a selector may name its code, so then nothing is checked.</summary>
-    private static void CheckSelectors(RunPlan plan, IReadOnlyList<BuildOutput> builds)
+    /// against, and a selector may name its code, so then nothing is checked. True when every selector was checked
+    /// and named code.</summary>
+    private static bool CheckSelectors(RunPlan plan, IReadOnlyList<BuildOutput> builds)
     {
         if (plan.Filter is null && plan.Files is null)
         {
-            return;
+            return true;
         }
         var targets = builds.SelectMany(b => b.Parts)
             .GroupBy(p => p.Project, PathCanon.Comparer)
@@ -126,7 +145,7 @@ internal static class RunScope
             .ToList();
         if (targets.Any(t => t.Declared is null))
         {
-            return;
+            return false;
         }
         var origin = new SelectorGuard.Origin(
             plan.Config.Filter is { } configFilter && plan.Filter == configFilter,
@@ -139,7 +158,8 @@ internal static class RunScope
             origin);
         if (misses.Count == 0)
         {
-            return;
+            // A filter is checked only against targets that recorded their types and members.
+            return plan.Filter is null || targets.All(t => t.Declared is { Types: not null, Members: not null });
         }
         RunReporter.Current?.SelectorMiss(string.Join(" ", misses));
         throw ExitException.Refused(misses.Select(m => $"mutato: {m}")
