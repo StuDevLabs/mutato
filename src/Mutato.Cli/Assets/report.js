@@ -142,13 +142,24 @@
     </nav>
     <main id="main"></main>`;
 
-  // Trust banner: sits outside #main, which gets replaced on every navigation, so the
-  // caveat cannot scroll or click away from the score it qualifies.
+  // Trust banner: sits outside #main, which gets replaced on every navigation, so a
+  // caveat cannot scroll or click away from the score it qualifies. Only a caution, a verdict
+  // that may be wrong, is loud; the other notes say how the run went, folded away.
   if (R.trust && R.trust.length) {
+    // Backticks in a note mark a command.
+    const cmd = s => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+    const note = t => `<div class="tn"><div class="tt">${esc(t.title)}</div>` +
+      (t.facts.length ? `<dl>${t.facts.map(([l, v]) => `<dt>${esc(l)}</dt><dd>${cmd(v)}</dd>`).join("")}</dl>` : "") +
+      `<p>${cmd(t.effect)}</p>` + (t.fix ? `<p class="fix">${cmd(t.fix)}</p>` : "") + `</div>`;
+    const cautions = R.trust.filter(t => t.caution), notes = R.trust.filter(t => !t.caution);
     const b = document.createElement("div");
     b.className = "trust";
-    b.innerHTML = `<b>⚠ these verdicts may not be reproducible</b>` +
-      R.trust.map(t => `<div>${esc(t)}</div>`).join("");
+    b.innerHTML = (cautions.length
+      ? `<div class="caution"><b>⚠ Some verdicts here may be wrong</b>${cautions.map(note).join("")}</div>`
+      : "") +
+      (notes.length
+        ? `<details class="notes"><summary>${notes.length} note${notes.length > 1 ? "s" : ""} on this run</summary>${notes.map(note).join("")}</details>`
+        : "");
     document.getElementById("main").before(b);
   }
 

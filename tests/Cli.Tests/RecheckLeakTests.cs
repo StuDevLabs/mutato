@@ -114,11 +114,14 @@ public class RecheckLeakTests
             pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
 
         var note = TrustNotes.For(audit: null, scan).Single();
-        await Assert.That(note).StartsWith(
-            $"The test suite is not idempotent in-process: run a second time unmutated, its failures were all in {Time} (2 tests)");
-        await Assert.That(note).Contains("The 41 of 1,653 covered mutants those tests cover are the most at risk");
-        await Assert.That(note).Contains($"--exclude-test-class {Time} leaves them out");
-        await Assert.That(note).DoesNotContain("no verdict in this report is reproducible");
+        await Assert.That(note.Title).IsEqualTo("Some tests leave state behind");
+        await Assert.That(note.Facts).IsEquivalentTo(new TrustFact[]
+        {
+            new("Tests", $"{Time} (2 tests)"),
+            new("Mutants at risk", $"41 of {1653:N0} covered"),
+        });
+        await Assert.That(note.Fix).IsEqualTo($"`--exclude-test-class {Time}` leaves them out.");
+        await Assert.That(note.Effect).DoesNotContain("Any verdict here may change");
 
         var row = TrustRow(Summary(Outcome(10, 2), null) with { SuiteIdempotent = false, Leak = leak });
         await Assert.That(row).IsEqualTo(
@@ -126,14 +129,14 @@ public class RecheckLeakTests
             + $"at risk · --exclude-test-class {Time}");
 
         // A second suite failing too: the note can't speak for one suite's classes alone.
-        await Assert.That(TrustNotes.For(audit: null, scan, leakSpreads: true).Single())
-            .Contains("no verdict in this report is reproducible");
+        await Assert.That(TrustNotes.For(audit: null, scan, leakSpreads: true).Single().Effect)
+            .Contains("Any verdict here may change on another run");
 
         // Spread: the run disowns every verdict.
         var spread = new FirstTouchScan(new BaselineOutcomeView(Passed: 10, Failed(2), RecheckFile: null),
             pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
-        await Assert.That(TrustNotes.For(audit: null, spread).Single())
-            .Contains("no verdict in this report is reproducible");
+        await Assert.That(TrustNotes.For(audit: null, spread).Single().Effect)
+            .Contains("Any verdict here may change on another run");
         await Assert.That(TrustRow(Summary(Outcome(10, 2), null) with { SuiteIdempotent = false }))
             .Contains("NO verdict here is reproducible");
     }

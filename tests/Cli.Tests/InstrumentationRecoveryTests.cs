@@ -69,8 +69,8 @@ public class InstrumentationRecoveryTests
 
         var notes = TrustNotes.For(audit: null, Scan(), rec);
         await Assert.That(notes).Count().IsEqualTo(1);
-        await Assert.That(notes[0]).Contains("618 of 655");
-        await Assert.That(notes[0]).Contains("CodePrinter.fs (615)");
+        await Assert.That(notes[0].Title).IsEqualTo("618 of 655 possible mutants dropped");
+        await Assert.That(notes[0].Facts[1].Value).StartsWith("CodePrinter.fs (615)");
     }
 
     [Test]

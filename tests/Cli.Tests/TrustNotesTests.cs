@@ -26,7 +26,8 @@ public class TrustNotesTests
         var scan = Scan(new RecheckResult(MutantsCovered: 5, Passed: 8, Failed: 2));
         var notes = TrustNotes.For(audit: null, scan);
         await Assert.That(notes).Count().IsEqualTo(1);
-        await Assert.That(notes[0]).Contains("not idempotent");
+        await Assert.That(notes[0].Effect).Contains("second time in the same process");
+        await Assert.That(notes[0].Caution).IsTrue();
     }
 
     [Test]
@@ -49,7 +50,8 @@ public class TrustNotesTests
             var notes = TrustNotes.For(audit: null, scan);
             await Assert.That(scan.Found).IsEqualTo(1);
             await Assert.That(notes).Count().IsEqualTo(1);
-            await Assert.That(notes[0]).Contains("first touch");
+            await Assert.That(notes[0].Title).Contains("first-touch");
+            await Assert.That(notes[0].Caution).IsTrue();
         }
         finally
         {
@@ -87,10 +89,9 @@ public class TrustNotesTests
 
             // The banner counts what the reports mark: a cold run that went on to decide one of them takes it out,
             // and with none left the sentence goes too.
-            await Assert.That(TrustNotes.For(null, scan).Single()).StartsWith(
-                "2 mutant(s) that only execute on first touch");
-            await Assert.That(TrustNotes.For(null, scan, leftWarm: new HashSet<int> { 4 }).Single())
-                .StartsWith("1 mutant(s) that only execute on first touch");
+            await Assert.That(TrustNotes.For(null, scan).Single().Title).StartsWith("2 first-touch mutants not run");
+            await Assert.That(TrustNotes.For(null, scan, leftWarm: new HashSet<int> { 4 }).Single().Title)
+                .StartsWith("1 first-touch mutant not run");
             await Assert.That(TrustNotes.For(null, scan, leftWarm: new HashSet<int>())).IsEmpty();
         }
         finally
@@ -107,7 +108,8 @@ public class TrustNotesTests
 
         var dirty = TrustNotes.For(new IsolationAudit(Sampled: 20, [divergence], Flaky: []), scan);
         await Assert.That(dirty).Count().IsEqualTo(1);
-        await Assert.That(dirty[0]).Contains("isolation audit");
+        await Assert.That(dirty[0].Title).IsEqualTo("1 of 20 mutants changed verdict in the isolation audit");
+        await Assert.That(dirty[0].Caution).IsTrue();
 
         // Flaky-only flips are a timing note, not contamination — no trust banner.
         var flakyOnly = TrustNotes.For(new IsolationAudit(Sampled: 20, [], Flaky: [divergence]), scan);
@@ -125,25 +127,27 @@ public class TrustNotesTests
 
         var drifted = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 2, Burst: 0, Requeued: 0));
         await Assert.That(drifted).Count().IsEqualTo(1);
-        await Assert.That(drifted[0]).Contains("drifted");
+        await Assert.That(drifted[0].Title).IsEqualTo("2 test workers restarted for slowing down");
         // The point of the note: verdicts STAND. Absorbing drift into a budget is what this
         // design refuses to do, and the banner must not imply the numbers were massaged.
-        await Assert.That(drifted[0]).Contains("stand");
+        await Assert.That(drifted[0].Effect).Contains("verdicts stand");
+        // How the run went, not a verdict in doubt: the report folds it away rather than raise the alarm.
+        await Assert.That(drifted[0].Caution).IsFalse();
 
         // The three causes read differently and get their own sentences — and requeue-once is
         // its OWN sentence, not a clause of the burst one, because it fires on every
         // coop-timeout with no burst precondition. A squeezed run requeues and never recycles.
         var burst = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 1, Requeued: 3));
         await Assert.That(burst).Count().IsEqualTo(2);
-        await Assert.That(burst[0]).Contains("consecutive timeouts on DIFFERENT");
-        await Assert.That(burst[1]).Contains("3 mutant(s) timed out and were re-scored once");
+        await Assert.That(burst[0].Title).IsEqualTo("1 test worker restarted after repeated timeouts");
+        await Assert.That(burst[0].Facts.Single().Value).IsEqualTo(
+            $"{DriftDetector.BurstK} timeouts in a row, on different mutants");
+        await Assert.That(burst[1].Title).IsEqualTo("3 timeouts run once more");
 
         var squeezed = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 0, Burst: 0, Requeued: 8));
         await Assert.That(squeezed).Count().IsEqualTo(1);
-        await Assert.That(squeezed[0]).Contains("8 mutant(s) timed out and were re-scored once");
-        // A second timeout beside other lanes isn't a kept kill; a reading alone decides it.
-        await Assert.That(squeezed[0]).Contains(AloneRescore.AfterRequeue);
-        await Assert.That(squeezed[0]).DoesNotContain("any that timed out again kept its Killed.");
+        await Assert.That(squeezed[0].Title).IsEqualTo("8 timeouts run once more");
+        await Assert.That(squeezed[0].Effect).Contains("with the same time limit");
     }
 
     [Test]
@@ -161,16 +165,21 @@ public class TrustNotesTests
         var quiet = TrustNotes.For(null, scan, null, default,
             new BindRecurrence(Workers: 2, WorstName: "FSharp.Core, Version=11.0.0.0", WorstCount: 10_000));
         await Assert.That(quiet).Count().IsEqualTo(1);
-        await Assert.That(quiet[0]).Contains("FSharp.Core, Version=11.0.0.0");
-        await Assert.That(quiet[0]).Contains("at least 10,000 times");
-        await Assert.That(quiet[0]).Contains("No worker drifted far enough to be recycled");
+        await Assert.That(quiet[0].Facts).IsEquivalentTo(new TrustFact[]
+        {
+            new("Assembly", "FSharp.Core, Version=11.0.0.0"),
+            new("Failed loads", "at least 10,000 in one worker"),
+            new("Workers restarted", "none"),
+        });
+        await Assert.That(quiet[0].Effect).Contains("No worker slowed down enough to be restarted");
 
         // The loud case reads differently and must: accumulating quietly under the tolerance and
         // accumulating far enough to retire a worker are different stories about the same run.
         var loud = TrustNotes.For(null, scan, null, new WarmRecycles(Drift: 3, Burst: 0, Requeued: 0),
             new BindRecurrence(Workers: 1, WorstName: "FSharp.Core, Version=11.0.0.0", WorstCount: 1_000));
         await Assert.That(loud).Count().IsEqualTo(2);
-        await Assert.That(loud[1]).Contains("3 worker(s) were also recycled");
+        await Assert.That(loud[1].Facts[2]).IsEqualTo(new TrustFact("Workers restarted", "3"));
+        await Assert.That(loud[1].Effect).Contains("Workers were restarted in this run.");
     }
 
     private static FirstTouchScan Scan(RecheckResult? recheck) => new(
