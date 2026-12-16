@@ -208,9 +208,44 @@ mutants `exclude-operators` drops isn't warned about, and nor is one over a forc
 `mutato init` writes for you, points editors at
 [the config's JSON Schema](https://mutato.dev/schema/v1/config.json): you get
 completion and hover docs for every key, typos are flagged, and VS Code stops
-marking the comments as errors.
+marking the comments as errors. GitHub's file view still marks comments in a
+`.json` file as errors, so the config can also be named `.mutato/config.jsonc`:
+mutato reads either name, and refuses to run when both exist. `mutato init`
+writes `config.json`, with its optional settings as comments; rename it to
+`config.jsonc` (`git mv`) to have GitHub show it clean.
 
-`--config <file>` points at any other config file.
+`--config <file>` points at any other config file, under any name.
+
+### Sharing keys between configs: `extends`
+
+A second config for some runs (a target that needs different operators, a
+nightly run with a higher bar) can inherit everything it doesn't change:
+
+```json
+{
+  "$schema": "https://mutato.dev/schema/v1/config.json",
+  "extends": "config.json",
+  "exclude-operators": []
+}
+```
+
+Saved as `.mutato/config.testing.json` and passed as `--config
+.mutato/config.testing.json`, it takes every key of `.mutato/config.json` but
+`exclude-operators`. `extends` is a path relative to the folder of the file
+that names it, and the parent can extend another config in turn. Keys merge
+like this:
+
+- A key the file sets replaces the inherited one: a value, or a whole list.
+  Lists aren't concatenated, and an empty list (`[]`) clears an inherited one.
+- `thresholds` merges key by key: `{ "break": 90 }` keeps an inherited `high`.
+- Each file's relative paths resolve as they would if it were read alone
+  (against the folder holding `.mutato/` for a file inside it, else the file's
+  own folder).
+- There's no way to unset an inherited value other than giving another.
+
+A parent that doesn't exist, or a chain that comes back to a file it already
+read, stops the run with an error naming the file. Warnings about unknown keys
+name the file the key is in. CLI flags still override the merged result.
 
 ## Coming from Stryker.NET
 

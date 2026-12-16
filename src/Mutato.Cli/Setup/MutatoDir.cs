@@ -2,7 +2,7 @@ namespace Mutato.Cli.Setup;
 
 /// <summary>
 /// The `.mutato/` directory convention: one folder next to the solution holding the
-/// committed config (`config.json`), a `.gitignore`, and the regenerated-per-run report
+/// committed config (`config.json`, or `config.jsonc`), a `.gitignore`, and the regenerated-per-run report
 /// output (`reports/`). Two parties create it, with different git intent:
 ///   · `mutato init` — the committable shape: config.json + a .gitignore that hides only
 ///     reports/, so config and .gitignore itself get checked in;
@@ -13,11 +13,34 @@ namespace Mutato.Cli.Setup;
 internal static class MutatoDir
 {
     public const string Name = ".mutato";
+    /// <summary>The config file <c>mutato init</c> writes.</summary>
     public const string ConfigFileName = "config.json";
+
+    /// <summary>The same config under the name GitHub renders with its comments, instead of marking them as errors.
+    /// </summary>
+    public const string CommentedConfigFileName = "config.jsonc";
+
     public const string ReportsDirName = "reports";
     public const string DefaultHtmlReportName = "mutation-report.html";
 
+    /// <summary>Where <c>mutato init</c> writes the config.</summary>
     public static string ConfigPath(string baseDir) => Path.Combine(baseDir, Name, ConfigFileName);
+
+    /// <summary>How messages name the config a run reads when it is given none.</summary>
+    public const string ConfigNames = $"{Name}/{ConfigFileName} (or {CommentedConfigFileName})";
+
+    /// <summary>The configs a run in <paramref name="baseDir"/> would read with no <c>--config</c>: none, the one, or
+    /// both names, which a run refuses rather than pick one.</summary>
+    public static IReadOnlyList<string> ExistingConfigs(string baseDir) =>
+    [
+        .. new[] { ConfigFileName, CommentedConfigFileName }
+            .Select(name => Path.Combine(baseDir, Name, name))
+            .Where(File.Exists)
+    ];
+
+    /// <summary>The refusal for a <c>.mutato/</c> that holds both config names.</summary>
+    public static string BothConfigsRefusal =>
+        $"both {Name}/{ConfigFileName} and {Name}/{CommentedConfigFileName} exist: keep one (they aren't merged)";
 
     /// <summary>Default HTML report path, relative to the working directory — for help
     /// text and messages.</summary>

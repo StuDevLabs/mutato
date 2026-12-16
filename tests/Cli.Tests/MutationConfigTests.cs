@@ -6,10 +6,9 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The config loader's shape: `.mutato/config.json` with keys that share the CLI
+/// The config loader's shape: `.mutato/config.json` (or `config.jsonc`) with keys that share the CLI
 /// flag names (plural for a list), every list an array, and the .mutato-aware path anchor (a committed config points at sources relative to
-/// the REPO ROOT, not to siblings of itself inside .mutato/). Only happy paths run here —
-/// the malformed-config arms call Environment.Exit, which would take the test host down.
+/// the REPO ROOT, not to siblings of itself inside .mutato/), and `extends`.
 /// </summary>
 public class MutationConfigTests : IDisposable
 {
@@ -320,6 +319,252 @@ public class MutationConfigTests : IDisposable
                 .. MutationOperators.Categories.Select(MutationOperators.Name),
                 .. MutationOperators.Categories
             ]);
+    }
+
+    [Test]
+    public async Task A_jsonc_config_is_read_like_config_json()
+    {
+        Write(".mutato/config.jsonc",
+            """
+            {
+              // GitHub renders these comments in a .jsonc file.
+              "projects": ["src/Foo/Foo.csproj"],
+              "workers": 3, /* inline */
+            }
+            """);
+
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out var loadedFrom, diag);
+
+        await Assert.That(diag.ToString()).IsEmpty();
+        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.jsonc"));
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.Workers).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task Both_config_names_are_refused()
+    {
+        Write(".mutato/config.json", """{ "workers": 2 }""");
+        Write(".mutato/config.jsonc", """{ "workers": 3 }""");
+
+        await Assert.That(() => MutationConfig.Load(null, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining("both .mutato/config.json and .mutato/config.jsonc exist");
+    }
+
+    [Test]
+    public async Task An_explicit_jsonc_config_anchors_at_the_repo_root_from_inside_mutato()
+    {
+        var path = Write(".mutato/config.testing.jsonc",
+            """
+            // A second config beside the default one.
+            { "projects": ["src/Foo/Foo.csproj"] }
+            """);
+
+        var cfg = MutationConfig.Load(path, _root, out var loadedFrom, new StringWriter());
+
+        await Assert.That(loadedFrom).IsEqualTo(path);
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+    }
+
+    [Test]
+    public async Task Extends_inherits_what_the_child_leaves_unset()
+    {
+        Write(".mutato/config.json",
+            """
+            {
+              "thresholds": { "high": 100, "break": 60 },
+              "ignore-methods": ["*Exception.ctor", "Dispose"],
+              "exclude-operators": ["block-removal", "call-removal"],
+              "operators": ["guard-removal"],
+              "workers": 4
+            }
+            """);
+        var child = Write(".mutato/config.testing.json",
+            """
+            {
+              "extends": "config.json",
+              "exclude-operators": [],
+              "operators": ["numeric-literals"],
+              "thresholds": { "break": 90 }
+            }
+            """);
+
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(child, _root, out var loadedFrom, diag);
+
+        await Assert.That(diag.ToString()).IsEmpty();
+        await Assert.That(loadedFrom).IsEqualTo(child);
+        // A list the child sets replaces the parent's, an empty one included; thresholds merge key by key.
+        await Assert.That(cfg.ExcludeOperators).IsEmpty();
+        await Assert.That(cfg.ExcludedCategories()).IsEmpty();
+        await Assert.That(cfg.Operators).IsEquivalentTo(["numeric-literals"]);
+        await Assert.That(cfg.IgnoreMethods).IsEquivalentTo(["*Exception.ctor", "Dispose"]);
+        await Assert.That(cfg.Workers).IsEqualTo(4);
+        await Assert.That(cfg.Thresholds?.High).IsEqualTo(100);
+        await Assert.That(cfg.Thresholds?.Break).IsEqualTo(90);
+    }
+
+    [Test]
+    public async Task Extends_inherits_every_key()
+    {
+        // Every key the loader reads, set in the parent: a key added later inherits with no change to the merge.
+        Write("base/parent.json",
+            """
+            {
+              "projects": ["src/Foo/Foo.csproj"],
+              "test-projects": ["test/Foo.Tests/Foo.Tests.csproj"],
+              "test-assembly": "bin/Foo.Tests.dll",
+              "json-report": "out/report.json",
+              "html-report": "out/report.html",
+              "history": "out/history.bin",
+              "filter": "Foo.Bar",
+              "files": ["Window*.cs"],
+              "exclude-files": ["**/*DbGen.fs"],
+              "test-classes": ["Foo.Tests.BarTests"],
+              "exclude-test-classes": ["*EndToEnd*"],
+              "since": "origin/main",
+              "host": "xunit",
+              "target-framework": "net10.0",
+              "configuration": "Release",
+              "workers": 4,
+              "timeout": 12,
+              "audit-percent": 25,
+              "recheck": false,
+              "data-detail": true,
+              "operators": ["guard-removal"],
+              "ignore-methods": ["Dispose"],
+              "exclude-operators": ["string"],
+              "include-generated": true,
+              "reuse": true,
+              "await-guard": false,
+              "precompile": false,
+              "optimize": false,
+              "thresholds": { "high": 80, "break": 60 }
+            }
+            """);
+        var child = Write("child.json", """{ "extends": "base/parent.json" }""");
+
+        var parent = MutationConfig.Load(Path.Combine(_root, "base", "parent.json"), _root, out _, new StringWriter());
+        var cfg = MutationConfig.Load(child, _root, out _, new StringWriter());
+        cfg.Extends = null;
+
+        await Assert.That(cfg.ToJson()).IsEqualTo(parent.ToJson());
+    }
+
+    [Test]
+    public async Task Each_config_in_a_chain_resolves_its_own_paths()
+    {
+        // The parent sits outside .mutato/, so its paths are relative to its own folder; the child's, inside .mutato/,
+        // are relative to the repo root.
+        Write("shared/mutato.json",
+            """{ "test-projects": ["../test/Foo.Tests/Foo.Tests.csproj"], "json-report": "out/report.json" }""");
+        var child = Write(".mutato/config.json",
+            """{ "extends": "../shared/mutato.json", "projects": ["src/Foo/Foo.csproj"] }""");
+
+        var cfg = MutationConfig.Load(null, _root, out var loadedFrom, new StringWriter());
+
+        await Assert.That(loadedFrom).IsEqualTo(child);
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.TestProjects).IsEquivalentTo([
+            Path.Combine(_root, "test", "Foo.Tests", "Foo.Tests.csproj")
+        ]);
+        await Assert.That(cfg.JsonReport).IsEqualTo(Path.Combine(_root, "shared", "out", "report.json"));
+    }
+
+    [Test]
+    public async Task An_empty_list_clears_an_inherited_one()
+    {
+        Write(".mutato/config.json", """{ "projects": ["src/Foo/Foo.csproj"], "files": ["Foo*.cs"] }""");
+        var child = Write(".mutato/config.all.json", """{ "extends": "config.json", "projects": [], "files": [] }""");
+
+        var cfg = MutationConfig.Load(child, _root, out _, new StringWriter());
+
+        await Assert.That(cfg.Projects).IsNull();
+        await Assert.That(cfg.Files).IsEmpty();
+    }
+
+    [Test]
+    public async Task Unknown_keys_name_the_file_they_came_from()
+    {
+        var parent = Write(".mutato/config.json",
+            """{ "wrokers": 2, "thresholds": { "low": 50 }, "exclude-operators": ["nope"] }""");
+        var child = Write(".mutato/config.testing.json", """{ "extends": "config.json", "colour": "red" }""");
+
+        var diag = new StringWriter();
+        MutationConfig.Load(child, _root, out _, diag);
+
+        var lines = diag.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        await Assert.That(lines).HasCount().EqualTo(4);
+        await Assert.That(lines.Single(l => l.Contains("'colour'"))).StartsWith($"warning: {child}:");
+        await Assert.That(lines.Single(l => l.Contains("'wrokers'"))).StartsWith($"warning: {parent}:");
+        await Assert.That(lines.Single(l => l.Contains("'thresholds.low'"))).StartsWith($"warning: {parent}:");
+        await Assert.That(lines.Single(l => l.Contains("'nope'"))).StartsWith($"warning: {parent}:");
+    }
+
+    [Test]
+    public async Task A_renamed_key_in_a_parent_is_refused_naming_the_parent()
+    {
+        var parent = Write(".mutato/config.json", """{ "tf": "net8.0" }""");
+        var child = Write(".mutato/config.testing.json", """{ "extends": "config.json" }""");
+
+        await Assert.That(() => MutationConfig.Load(child, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining($"invalid config {parent}: 'tf' was renamed to 'target-framework'");
+        await Assert.That(MutationConfig.Peek(child, _root).Problem!)
+            .Contains($"invalid config {parent}: 'tf' was renamed to 'target-framework'");
+    }
+
+    [Test]
+    public async Task An_extends_cycle_is_refused()
+    {
+        var a = Write(".mutato/a.json", """{ "extends": "b.json" }""");
+        var b = Write(".mutato/b.json", """{ "extends": "a.json" }""");
+
+        await Assert.That(() => MutationConfig.Load(a, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining($"extends goes round in a circle: {a} → {b} → {a}");
+
+        var self = Write(".mutato/self.json", """{ "extends": "self.json" }""");
+        await Assert.That(() => MutationConfig.Load(self, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining($"extends goes round in a circle: {self} → {self}");
+    }
+
+    [Test]
+    public async Task A_missing_parent_is_refused()
+    {
+        var child = Write(".mutato/config.json", """{ "extends": "base.json" }""");
+
+        await Assert.That(() => MutationConfig.Load(null, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining(
+                $"invalid config {child}: extends 'base.json', but {Path.Combine(_root, ".mutato", "base.json")} doesn't exist");
+        await Assert.That(MutationConfig.Peek(null, _root).Problem!).Contains("extends 'base.json'");
+    }
+
+    [Test]
+    public async Task A_parent_that_isnt_a_path_is_refused()
+    {
+        var child = Write(".mutato/config.json", """{ "extends": "bad\u0000.json" }""");
+
+        await Assert.That(() => MutationConfig.Load(null, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining($"invalid config {child}: extends 'bad\0.json' isn't a usable path");
+        await Assert.That(MutationConfig.Peek(null, _root).Problem!).Contains("isn't a usable path");
+    }
+
+    [Test]
+    public async Task A_path_key_that_isnt_a_path_is_refused_naming_its_file()
+    {
+        var parent = Write(".mutato/base.json", """{ "json-report": "bad\u0000.json" }""");
+        var child = Write(".mutato/config.json", """{ "extends": "base.json" }""");
+
+        await Assert.That(() => MutationConfig.Load(null, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining($"invalid config {parent}: a path in it isn't usable");
+        await Assert.That(MutationConfig.Peek(child, _root).Problem!).Contains($"invalid config {parent}");
     }
 
     [Test]

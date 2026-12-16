@@ -45,7 +45,7 @@ internal static class CliApp
         // orchestrator can tell "unset" from "default" when merging the config file.
         var config = new Option<string?>("--config")
         {
-            Description = "config file (default: .mutato/config.json); CLI flags override its values"
+            Description = "config file (default: .mutato/config.json, or .mutato/config.jsonc); CLI flags override its values"
         };
         var project = new Option<string[]>("--project")
         {
@@ -362,7 +362,7 @@ internal static class CliApp
             Description = "a test project to check (repeatable); default: the config's, else every test project here that tests another project"
         };
         var config = new Option<string?>("--config")
-        { Description = "config file (default: .mutato/config.json)" };
+        { Description = "config file (default: .mutato/config.json, or .mutato/config.jsonc)" };
         var run = new Option<bool>("--run")
         {
             Description = "also build and run each suite once, unmutated, through mutato's baseline pass, and report slow tests, a suite that mostly waits and state that leaks between runs. Asked on a terminal; off otherwise"
@@ -532,7 +532,7 @@ internal static class CliApp
         testing slow or noisy (--run also times each suite). Then `mutato init` sets up the .mutato/ home — a starter config.json
         (keys share the flag names) plus a .gitignore that keeps reports/ untracked (and, with
         --hooks, adds the optional Mutato.Testing hooks package to the test project). With no
-        --project/--test-assembly, mutato reads .mutato/config.json if present, else auto-discovers a target/test project pair under the current directory
+        --project/--test-assembly, mutato reads .mutato/config.json (or config.jsonc) if present, else auto-discovers a target/test project pair under the current directory
         (preferring tests that reference Mutato.Testing).
 
         Cooperative hooks (optional): reference Mutato.Testing from the test project and wire

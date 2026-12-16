@@ -162,13 +162,15 @@ internal static class InitCommand
         // docs recommend) the test project's, else the nearest folder between the two (a config
         // kept beside the solution). Decided before any file is written, so a Ctrl-C at the
         // prompt leaves the repo untouched.
-        var cfgPath = MutatoDir.ConfigPath(cwd);
+        // A config under either name is the repo's: init writes config.json only when there is neither.
+        var existingConfig = MutatoDir.ExistingConfigs(cwd).FirstOrDefault();
+        var cfgPath = existingConfig ?? MutatoDir.ConfigPath(cwd);
         MutationConfig? fromStryker = null;
         var testsDir = Path.GetDirectoryName(testsProjects[0])!;
         if ((rootStryker ?? StrykerImport.FindAbove(testsDir, cwd)) is { } strykerFile)
         {
             var interactive = !(RunUi.IsPlain(plain) || Console.IsInputRedirected);
-            if (!TryImportStryker(strykerFile, stryker, File.Exists(cfgPath), interactive, cwd,
+            if (!TryImportStryker(strykerFile, stryker, existingConfig, interactive, cwd,
                     projects, testsProjects, testsGiven, shapedDefaults: strykerFile == rootStryker, out fromStryker))
             {
                 Console.Error.WriteLine("cancelled — nothing written.");
@@ -214,7 +216,7 @@ internal static class InitCommand
         }
 
         var cfgRel = Rel(cfgPath);
-        if (File.Exists(cfgPath))
+        if (existingConfig is not null)
         {
             Console.WriteLine($"  config: {cfgRel} already exists — skipped");
         }
@@ -335,7 +337,7 @@ internal static class InitCommand
     //
     // The test projects init writes are the ones it chose (flags, lists or defaults): a Stryker config's test-projects
     // shape the second list's defaults, so they are never imported over that choice.
-    static bool TryImportStryker(string file, StrykerMode mode, bool configExists, bool interactive, string cwd,
+    static bool TryImportStryker(string file, StrykerMode mode, string? existingConfig, bool interactive, string cwd,
         IReadOnlyList<string> targets, IReadOnlyList<string> suites, bool testsGiven, bool shapedDefaults,
         out MutationConfig? imported)
     {
@@ -354,10 +356,10 @@ internal static class InitCommand
             Console.WriteLine($"  stryker: found {rel} — not imported (--no-stryker)");
             return true;
         }
-        if (configExists)
+        if (existingConfig is not null)
         {
             Console.WriteLine(
-                $"  stryker: found {rel} — not imported: {MutatoDir.Name}/{MutatoDir.ConfigFileName} already exists (init never rewrites it)");
+                $"  stryker: found {rel} — not imported: {Path.GetRelativePath(cwd, existingConfig)} already exists (init never rewrites it)");
             return true;
         }
         if (StrykerImport.Parse(File.ReadAllText(file), out var error) is not { } options)
