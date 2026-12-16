@@ -73,6 +73,16 @@ public class TestHostEnvTests
     }
 
     [Test]
+    public async Task The_server_mode_probe_launches_the_test_app_without_CI_credentials()
+    {
+        var env = ServerModeProbe.Options(TimeSpan.FromSeconds(5)).EnvironmentVariables;
+        foreach (var name in TestHostEnv.CiCredentialVariables)
+        {
+            await Assert.That(env.TryGetValue(name, out var value) && value is null).IsTrue().Because(name);
+        }
+    }
+
+    [Test]
     public async Task A_secret_the_workflow_sets_itself_reaches_the_test_host()
     {
         var psi = new ProcessStartInfo("dotnet");

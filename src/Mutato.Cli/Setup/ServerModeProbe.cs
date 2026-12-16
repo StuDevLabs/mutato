@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Testing.Platform.ServerMode.Client;
 using Mutato.Cli.Presentation;
+using Mutato.Cli.Sweep;
 
 namespace Mutato.Cli.Setup;
 
@@ -53,6 +54,26 @@ internal static class ServerModeProbe
     public static bool Applies(string testDir) =>
         File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
 
+    /// <summary>How the probe launches the test app: its name, a dial-back deadline inside the probe's own budget, and
+    /// the environment a test process gets, without the credentials CI hands the job.</summary>
+    internal static MtpServerClientOptions Options(TimeSpan budget)
+    {
+        var options = new MtpServerClientOptions
+        {
+            ClientName = "mutato",
+            ClientVersion = typeof(ServerModeProbe).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
+            // The app must dial back inside the same budget the whole probe gets; otherwise
+            // the client's own 90s default would outlive our deadline and report the wrong cause.
+            ConnectionTimeout = budget,
+        };
+        // The client adds these to the inherited environment; a null value leaves the variable out.
+        foreach (var name in TestHostEnv.CiCredentialVariables)
+        {
+            options.EnvironmentVariables[name] = null;
+        }
+        return options;
+    }
+
     /// <summary>Launch, initialize, discover, exit. Never throws: every failure — bad path, an
     /// app that exits before dialling back, a protocol mismatch, the deadline — comes back as a
     /// <see cref="Result"/> with <see cref="Result.Connected"/> false, because every caller is
@@ -86,15 +107,7 @@ internal static class ServerModeProbe
         IMtpServerClient? client = null;
         try
         {
-            var options = new MtpServerClientOptions
-            {
-                ClientName = "mutato",
-                ClientVersion = typeof(ServerModeProbe).Assembly.GetName().Version?.ToString(3) ?? "0.1.0",
-                // The app must dial back inside the same budget the whole probe gets; otherwise
-                // the client's own 90s default would outlive our deadline and report the wrong cause.
-                ConnectionTimeout = budget,
-            };
-
+            var options = Options(budget);
             client = await MtpServerClient.LaunchAsync(testDll, options, cts.Token).ConfigureAwait(false);
             client.TestNodesUpdated += (_, e) =>
             {
