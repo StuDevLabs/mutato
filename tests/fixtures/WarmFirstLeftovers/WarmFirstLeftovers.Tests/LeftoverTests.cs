@@ -1,5 +1,7 @@
 using WarmFirstLeftovers;
 
+[assembly: AssemblyFixture(typeof(WarmFirstLeftovers.Tests.AppFixture))]
+
 namespace WarmFirstLeftovers.Tests;
 
 public sealed class AppFixture
@@ -7,7 +9,7 @@ public sealed class AppFixture
     public int Value { get; } = Target.WarmFirst(1);
 }
 
-public class LeftoverTests : IClassFixture<AppFixture>
+public class LeftoverTests
 {
     private static int _runs;
 

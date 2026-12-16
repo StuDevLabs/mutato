@@ -87,8 +87,13 @@ public interface IMutatoXunitDriver
     /// Full passes keep to the same cases.</summary>
     Task DiscoverAsync(Func<string?, bool>? classFilter);
 
-    /// <summary>A delegate answering "the currently executing test id" for coverage attribution.</summary>
+    /// <summary>A delegate answering "the currently executing test id" for coverage attribution, or a
+    /// <see cref="FixtureScope"/> id while a fixture is built.</summary>
     Func<string?> BuildCurrentTestResolver();
+
+    /// <summary>The discovered cases that share the fixture a <see cref="FixtureScope"/> id from the resolver stands
+    /// for; null for any other id.</summary>
+    IReadOnlyList<string>? TestsSharingFixture(string scope);
 
     /// <summary>A discovered case's display name; null for a uid discovery did not see.</summary>
     string? DisplayName(string uid);

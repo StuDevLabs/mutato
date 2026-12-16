@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
 using Mutato.HostContract;
@@ -28,6 +29,12 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     // process starts from its own copy of the tests' folder.
     private readonly Dictionary<string, string> uidOfUniqueId = new(StringComparer.Ordinal);
     private readonly StableUids stableUids = new();
+    // The FixtureScope id of the fixture xUnit builds for a class or a collection, by that class's or collection's
+    // unique id, and the cases that share each. Filled by discovery and read without a lock after it, as
+    // uidOfUniqueId is.
+    private readonly Dictionary<string, string> classFixtures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> collectionFixtures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> casesSharingFixture = new(StringComparer.Ordinal);
     private InProcessFrontController? controller;
     private ITestFrameworkDiscoveryOptions? findOpts;
     private ITestFrameworkExecutionOptions? runOpts;
@@ -100,6 +107,8 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
                     {
                         cases.Add(testCase);
                         indexOfUid[uid] = cases.Count - 1;
+                        ShareFixture(classFixtures, testCase.TestClass?.UniqueID, uid);
+                        ShareFixture(collectionFixtures, testCase.TestCollection.UniqueID, uid);
                     }
                 }
                 return new ValueTask<bool>(true);
@@ -133,17 +142,54 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private static string KeyOf(ITestCase testCase) =>
         $"{testCase.TestClassName}\n{testCase.TestMethodName}\n{testCase.TestCaseDisplayName}";
 
+    private void ShareFixture(Dictionary<string, string> fixtures, string? ownerId, string uid)
+    {
+        if (ownerId is null)
+        {
+            return;
+        }
+
+        if (!fixtures.TryGetValue(ownerId, out var scope))
+        {
+            fixtures[ownerId] = scope =
+                FixtureScope.Prefix + casesSharingFixture.Count.ToString(CultureInfo.InvariantCulture);
+            casesSharingFixture[scope] = [];
+        }
+        casesSharingFixture[scope].Add(uid);
+    }
+
+    /// <summary>With no test case running, xUnit is building or disposing a fixture at the class or collection
+    /// stage, and every run of the tests sharing it does that again: such a hit is answered with the fixture's
+    /// scope.</summary>
     public Func<string?> BuildCurrentTestResolver() => () =>
     {
         try
         {
-            return Xunit.TestContext.Current?.TestCase?.UniqueID is { } id ? Uid(id) : null;
+            var context = Xunit.TestContext.Current;
+            if (context?.TestCase?.UniqueID is { } id)
+            {
+                return Uid(id);
+            }
+
+            return context?.PipelineStage switch
+            {
+                Xunit.TestPipelineStage.TestClassExecution => ScopeOf(classFixtures, context.TestClass?.UniqueID),
+                Xunit.TestPipelineStage.TestCollectionExecution =>
+                    ScopeOf(collectionFixtures, context.TestCollection?.UniqueID),
+                _ => null,
+            };
         }
         catch
         {
             return null;
         }
     };
+
+    private static string? ScopeOf(Dictionary<string, string> fixtures, string? ownerId) =>
+        ownerId is not null && fixtures.TryGetValue(ownerId, out var scope) ? scope : null;
+
+    public IReadOnlyList<string>? TestsSharingFixture(string scope) =>
+        casesSharingFixture.TryGetValue(scope, out var uids) ? uids : null;
 
     public string? DisplayName(string uid) =>
         indexOfUid.TryGetValue(uid, out var index) ? cases[index].TestCaseDisplayName : null;
