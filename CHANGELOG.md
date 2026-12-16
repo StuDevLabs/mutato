@@ -4,6 +4,46 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.7 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **`--filter` names members, and a selector that names nothing stops the run.** `--filter` (and
+  config `filter`, MCP `start_run`) now takes a member as well as a type or namespace: a bare name
+  covers every overload, `Name(string, int)` or a documentation id (`M:Ns.T.Parse(System.String)`)
+  picks one, and accessor, operator, constructor, indexer and generic-arity spellings work too.
+  Matching ignores case. A `--filter` or `--files` entry that names no type, namespace, member or
+  file now stops the run with exit 1 and a "did you mean" suggestion, instead of reporting "no
+  mutants in scope" and exiting 0. An entry that names real code another scope then empties (such
+  as `--since`) still exits 0 and says what matched. F# members are matched by name only. (#1055,
+  #1056, #1057)
+- **Line ranges on `--files`.** An entry may end in `:LINE` or `:START-END` (`--files
+  "src/Parser.cs:400-420"`) to keep only the mutants whose span overlaps it. `survivors --files` and
+  MCP `list_survivors` take ranges too. (#1056)
+- **Survivors print a member you can paste back.** `results.json`, `survivors`, `mutant` and MCP
+  `list_survivors`/`get_mutant` print `member` as a selector `--filter` accepts and, for C#,
+  `signature` (the documentation id) to pick out one overload. (#1057)
+- **A config can extend another.** `{ "extends": "config.json", "exclude-operators": [] }` inherits
+  every key it doesn't set. A list or scalar replaces the parent's (`[]` clears an inherited list),
+  `thresholds` merges key by key, and each file's relative paths resolve from its own folder.
+  (#1042)
+- **`.mutato/config.jsonc` is read as well as `config.json`,** so comments don't show as errors in
+  GitHub's file view. A run with both refuses and asks you to keep one. (#1043)
+- **CI credentials are kept out of test processes.** Besides `GITHUB_TOKEN`/`GH_TOKEN`, tests no
+  longer inherit the job credentials GitHub Actions (the OIDC request pair), Azure Pipelines,
+  GitLab, Bitbucket, CircleCI and Buildkite hand a job. Secrets a workflow sets itself still reach
+  them, and the build still sees everything. (#1049)
+- **A lone `--threshold-break` reads as a pass when met.** With no high threshold, a score at or
+  above break shows green ("at/above break") in the console, job summary and HTML report, which now
+  all grade by the run's thresholds (the HTML report used a fixed 80/60). A fork's pull request no
+  longer tries to publish to the PR's Artifacts tab or shows the token tip, and a summary shows at
+  most one tip. (#1045)
+- **Calmer trust notes in the HTML report.** Only notes that put a verdict in doubt keep the red
+  box ("Some verdicts here may be wrong"); the rest fold into a closed "N notes on this run". Each
+  note is now a title, facts, its effect on the verdicts and an optional fix. (#1047)
+
 ## 0.9.6 (2026-12)
 
 ```bash
