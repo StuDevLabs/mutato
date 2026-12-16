@@ -12,12 +12,16 @@
       "type": "string",
       "description": "URL of this JSON Schema, used by editors for autocompletion and validation."
     },
+    "extends": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Another config file to inherit keys from, as a path relative to this file's folder (for example, \"config.json\" from .mutato/config.testing.json). A key this file sets replaces the inherited one: a value, or a whole list (an empty list clears an inherited one); thresholds merge key by key. Each file's relative paths resolve as they would if it were read alone. The parent can extend another config in turn."
+    },
     "projects": {
       "type": "array",
       "items": {
         "type": "string"
       },
-      "minItems": 1,
       "description": "Target projects to mutate and score in a single run, as an array even of one. Each test project exercises every target it references, directly or transitively. Auto-discovered when omitted. If test-projects is also omitted, matching test projects are discovered in the first project's git repository (or the current directory outside git); set test-projects explicitly for test projects elsewhere."
     },
     "test-projects": {
@@ -25,7 +29,6 @@
       "items": {
         "type": "string"
       },
-      "minItems": 1,
       "description": "Test projects to build and run against the target projects they reference, as an array even of one. They run in order, and a mutant killed by an earlier test project is skipped by later ones."
     },
     "test-assembly": {
@@ -41,7 +44,6 @@
       "items": {
         "type": "string"
       },
-      "minItems": 1,
       "description": "Only mutate source files matching these globs (for example, \"Window*.cs\", \"**/Retry/*.cs\")."
     },
     "exclude-files": {
@@ -49,7 +51,6 @@
       "items": {
         "type": "string"
       },
-      "minItems": 1,
       "description": "Never mutate source files matching these globs (for example, \"**/*DbGen.fs\"), whatever files and --include-generated say. Not a scope: it applies under any files."
     },
     "since": {
@@ -61,7 +62,6 @@
       "items": {
         "type": "string"
       },
-      "minItems": 1,
       "description": "Test class patterns to run (default: all). Accepts full names (\"MyLib.Tests.ParserTests\"), bare class names (\"ParserTests\"), and * wildcards (\"MyLib.Tests.*\")."
     },
     "exclude-test-classes": {
@@ -69,7 +69,6 @@
       "items": {
         "type": "string"
       },
-      "minItems": 1,
       "description": "Test class patterns to exclude from coverage and mutation runs (same syntax as test-classes, for example \"*EndToEnd*\"). Takes precedence over test-classes."
     },
     "host": {

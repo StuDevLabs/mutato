@@ -208,6 +208,37 @@ marking the comments as errors.
 
 `--config <file>` points at any other config file.
 
+### Sharing keys between configs: `extends`
+
+A second config for some runs (a target that needs different operators, a
+nightly run with a higher bar) can inherit everything it doesn't change:
+
+```json
+{
+  "$schema": "https://mutato.dev/schema/v1/config.json",
+  "extends": "config.json",
+  "exclude-operators": []
+}
+```
+
+Saved as `.mutato/config.testing.json` and passed as `--config
+.mutato/config.testing.json`, it takes every key of `.mutato/config.json` but
+`exclude-operators`. `extends` is a path relative to the folder of the file
+that names it, and the parent can extend another config in turn. Keys merge
+like this:
+
+- A key the file sets replaces the inherited one: a value, or a whole list.
+  Lists aren't concatenated, and an empty list (`[]`) clears an inherited one.
+- `thresholds` merges key by key: `{ "break": 90 }` keeps an inherited `high`.
+- Each file's relative paths resolve as they would if it were read alone
+  (against the folder holding `.mutato/` for a file inside it, else the file's
+  own folder).
+- There's no way to unset an inherited value other than giving another.
+
+A parent that doesn't exist, or a chain that comes back to a file it already
+read, stops the run with an error naming the file. Warnings about unknown keys
+name the file the key is in. CLI flags still override the merged result.
+
 ## Coming from Stryker.NET
 
 When `mutato init` finds a Stryker.NET config — `stryker-config.json` (or `.yml` /

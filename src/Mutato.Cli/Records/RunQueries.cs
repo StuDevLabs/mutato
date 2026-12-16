@@ -258,12 +258,11 @@ internal static class RunQueries
     public static SetupDescription DescribeSetup(string repoDir, TimeProvider time)
     {
         repoDir = PathCanon.Full(repoDir);
-        string? configPath = File.Exists(MutatoDir.ConfigPath(repoDir)) ? MutatoDir.ConfigPath(repoDir) : null;
-        var config = configPath is not null ? MutationConfig.TryPeek(null, repoDir) : null;
+        var (configPath, config, peekProblem) = MutationConfig.Peek(null, repoDir);
         string? configProblem = configPath is null
             ? null
             : config is null
-                ? $"{RunResults.Relative(repoDir, configPath)} can't be read (malformed JSON?): a run would refuse it"
+                ? $"{peekProblem}: a run would refuse it"
                 : config.RenamedKeyErrors() is { Count: > 0 } renamed
                     // As Load refuses it: the old key is otherwise only unknown, and discovery below would describe a
                     // setup the run never reaches.

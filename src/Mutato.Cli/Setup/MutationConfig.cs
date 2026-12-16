@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
@@ -15,7 +16,7 @@ namespace Mutato.Cli.Setup;
 // flags always win over the file. Relative paths resolve against the
 // config file's directory, EXCEPT from inside `.mutato/`, where the parent (the repo
 // root) is the anchor — the committed config points at sources, not at siblings of
-// itself. A list is always a JSON array, even of one entry.
+// itself. A list is always a JSON array, even of one entry. A config can inherit another's keys (`extends`).
 internal sealed class MutationConfig
 {
     /// <summary>Where the config's JSON Schema is published (web/public/schema/v1/config.json).
@@ -33,6 +34,13 @@ internal sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>The config this one inherits from (<c>extends</c>): a path relative to this file's own folder. Its keys
+    /// apply unless this file sets them (<see cref="Inherit(MutationConfig, MutationConfig)"/>).</summary>
+    public string? Extends
+    {
+        get; set;
+    }
+
     /// <summary>The targets (ADR 0002): an array, even of one.</summary>
     public string[]? Projects
     {
@@ -225,9 +233,8 @@ internal sealed class MutationConfig
     }
 
     // Load config from `explicitPath` (--config), else `.mutato/config.json`. No file → empty config (zero-config is
-    // valid). Missing explicit file or a malformed file → hard error (the user asked for a
-    // config that isn't usable). `diag` receives non-fatal warnings (unknown keys); it
-    // defaults to stderr.
+    // valid). A missing explicit file, a malformed file, or a broken `extends` chain → hard error (the user asked for a config that isn't usable). `diag` receives non-fatal warnings
+    // (unknown keys), each naming the file it is about; it defaults to stderr.
     public static MutationConfig Load(
         string? explicitPath,
         string baseDir,
@@ -236,7 +243,7 @@ internal sealed class MutationConfig
     {
         diag ??= Out.Errors;
         loadedFrom = null;
-        string? path;
+        string path;
         if (explicitPath is not null)
         {
             path = Path.GetFullPath(explicitPath);
@@ -254,6 +261,99 @@ internal sealed class MutationConfig
             }
         }
 
+        var cfg = ReadChain(path, diag, refuseRenamed: true);
+        loadedFrom = path;
+        return cfg;
+    }
+
+    /// <summary>The config a run in <paramref name="baseDir"/> would read, without any of <see cref="Load"/>'s exits or
+    /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope). Null when
+    /// there is none, or it can't be read.</summary>
+    internal static MutationConfig? TryPeek(string? explicitPath, string baseDir) => Peek(explicitPath, baseDir).Config;
+
+    /// <summary>As <see cref="TryPeek"/>, with the file a run would read (null when there is none) and, when it can't
+    /// be read, why a run would refuse it. Renamed keys aren't a problem here: they are left in
+    /// <see cref="UnknownKeys"/> for <see cref="RenamedKeyErrors"/>.</summary>
+    internal static (string? Path, MutationConfig? Config, string? Problem) Peek(string? explicitPath, string baseDir)
+    {
+        string path;
+        if (explicitPath is not null)
+        {
+            path = Path.GetFullPath(explicitPath, baseDir);
+            if (!File.Exists(path))
+            {
+                return (path, null, $"config not found: {path}");
+            }
+        }
+        else
+        {
+            path = MutatoDir.ConfigPath(baseDir);
+            if (!File.Exists(path))
+            {
+                return (null, null, null);
+            }
+        }
+
+        try
+        {
+            return (path, ReadChain(path, TextWriter.Null, refuseRenamed: false), null);
+        }
+        catch (ExitException e)
+        {
+            return (path, null, e.Message);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return (path, null, $"invalid config {path}: {e.Message}");
+        }
+    }
+
+    /// <summary><paramref name="path"/> and every config it extends, merged: each file's warnings name that file, and
+    /// each file's relative paths resolve as they would if it were read alone.</summary>
+    static MutationConfig ReadChain(string path, TextWriter diag, bool refuseRenamed)
+    {
+        var chain = new List<string>();
+        var configs = new List<MutationConfig>();
+        for (string? at = path; at is not null;)
+        {
+            if (chain.Contains(at, PathCanon.Comparer))
+            {
+                throw ExitException.Refused(
+                    $"invalid config {path}: extends goes round in a circle: {string.Join(" → ", chain.Append(at))}");
+            }
+            chain.Add(at);
+            var cfg = ReadOne(at, diag, refuseRenamed);
+            configs.Add(cfg);
+            at = cfg.Extends is null ? null : Parent(at, cfg.Extends);
+        }
+
+        var merged = configs[0];
+        foreach (var parent in configs.Skip(1))
+        {
+            Inherit(merged, parent);
+        }
+
+        // An empty list (the way a config clears one it inherits) means the key is unset.
+        merged.Projects = merged.Projects is { Length: > 0 } projects ? projects : null;
+        merged.TestProjects = merged.TestProjects is { Length: > 0 } suites ? suites : null;
+        return merged;
+    }
+
+    static string Parent(string child, string extends)
+    {
+        if (extends.Trim().Length == 0)
+        {
+            throw ExitException.Refused($"invalid config {child}: extends is empty: name the config to inherit from");
+        }
+        var parent = Path.GetFullPath(extends, Path.GetDirectoryName(child)!);
+        return File.Exists(parent)
+            ? parent
+            : throw ExitException.Refused($"invalid config {child}: extends '{extends}', but {parent} doesn't exist");
+    }
+
+    /// <summary>One config file, read alone: its warnings, and its relative paths made absolute.</summary>
+    static MutationConfig ReadOne(string path, TextWriter diag, bool refuseRenamed)
+    {
         MutationConfig cfg;
         try
         {
@@ -266,7 +366,7 @@ internal sealed class MutationConfig
 
         // A key renamed before the first release fails rather than warning: ignoring `project` would let the
         // run auto-discover a different target than the config names.
-        if (cfg.RenamedKeyErrors() is { Count: > 0 } renamed)
+        if (refuseRenamed && cfg.RenamedKeyErrors() is { Count: > 0 } renamed)
         {
             throw ExitException.Refused(renamed.Select(error => $"invalid config {path}: {error}"));
         }
@@ -298,38 +398,46 @@ internal sealed class MutationConfig
         {
             dir = Path.GetDirectoryName(dir) is { Length: > 0 } parent ? parent : dir;
         }
-        cfg.Projects = cfg.Projects?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is { Length: > 0 } projects
-            ? projects
-            : null;
-        cfg.TestProjects = cfg.TestProjects?.Select(p => Abs(p, dir)).OfType<string>().ToArray() is
-        {
-            Length: > 0
-        } suites
-            ? suites
-            : null;
+        cfg.Projects = cfg.Projects?.Select(p => Abs(p, dir)).OfType<string>().ToArray();
+        cfg.TestProjects = cfg.TestProjects?.Select(p => Abs(p, dir)).OfType<string>().ToArray();
         cfg.TestAssembly = Abs(cfg.TestAssembly, dir);
         cfg.JsonReport = Abs(cfg.JsonReport, dir);
         cfg.HtmlReport = Abs(cfg.HtmlReport, dir);
         cfg.History = Abs(cfg.History, dir);
-        loadedFrom = path;
         return cfg;
     }
 
-    /// <summary>The config a run in <paramref name="baseDir"/> would read, without any of <see cref="Load"/>'s exits or
-    /// warnings: for a caller that only peeks at it (a detached start asking whether it names a scope). Null when
-    /// there is none, or it can't be read.</summary>
-    internal static MutationConfig? TryPeek(string? explicitPath, string baseDir)
+    /// <summary>Fill every key <paramref name="child"/> leaves unset from <paramref name="parent"/>: a value or a list
+    /// the child sets replaces the parent's (an empty list included), and an object (<c>thresholds</c>) is merged key by
+    /// key. Unknown keys are kept from both, for <see cref="RenamedKeyErrors"/>.</summary>
+    static void Inherit(MutationConfig child, MutationConfig parent) =>
+        Inherit(child, parent, ConfigJsonContext.Default.MutationConfig);
+
+    static void Inherit(object child, object parent, JsonTypeInfo info)
     {
-        var path = explicitPath is not null
-            ? Path.GetFullPath(explicitPath, baseDir)
-            : MutatoDir.ConfigPath(baseDir);
-        try
+        foreach (var key in info.Properties)
         {
-            return File.Exists(path) ? Deserialize(File.ReadAllText(path)) : null;
-        }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
-        {
-            return null;
+            if (key.Get is not { } get || key.Set is not { } set || get(parent) is not { } theirs)
+            {
+                continue;
+            }
+
+            var mine = get(child);
+            if (mine is null)
+            {
+                set(child, theirs);
+            }
+            else if (mine is Dictionary<string, JsonElement> unknown)
+            {
+                foreach (var (name, value) in (Dictionary<string, JsonElement>)theirs)
+                {
+                    unknown.TryAdd(name, value);
+                }
+            }
+            else if (ConfigJsonContext.Default.GetTypeInfo(key.PropertyType) is { Kind: JsonTypeInfoKind.Object } nested)
+            {
+                Inherit(mine, theirs, nested);
+            }
         }
     }
 
