@@ -183,7 +183,7 @@ public class StepSummaryTests
             "### 🟢 Mutato: 100.0% — Calc.dll · [View report](https://github.com/acme/calc/actions/runs/42/artifacts/7) · [On the pull request](https://github.com/acme/calc/pull/9/artifacts/1)");
         var tip = Render(o, tip: SummaryTip.PullRequest);
         await Assert.That(tip).Contains($"[how]({StepSummary.PullRequestDocsUrl})");
-        await Assert.That(tip.Split("[!TIP]")).HasCount().EqualTo(2);
+        await Assert.That(tip.Split("[!TIP]")).Count().IsEqualTo(2);
     }
 
     [Test]

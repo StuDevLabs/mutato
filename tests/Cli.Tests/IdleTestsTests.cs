@@ -72,7 +72,7 @@ public class IdleTestsTests
     {
         // A 7.8 s coverage pass: AotTests holds 81%; the lone test (700 ms) and HelperTests (550 ms) under 20%.
         var named = IdleTests.WorthNaming(Find(), suiteWallMs: 7_800, coldRuns: true);
-        await Assert.That(named.Select(g => g.Class)).IsEquivalentTo(["App.Tests.AotTests"]);
+        await Assert.That(named.Select(g => g.Class!)).IsEquivalentTo(["App.Tests.AotTests"]);
 
         // A 2.5 s pass: HelperTests' 550 ms is 22%, and slow enough; TinyTests is neither.
         var shortPass = IdleTests.WorthNaming(Find(), suiteWallMs: 2_500, coldRuns: true);
@@ -85,7 +85,7 @@ public class IdleTestsTests
     {
         // With no cold one-shot they cost only the coverage pass, once.
         var named = IdleTests.WorthNaming(Find(), suiteWallMs: 2_500, coldRuns: false);
-        await Assert.That(named.Select(g => g.Class)).IsEquivalentTo(["App.Tests.AotTests"]);
+        await Assert.That(named.Select(g => g.Class!)).IsEquivalentTo(["App.Tests.AotTests"]);
         await Assert.That(IdleTests.WorthNaming(Find(), suiteWallMs: 0, coldRuns: true)).IsEmpty();
     }
 

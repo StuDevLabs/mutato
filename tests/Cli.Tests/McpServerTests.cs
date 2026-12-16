@@ -93,7 +93,7 @@ public class McpServerTests
             .GetProperty("name").GetString()).IsEqualTo("mutato");
 
         var tools = r["\"l\""].GetProperty("result").GetProperty("tools").EnumerateArray()
-            .Select(t => t.GetProperty("name").GetString()).ToList();
+            .Select(t => t.GetProperty("name").GetString()!).ToList();
         await Assert.That(tools).IsEquivalentTo([
             "describe_setup",
             "start_run",

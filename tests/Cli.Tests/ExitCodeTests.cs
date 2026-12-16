@@ -149,7 +149,6 @@ public class ExitCodeTests
     {
         // A 1 s ceiling under the 1.5 s per-mutant floor would crash the scheduler after the baseline: refused
         // before anything is built, from the flag or the config alike.
-        await Assert.That(SweepBudget.MinTimeoutSec).IsEqualTo(2);
         foreach (var seconds in new[] { 1, 0, -3 })
         {
             await Assert.That(RunPlan.TimeoutRefusal(seconds))

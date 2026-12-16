@@ -27,7 +27,8 @@ public class InjectedSourceTests
 
     // No symbols (netstandard2.0, net4x) and a modern target's: the ValueTask overloads sit
     // behind NETCOREAPP2_1_OR_GREATER, so both halves of the #if get compiled.
-    public static IEnumerable<string[]> SymbolSets() => [[], ["NET", "NET6_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER"]];
+    public static IEnumerable<Func<string[]>> SymbolSets() =>
+        [() => [], () => ["NET", "NET6_0_OR_GREATER", "NETCOREAPP2_1_OR_GREATER"]];
 
     [Test]
     [MethodDataSource(nameof(SymbolSets))]
