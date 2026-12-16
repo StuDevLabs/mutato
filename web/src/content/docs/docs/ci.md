@@ -105,8 +105,9 @@ sees it, as it sees every variable of the step. Nor do the test processes get
 the other credentials a CI system hands a job: GitHub's OIDC request token
 (`ACTIONS_ID_TOKEN_REQUEST_TOKEN`), Azure Pipelines' `SYSTEM_ACCESSTOKEN`,
 GitLab's `CI_JOB_TOKEN` (and the repository URL and registry passwords that
-carry it), and the like. Secrets your workflow sets itself are
-passed on as usual, since your tests may need them. Mutato can't reach a
+carry it), and the like. Those names are removed even if your workflow sets
+them itself; secrets under any other name are passed on as usual, since your
+tests may need them. Mutato can't reach a
 credential kept outside the environment, though: by default `actions/checkout`
 stores the token in the repository's git config, which is why the example
 sets `persist-credentials: false`.

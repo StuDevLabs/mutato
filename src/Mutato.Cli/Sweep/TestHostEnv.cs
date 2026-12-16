@@ -22,9 +22,10 @@ internal static class TestHostEnv
         "TUNIT_SHARED_PARALLEL_BUDGET",
     ];
 
-    /// <summary>Credentials a CI system hands every job on its own, whatever the workflow asks for: each can act as the
-    /// repository or its pipeline (GitHub's OIDC token can sign in to a cloud the repository trusts). A test has no use
-    /// for them, and the code it runs here is mutated.</summary>
+    /// <summary>The names CI systems give the credentials they issue a job (some always, some once the workflow or
+    /// project enables them): each can act as the repository or its pipeline (GitHub's OIDC token can sign in to a cloud
+    /// the repository trusts). A test has no use for them, and the code it runs here is mutated. They are removed
+    /// whoever set them.</summary>
     public static readonly string[] CiCredentialVariables =
     [
         "GITHUB_TOKEN",
