@@ -29,11 +29,11 @@ internal static class DetachedRun
     internal static (IReadOnlyList<string> Extra, string Label, string? Refusal) DefaultScope(string repoDir,
         ScopeFlags flags)
     {
-        var config = MutationConfig.TryPeek(flags.Config, repoDir);
-        if (config?.RenamedKeyErrors() is { Count: > 0 } renamed)
+        var (_, config, problem) = MutationConfig.Peek(flags.Config, repoDir);
+        if (problem is not null)
         {
             // The run would refuse it on load; say so now rather than hand back the id of a run that fails at once.
-            return ([], "", $"the config uses renamed keys ({string.Join("; ", renamed)})");
+            return ([], "", problem);
         }
         var since = flags.Since ?? config?.Since;
         var files = flags.Files ?? (config?.Files is { Length: > 0 } globs ? string.Join(',', globs) : null);

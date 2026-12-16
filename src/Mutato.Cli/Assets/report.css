@@ -161,7 +161,6 @@ tr.grp .caret { display: inline-block; width: 1em; color: var(--survived) }
 .tree .f .pct .ic { font-size: 10px }
 .tree .f .sum-ic { --ic: var(--ic-grid) }
 .tree .f .pct .sc { font-variant-numeric: tabular-nums }
-.tree .f .pct.s .sc { color: var(--survived) }
 .tree .f .meter { margin: 5px 0 0; height: 3px }
 .tree .f .meter i { transition: none }
 .tree .sum { border-left: 2px solid transparent }

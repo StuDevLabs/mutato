@@ -498,8 +498,14 @@ public class SurvivorsQueryTests
 
         // A pre-release key name: Load refuses the run, so the setup says so rather than describing discovery's pick.
         File.WriteAllText(MutatoDir.ConfigPath(dir), """{ "project": ["src/A/A.csproj"], "tf": "net8.0" }""");
+        var renamed = RunQueries.DescribeSetup(dir, TimeProvider.System).ConfigProblem!;
+        await Assert.That(renamed).Contains("'project' was renamed to 'projects'");
+        await Assert.That(renamed).Contains("'tf' was renamed to 'target-framework'");
+
+        // Both names: a run refuses to pick one.
+        File.WriteAllText(Path.Combine(dir, MutatoDir.Name, MutatoDir.CommentedConfigFileName), "{}");
         await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).ConfigProblem!)
-            .Contains("'project' was renamed to 'projects'; 'tf' was renamed to 'target-framework'");
+            .Contains(MutatoDir.BothConfigsRefusal);
     }
 
     [Test]

@@ -61,7 +61,7 @@ its version, fixed waits and spinning in test code, slow tests, and state that l
 
 `mutato init` presents suggested target and test projects as checklists (or asks nothing when a
 repo has one of each). You can also run `mutato` directly without `init`: with no
-`--project`/`--test-project`, it reads `.mutato/config.json` if present, and otherwise
+`--project`/`--test-project`, it reads `.mutato/config.json` (or `config.jsonc`) if present, and otherwise
 auto-discovers the project pair under the current directory. There is
 nothing to deploy alongside your tests — the runtime is compiled *into* the instrumented assembly
 as injected source.
