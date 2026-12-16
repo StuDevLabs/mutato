@@ -53,6 +53,22 @@ command line replaces the config's `files` but leaves its exclusions in force. C
 `[ExcludeFromCodeCoverage]`.
 _Avoid_: negated `files` patterns (`!glob`)
 
+**Scope**:
+The code a run mutates: what its selectors name, narrowed further by `--since`. The report and the score cover only
+the scope.
+_Avoid_: filter (that is one option that writes selectors)
+
+**Selector**:
+One entry that names code for a scope: a type, namespace or member (`--filter`), or a source file with an optional
+line range (`--files`). It stands for a set, never for "the first match", and one that names nothing stops the run
+rather than leaving it empty (ADR 0005).
+_Avoid_: filter, pattern
+
+**Owner**:
+The member a mutant belongs to as a reader sees it: a lambda or local function belongs to the member it is written
+in, an initializer to its field or property. A member selector takes everything its owner holds.
+_Avoid_: enclosing method, containing method
+
 **Budget**:
 The clock a mutant is judged against — sized from the baselines of its covering tests,
 floored and ceilinged, and never adjusted afterwards. Tight by design: a hang dies in
