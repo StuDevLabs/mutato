@@ -510,7 +510,7 @@ internal static class RunQueries
     internal static IEnumerable<string> Describe(SetupDescription s)
     {
         yield return $"setup in {s.Directory}";
-        yield return $"  config   : {s.Config ?? "none (.mutato/config.json; `mutato init` writes one)"}";
+        yield return $"  config   : {s.Config ?? $"none ({MutatoDir.ConfigNames}; `mutato init` writes one)"}";
         if (s.ConfigProblem is { } cp)
         {
             yield return $"  ! {cp}";

@@ -7,7 +7,7 @@ using Mutato.Cli.Presentation;
 
 namespace Mutato.Cli.Setup;
 
-// The config file (`.mutato/config.json`). Keys share the CLI's vocabulary (`test-projects`,
+// The config file (`.mutato/config.json`, or `.mutato/config.jsonc`). Keys share the CLI's vocabulary (`test-projects`,
 // `target-framework`, …), with two differences: a list key is plural where its repeatable flag is singular
 // (`projects` / `--project`), and a key whose value is a path or a unit says so where the flag is shorter
 // (`json-report` / `--json`, `audit-percent` / `--audit`). The source-generated ConfigJsonContext maps them with a
@@ -232,8 +232,9 @@ internal sealed class MutationConfig
         get; set;
     }
 
-    // Load config from `explicitPath` (--config), else `.mutato/config.json`. No file → empty config (zero-config is
-    // valid). A missing explicit file, a malformed file, or a broken `extends` chain → hard error (the user asked for a config that isn't usable). `diag` receives non-fatal warnings
+    // Load config from `explicitPath` (--config), else `.mutato/config.json` or `.mutato/config.jsonc`. No file →
+    // empty config (zero-config is valid). A missing explicit file, both default names, a malformed file, or a broken
+    // `extends` chain → hard error (the user asked for a config that isn't usable). `diag` receives non-fatal warnings
     // (unknown keys), each naming the file it is about; it defaults to stderr.
     public static MutationConfig Load(
         string? explicitPath,
@@ -254,10 +255,15 @@ internal sealed class MutationConfig
         }
         else
         {
-            path = MutatoDir.ConfigPath(baseDir);
-            if (!File.Exists(path))
+            switch (MutatoDir.ExistingConfigs(baseDir))
             {
-                return new MutationConfig();
+                case []:
+                    return new MutationConfig();
+                case [var one]:
+                    path = one;
+                    break;
+                default:
+                    throw ExitException.Refused(MutatoDir.BothConfigsRefusal);
             }
         }
 
@@ -282,10 +288,15 @@ internal sealed class MutationConfig
         }
         else
         {
-            path = MutatoDir.ConfigPath(baseDir);
-            if (!File.Exists(path))
+            switch (MutatoDir.ExistingConfigs(baseDir))
             {
-                return (null, null, null);
+                case []:
+                    return (null, null, null);
+                case [var one]:
+                    path = one;
+                    break;
+                case var both:
+                    return (both[0], null, MutatoDir.BothConfigsRefusal);
             }
         }
 

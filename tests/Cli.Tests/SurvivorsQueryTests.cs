@@ -501,6 +501,11 @@ public class SurvivorsQueryTests
         var renamed = RunQueries.DescribeSetup(dir, TimeProvider.System).ConfigProblem!;
         await Assert.That(renamed).Contains("'project' was renamed to 'projects'");
         await Assert.That(renamed).Contains("'tf' was renamed to 'target-framework'");
+
+        // Both names: a run refuses to pick one.
+        File.WriteAllText(Path.Combine(dir, MutatoDir.Name, MutatoDir.CommentedConfigFileName), "{}");
+        await Assert.That(RunQueries.DescribeSetup(dir, TimeProvider.System).ConfigProblem!)
+            .Contains(MutatoDir.BothConfigsRefusal);
     }
 
     [Test]

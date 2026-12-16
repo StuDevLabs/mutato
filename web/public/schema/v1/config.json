@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://mutato.dev/schema/v1/config.json",
-  "title": "Mutato configuration (.mutato/config.json)",
+  "title": "Mutato configuration (.mutato/config.json or .mutato/config.jsonc)",
   "description": "Configuration file read by mutato. Keys share the CLI flag names (plural for a list), and any CLI flag overrides the matching key. Relative paths resolve against the directory containing .mutato/.",
   "allowComments": true,
   "allowTrailingCommas": true,

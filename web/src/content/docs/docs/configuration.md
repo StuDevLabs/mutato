@@ -204,9 +204,13 @@ mutants `exclude-operators` drops isn't warned about, and nor is one over a forc
 `mutato init` writes for you, points editors at
 [the config's JSON Schema](https://mutato.dev/schema/v1/config.json): you get
 completion and hover docs for every key, typos are flagged, and VS Code stops
-marking the comments as errors.
+marking the comments as errors. GitHub's file view still marks comments in a
+`.json` file as errors, so the config can also be named `.mutato/config.jsonc`:
+mutato reads either name, and refuses to run when both exist. `mutato init`
+writes `config.json`, with its optional settings as comments; rename it to
+`config.jsonc` (`git mv`) to have GitHub show it clean.
 
-`--config <file>` points at any other config file.
+`--config <file>` points at any other config file, under any name.
 
 ### Sharing keys between configs: `extends`
 

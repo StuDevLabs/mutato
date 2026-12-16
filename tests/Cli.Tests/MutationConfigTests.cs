@@ -6,7 +6,7 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>
-/// The config loader's shape: `.mutato/config.json` with keys that share the CLI
+/// The config loader's shape: `.mutato/config.json` (or `config.jsonc`) with keys that share the CLI
 /// flag names (plural for a list), every list an array, and the .mutato-aware path anchor (a committed config points at sources relative to
 /// the REPO ROOT, not to siblings of itself inside .mutato/), and `extends`.
 /// </summary>
@@ -319,6 +319,53 @@ public class MutationConfigTests : IDisposable
                 .. MutationOperators.Categories.Select(MutationOperators.Name),
                 .. MutationOperators.Categories
             ]);
+    }
+
+    [Test]
+    public async Task A_jsonc_config_is_read_like_config_json()
+    {
+        Write(".mutato/config.jsonc",
+            """
+            {
+              // GitHub renders these comments in a .jsonc file.
+              "projects": ["src/Foo/Foo.csproj"],
+              "workers": 3, /* inline */
+            }
+            """);
+
+        var diag = new StringWriter();
+        var cfg = MutationConfig.Load(null, _root, out var loadedFrom, diag);
+
+        await Assert.That(diag.ToString()).IsEmpty();
+        await Assert.That(loadedFrom).IsEqualTo(Path.Combine(_root, ".mutato", "config.jsonc"));
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
+        await Assert.That(cfg.Workers).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task Both_config_names_are_refused()
+    {
+        Write(".mutato/config.json", """{ "workers": 2 }""");
+        Write(".mutato/config.jsonc", """{ "workers": 3 }""");
+
+        await Assert.That(() => MutationConfig.Load(null, _root, out _, new StringWriter()))
+            .Throws<ExitException>()
+            .WithMessageContaining("both .mutato/config.json and .mutato/config.jsonc exist");
+    }
+
+    [Test]
+    public async Task An_explicit_jsonc_config_anchors_at_the_repo_root_from_inside_mutato()
+    {
+        var path = Write(".mutato/config.testing.jsonc",
+            """
+            // A second config beside the default one.
+            { "projects": ["src/Foo/Foo.csproj"] }
+            """);
+
+        var cfg = MutationConfig.Load(path, _root, out var loadedFrom, new StringWriter());
+
+        await Assert.That(loadedFrom).IsEqualTo(path);
+        await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
     }
 
     [Test]
