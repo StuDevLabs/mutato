@@ -30,6 +30,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\Literals.cs" Link="Rewrite\Literals.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\DataTables.cs" Link="Rewrite\DataTables.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Unary.cs" Link="Rewrite\Unary.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\NullHandling.cs" Link="Rewrite\NullHandling.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Calls.cs" Link="Rewrite\Calls.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\StatementRemoval.cs" Link="Rewrite\StatementRemoval.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Conditionals.cs" Link="Rewrite\Conditionals.cs" />

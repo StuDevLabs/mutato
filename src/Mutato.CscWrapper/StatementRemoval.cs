@@ -123,7 +123,9 @@ sealed partial class SchemataRewriter
             return StmtGuard(node, rw, "AssignmentRemoval", $"remove {label} assignment");
         }
 
-        return rw;
+        // Null handling (--null-handling, NullHandling.cs): `x?.M();` -> `x.M();` and
+        // `x ??= y;` -> `x = y;`. Neither shape reaches any rule above.
+        return NullHandlingStatement(node, rw) ?? rw;
     }
 
     // Is deleting this assignment a type-valid mutant, and what is it an assignment TO?
