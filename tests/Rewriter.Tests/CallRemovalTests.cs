@@ -13,7 +13,8 @@ namespace Rewriter.Tests;
 ///    move when the gate opens.
 /// 3. <b>The refusals compile.</b> Each shape the operator leaves alone is compiled with the
 ///    gate open, not argued about: declaration and <c>out</c> arguments, registry contexts,
-///    awaited calls, expression-bodied members and lambdas, conditional access.
+///    awaited calls, expression-bodied members and lambdas. A call made through <c>?.</c> is
+///    removed like any other (<see cref="ConditionalCallRemovalTests"/>).
 /// </summary>
 [NotInParallel(Activation.NotInParallelGroup)]
 public class CallRemovalTests
@@ -148,9 +149,6 @@ public class CallRemovalTests
             public void Drop(int x) => _list.Remove(x);
 
             public void Each(List<int> xs, HashSet<int> set) => xs.ForEach(x => set.Add(x));
-
-            // conditional access: BlockRemoval leaves `x?.M();` alone, and so does this
-            public void Maybe(StringBuilder? sb) { sb?.Append("x"); }
 
             // an explicit discard is an assignment, not a call statement
             public void Discarded(int x) { _ = _list.Remove(x); }

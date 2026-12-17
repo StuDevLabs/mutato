@@ -712,6 +712,28 @@ public class HostileShapesTests
                 }
             }
             """);
+        yield return () => new("a call statement removed through ?. with outs, refs, ! and nested chains", """
+            public sealed class Node
+            {
+                public Node? Next;
+                public List<int> Items = new();
+                public void Touch(ref int n) => n++;
+                public bool TryRead(out int v) { v = 1; return true; }
+                public Node Self() => this;
+            }
+            public static int Removed(Node? a, Node?[] all, Func<Node?> f)
+            {
+                int n = 0, outer = 0;
+                a?.Touch(ref n);
+                a?.TryRead(out outer);
+                a?.Next!.Items.Add(n);
+                a?.Self()?.Next?.Items.Clear();
+                all[0]?.Self().Items.Remove(1);
+                f()?.Items.Add(2);
+                if (a is null) a?.Items.Add(3); else a?.Items.Add(4);
+                return n + outer + 1;
+            }
+            """);
     }
 
     [Test]
