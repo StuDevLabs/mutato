@@ -39,6 +39,9 @@
     <!-- The C# halves ParityTests compares: the sibling tables, the carve-out registry and the runtime's cells. -->
     <Compile Include="..\..\src\Mutato.CscWrapper\SiblingSwap.cs" Link="CscWrapper\SiblingSwap.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="CscWrapper\CarveOuts.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Purity\Purity.cs" Link="CscWrapper\Purity.cs" />
+    <EmbeddedResource Include="..\..\src\Mutato.CscWrapper\Purity\PureMethods.Imported.txt" LogicalName="PureMethods.Imported.txt" />
+    <EmbeddedResource Include="..\..\src\Mutato.CscWrapper\Purity\PureMethods.Added.txt" LogicalName="PureMethods.Added.txt" />
     <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
   </ItemGroup>
 

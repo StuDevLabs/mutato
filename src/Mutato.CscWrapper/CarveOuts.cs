@@ -1,6 +1,6 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Microsoft.CodeAnalysis.Operations;
 
 // The carve-out registry: one list of the call contexts whose
 // arguments no assertion reads and, for some, whose removal nothing can observe. Two
@@ -185,49 +185,30 @@ static class CarveOuts
 
     /// <summary>Is removing this call statement an equivalent mutant (or, for an invariant, one
     /// not worth scoring)? A <c>Call</c> context qualifies only when its receiver and arguments
-    /// do no work of their own: removing <c>_log.LogInformation("{N}", Next())</c> also skips
+    /// are pure (Purity.cs): removing <c>_log.LogInformation("{N}", Next())</c> also skips
     /// <c>Next()</c>, which a test can see. An invariant always does: <c>Debug.Assert(IsValid())</c>
     /// is the common shape, and a condition with real effects already differs in Release.</summary>
     public static bool RemovalIsUnobservable(InvocationExpressionSyntax inv, SemanticModel model) =>
         Of(inv, model) switch
         {
             Carve.Invariant => true,
-            Carve.Call => IsSideEffectFree(inv.Expression)
-                && inv.ArgumentList.Arguments.All(a => IsSideEffectFree(a.Expression)),
+            Carve.Call => OperandsArePure(inv, model),
             _ => false,
         };
 
-    // Does evaluating this expression leave everything as it was? Syntactic and
-    // deliberately narrow: names, literals, member and element reads (`?.` and `?[]` included), operators and
-    // interpolations of those. Property getters, indexers and user-defined operators are
-    // taken to be free, as they are by convention. Any call (bar `nameof`), assignment,
-    // increment, `new` or `await` keeps the removal mutant.
-    private static bool IsSideEffectFree(ExpressionSyntax e) => e switch
+    // The receiver (through a `?.`, the expression before it) and every argument.
+    private static bool OperandsArePure(InvocationExpressionSyntax inv, SemanticModel model)
     {
-        LiteralExpressionSyntax or SimpleNameSyntax or ThisExpressionSyntax or BaseExpressionSyntax
-            or PredefinedTypeSyntax or AliasQualifiedNameSyntax or TypeOfExpressionSyntax or DefaultExpressionSyntax => true,
-        InvocationExpressionSyntax { Expression: IdentifierNameSyntax { Identifier.ValueText: "nameof" } } => true,
-        MemberAccessExpressionSyntax ma => IsSideEffectFree(ma.Expression),
-        ConditionalAccessExpressionSyntax ca => IsSideEffectFree(ca.Expression) && IsSideEffectFree(ca.WhenNotNull),
-        MemberBindingExpressionSyntax => true,
-        ElementBindingExpressionSyntax eb => eb.ArgumentList.Arguments.All(a => IsSideEffectFree(a.Expression)),
-        ElementAccessExpressionSyntax ea => IsSideEffectFree(ea.Expression)
-            && ea.ArgumentList.Arguments.All(a => IsSideEffectFree(a.Expression)),
-        ParenthesizedExpressionSyntax p => IsSideEffectFree(p.Expression),
-        CastExpressionSyntax c => IsSideEffectFree(c.Expression),
-        BinaryExpressionSyntax b => IsSideEffectFree(b.Left) && IsSideEffectFree(b.Right),
-        PrefixUnaryExpressionSyntax u => !u.IsKind(SyntaxKind.PreIncrementExpression)
-            && !u.IsKind(SyntaxKind.PreDecrementExpression) && IsSideEffectFree(u.Operand),
-        PostfixUnaryExpressionSyntax u => u.IsKind(SyntaxKind.SuppressNullableWarningExpression) && IsSideEffectFree(
-                u.Operand),
-        ConditionalExpressionSyntax c => IsSideEffectFree(c.Condition)
-            && IsSideEffectFree(c.WhenTrue) && IsSideEffectFree(c.WhenFalse),
-        InterpolatedStringExpressionSyntax i => i
-            .Contents
-            .OfType<InterpolationSyntax>()
-            .All(x => IsSideEffectFree(x.Expression)),
-        _ => false,
-    };
+        if (model.GetOperation(inv) is not IInvocationOperation op
+            || !op.Arguments.All(a => Purity.IsPure(a.Value))
+            || op.Instance is { } instance && !Purity.IsPure(instance))
+        {
+            return false;
+        }
+
+        return inv.Parent is not ConditionalAccessExpressionSyntax ca || ca.WhenNotNull != inv
+            || Purity.IsPure(model.GetOperation(ca.Expression));
+    }
 
     /// <summary>Is this node an argument to a call the registry carves? A direct-argument
     /// match covers every real-world case: message literals are passed inline, not built up.</summary>

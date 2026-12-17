@@ -37,4 +37,10 @@
   <ItemGroup>
     <EmbeddedResource Include="..\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
   </ItemGroup>
+  <!-- The purity table (Purity/Purity.cs): DocIds imported from JetBrains ExternalAnnotations by
+       scripts/import-pure-annotations.py, plus hand additions. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Purity\PureMethods.Imported.txt" LogicalName="PureMethods.Imported.txt" />
+    <EmbeddedResource Include="Purity\PureMethods.Added.txt" LogicalName="PureMethods.Added.txt" />
+  </ItemGroup>
 </Project>
