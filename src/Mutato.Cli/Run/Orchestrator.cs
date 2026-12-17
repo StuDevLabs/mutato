@@ -94,7 +94,7 @@ internal static partial class Orchestrator
         // what the code declares, and a selector that names nothing must stop the run, not pass with it.
         if (plan.SinceScope is { IsEmpty: true } && !plan.BaselineOnly && plan.Filter is null && plan.Files is null)
         {
-            return RunScope.SinceNothingToMutate(plan, "no .cs changes");
+            return RunScope.SinceNothingToMutate(plan, "no .cs or .fs changes");
         }
 
         // Ctrl-C = graceful abort from here on: stop scheduling, finish in-flight work,

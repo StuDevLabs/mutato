@@ -162,14 +162,37 @@ public class GitScopeTests
     }
 
     [Test]
-    public async Task Non_cs_changes_are_ignored()
+    public async Task Fs_changes_count_committed_uncommitted_and_untracked()
     {
-        var dir = NewRepo("non-cs");
+        var dir = NewRepo("fsharp");
+        Write(dir, "Calc.fs", Lines("module Calc", "", "let add a b = a + b"));
+        Write(dir, "Parse.fs", Lines("module Parse", "", "let id x = x"));
+        Commit(dir, "base");
+        Write(dir, "Calc.fs", Lines("module Calc", "", "let add a b = a - b"));
+        Commit(dir, "committed edit");
+        Write(dir, "Parse.fs", Lines("module Parse", "", "let id x = x", "let k x _ = x")); // dirty edit
+        Write(dir, "New.fs", Lines("module New")); // untracked
+
+        var scope = GitScope.Compute("HEAD~1", dir);
+
+        await Assert.That(scope!.Changed).Count().IsEqualTo(3);
+        await Assert.That(RangesFor(scope, dir, "Calc.fs")).IsEquivalentTo([new LineRange(3, 3)]);
+        await Assert.That(RangesFor(scope, dir, "Parse.fs")).IsEquivalentTo([new LineRange(4, 4)]);
+        await Assert.That(RangesFor(scope, dir, "New.fs")).IsEquivalentTo([new LineRange(1, int.MaxValue)]);
+    }
+
+    [Test]
+    public async Task Non_source_changes_are_ignored()
+    {
+        var dir = NewRepo("non-source");
         Write(dir, "A.cs", Lines("class A { }"));
         Write(dir, "readme.md", Lines("hello"));
+        Write(dir, "Script.fsx", Lines("printfn \"hi\""));
         Commit(dir, "base");
         Write(dir, "readme.md", Lines("hello", "world"));
         Write(dir, "data.json", Lines("{}"));
+        Write(dir, "Script.fsx", Lines("printfn \"bye\""));
+        Write(dir, "A.fsi", Lines("module A"));
 
         var scope = GitScope.Compute("HEAD", dir);
 
