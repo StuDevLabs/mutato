@@ -149,7 +149,6 @@ public class IgnoreMethodsTests
         {
             "Qualified",
             "Unqualified",
-            "Constructed",
             "Awaited",
             "DirectReturn",
             "BlockReturn"
@@ -158,6 +157,8 @@ public class IgnoreMethodsTests
             await Assert.That(r.In(method)).IsNotEmpty().Because($"{method}\n{r.Dump()}");
         }
 
+        // An exception's message only feeds a diagnostic, pattern or not.
+        await Assert.That(r.In("Constructed")).IsEmpty().Because(r.Dump());
         await Assert.That(r.Catalog.Where(m => m.DeclaringType.EndsWith("PrimaryException", StringComparison.Ordinal)))
             .IsNotEmpty().Because(r.Dump());
     }

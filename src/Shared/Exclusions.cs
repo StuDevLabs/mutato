@@ -11,7 +11,8 @@ internal sealed record RecoveryExclusion(string Reason, string Kind, int Count);
 /// What both wrappers leave unmutated on purpose, counted beside the catalog so a run that comes out empty, or short,
 /// can say why. The reasons: the author's <c>[ExcludeFromCodeCoverage]</c> and disable comments, the project's
 /// <c>ignore-methods</c>, <c>exclude-files</c> and <c>exclude-operators</c>, the invariant calls (asserts, argument
-/// guards, disposal) no wrapper ever mutates, and the F# literals too large to instrument in one method. Generated
+/// guards, disposal) no wrapper ever mutates, the C# code that only feeds a diagnostic (log arguments and the locals
+/// only they read), and the F# literals too large to instrument in one method. Generated
 /// files and package sources are left out a file at a time too, and have sidecars of their own. A mutant a disable comment took out is in the catalog as well, so the report can list it.
 /// </summary>
 internal static class Exclusions
@@ -19,6 +20,7 @@ internal static class Exclusions
     public const string ExcludeFromCodeCoverage = "ExcludeFromCodeCoverage";
     public const string IgnoreMethods = "ignore-methods";
     public const string Invariant = "invariant";
+    public const string DiagnosticOnly = "diagnostic-only";
     public const string ExcludeFiles = "exclude-files";
     public const string ExcludeOperators = "exclude-operators";
     public const string DisableComment = "disable-comment";
@@ -27,6 +29,7 @@ internal static class Exclusions
     public const string Type = "type";
     public const string Member = "member";
     public const string Call = "call";
+    public const string Local = "local";
     public const string File = "file";
     public const string Mutant = "mutant";
     public const string Literal = "literal";
@@ -51,9 +54,10 @@ internal static class Exclusions
         IgnoreMethods or Member => 1,
         ExcludeFiles or File => 2,
         Invariant or Call => 3,
-        DisableComment or Mutant => 4,
-        ExcludeOperators => 5,
-        LargeLiteral or Literal => 6,
-        _ => 7,
+        DiagnosticOnly or Local => 4,
+        DisableComment or Mutant => 5,
+        ExcludeOperators => 6,
+        LargeLiteral or Literal => 7,
+        _ => 8,
     };
 }

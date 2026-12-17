@@ -1,0 +1,37 @@
+# Pure methods the import (PureMethods.Imported.txt) lacks, added by hand. Each must resolve to a
+# method of the current BCL: tests/Rewriter.Tests/PurityTableTests.cs checks every line.
+#
+# string.Join over a sequence, and its char-separator forms.
+M:System.String.Join(System.String,System.Collections.Generic.IEnumerable{System.String})
+M:System.String.Join``1(System.String,System.Collections.Generic.IEnumerable{``0})
+M:System.String.Join(System.String,System.Object[])
+M:System.String.Join(System.Char,System.String[])
+M:System.String.Join(System.Char,System.Object[])
+M:System.String.Join``1(System.Char,System.Collections.Generic.IEnumerable{``0})
+M:System.String.Concat(System.Collections.Generic.IEnumerable{System.String})
+#
+# The primitives' own ToString overrides, which the import lists only with a format argument.
+M:System.Boolean.ToString
+M:System.Int32.ToString
+M:System.Int32.ToString(System.IFormatProvider)
+M:System.Int32.ToString(System.String,System.IFormatProvider)
+M:System.Int64.ToString
+M:System.Int64.ToString(System.IFormatProvider)
+M:System.Int64.ToString(System.String,System.IFormatProvider)
+M:System.Double.ToString
+M:System.Double.ToString(System.IFormatProvider)
+M:System.Double.ToString(System.String,System.IFormatProvider)
+M:System.Decimal.ToString
+M:System.Decimal.ToString(System.IFormatProvider)
+M:System.Decimal.ToString(System.String,System.IFormatProvider)
+M:System.Guid.ToString
+M:System.DateTime.ToString
+M:System.DateTime.ToString(System.IFormatProvider)
+M:System.DateTime.ToString(System.String,System.IFormatProvider)
+M:System.DateTimeOffset.ToString
+M:System.DateTimeOffset.ToString(System.String,System.IFormatProvider)
+M:System.TimeSpan.ToString
+M:System.Enum.ToString
+#
+# Nondeterministic but side-effect free: a value nobody reads can't be told from another.
+M:System.Guid.NewGuid
