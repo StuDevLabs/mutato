@@ -56,6 +56,18 @@ public class LoggerMessageCarveTests
 
                 private int Next() => ++_n;
 
+                // A `?.` read does no work, as a `.` read doesn't: the removal is carved.
+                public void ConditionalReadArgument(Route? route)
+                {
+                    Log.Received(s_logger, route?.Topic!, route?.Partitions[0] ?? 0);
+                }
+
+                // A `?.` call might: the removal stays a real mutant.
+                public void ConditionalCallArgument(Route? route)
+                {
+                    Log.Received(s_logger, route?.Describe()!, 1);
+                }
+
                 [LoggerMessage(LogLevel.Information, "Drained {Count} messages")]
                 private partial void LogDrained(int count);
 
@@ -73,6 +85,13 @@ public class LoggerMessageCarveTests
 
                     public static partial void Stopping(ILogger logger) { }
                 }
+            }
+
+            public sealed class Route
+            {
+                public string Topic { get; } = "orders";
+                public int[] Partitions { get; } = [1];
+                public string Describe() => Topic;
             }
 
             public static partial class LogExtensions
@@ -129,6 +148,7 @@ public class LoggerMessageCarveTests
     [Arguments("LiteralArgument")]
     [Arguments("ExtensionForm")]
     [Arguments("InstanceForm")]
+    [Arguments("ConditionalReadArgument")]
     public async Task A_LoggerMessage_call_gets_neither_a_String_nor_a_BlockRemoval_mutant(string method)
     {
         await Assert.That(R.Value.In(method).Where(m => m.Category is "String" or "BlockRemoval"))
@@ -137,9 +157,11 @@ public class LoggerMessageCarveTests
     }
 
     [Test]
-    public async Task A_LoggerMessage_call_with_a_side_effecting_argument_keeps_its_removal()
+    [Arguments("SideEffectingArgument")]
+    [Arguments("ConditionalCallArgument")]
+    public async Task A_LoggerMessage_call_with_a_side_effecting_argument_keeps_its_removal(string method)
     {
-        var rows = R.Value.In("SideEffectingArgument").ToList();
+        var rows = R.Value.In(method).ToList();
         await Assert.That(rows.Where(m => m.Category == "String")).IsEmpty().Because(R.Value.Dump());
         await Assert.That(rows).Contains(m => m.Category == "BlockRemoval").Because(R.Value.Dump());
     }
