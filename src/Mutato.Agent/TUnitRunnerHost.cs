@@ -19,9 +19,10 @@ internal sealed class TUnitRunnerHost : ITestHost
 {
     private readonly IMutatoTUnitDriver driver;
 
-    private TUnitRunnerHost(IMutatoTUnitDriver driver)
+    private TUnitRunnerHost(IMutatoTUnitDriver driver, SetUpDeclarations? setUp)
     {
         this.driver = driver;
+        SetUpInFirstTest = setUp;
         // Names the running test for the whole process while TUnit reports exactly one test in progress, so a hit on
         // code the test's async flow doesn't reach (a pool thread under ExecutionContext.SuppressFlow) is attributed to
         // it as an off-flow hit, as on the direct host.
@@ -45,12 +46,18 @@ internal sealed class TUnitRunnerHost : ITestHost
         }
 
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
-        return new TUnitRunnerHost(driver);
+        return new TUnitRunnerHost(driver, SetUpDeclarations.Read(testDll));
     }
 
     public int TestCount => driver.TestCount;
     public bool CanRecheck => true;
     public bool FailFastMayDropFailure => false; // the observer records the failure before the run stops
+
+    // TUnit runs class and assembly hooks inside the first test that needs them.
+    public SetUpDeclarations? SetUpInFirstTest
+    {
+        get;
+    }
 
     /// <summary>
     /// Finalizers a previous run left behind must not run under the next mutant, and objects it left

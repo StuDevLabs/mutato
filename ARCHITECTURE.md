@@ -66,7 +66,7 @@ Each module has a folder and a namespace (`Mutato.Cli.<Module>`).
 | **Infra** | Small file and process helpers, and what the exit codes mean. | — | `AtomicFile` `FileLock` `PathCanon` `ShortHash` `RunTemp` `AbortSignal` `ExitCodes` `ExitException` `Posix` | 594 |
 
 **Worker side** (`src/Mutato.Agent/`, outside the CLI): `AgentEntry` `HostFactory` `WarmHostLoop` `RunSink`
-`FixtureCredit` `CarriedExceptions` `SuiteQuirks` `BindMissOdometer` `IsolatedMtpHost` and the five hosts. Its tests
+`FixtureCredit` `SetUpCarriers` `CarriedExceptions` `SuiteQuirks` `BindMissOdometer` `IsolatedMtpHost` and the five hosts. Its tests
 are `tests/Agent.Tests`.
 
 ### Dependency direction

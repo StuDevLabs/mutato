@@ -48,6 +48,11 @@ internal interface ITestHost
     /// answers one while a fixture is built; null for an id it didn't hand out.</summary>
     IReadOnlyList<string>? TestsSharingFixture(string scope) => null;
 
+    /// <summary>The class and assembly set-up the suite declares, for a host whose framework runs it inside the first
+    /// test that needs it, after that test is reported started; null when it declares none, or its framework runs set-up
+    /// outside any test.</summary>
+    SetUpDeclarations? SetUpInFirstTest => null;
+
     /// <summary>One full suite pass (COVER / RECHECK). Never fail-fast — the baseline must
     /// run everything.</summary>
     Task RunAllAsync(RunSink sink, CancellationToken ct);
@@ -235,6 +240,7 @@ internal static class WarmHostLoop
         var sink = new RunSink
         {
             Classes = new(StringComparer.Ordinal),
+            SetUp = SetUpCarriersOf(host),
             Verdicts = recheck ? null : new(StringComparer.Ordinal),
             OnCaseStarting = (uid, displayName) =>
             {
@@ -265,7 +271,7 @@ internal static class WarmHostLoop
         {
             foreach (var (mid, uids) in MutantContext.Coverage)
             {
-                w.WriteLine($"{mid}\t{string.Join("\t", FixtureCredit.Tests(host, uids))}");
+                w.WriteLine($"{mid}\t{string.Join("\t", FixtureCredit.Tests(host, sink.SetUp, uids))}");
             }
         }
         // Per-case baseline durations -> adaptive per-mutant timeout. Invariant, not the
@@ -306,7 +312,7 @@ internal static class WarmHostLoop
         // Per-test max magnitude reported through the cooperative envelope guard (only
         // non-empty when the target's tests installed an adapter, e.g. the
         // GuardedTimeProvider) -> per-mutant budget ceiling.
-        var budgets = FixtureCredit.Envelopes(host, MutantContext.EnvelopeBaseline());
+        var budgets = FixtureCredit.Envelopes(host, sink.SetUp, MutantContext.EnvelopeBaseline());
         if (budgets.Count > 0)
         {
             using var w = new StreamWriter(covFile + ".budget", false, WorkerProtocol.Utf8);
@@ -548,6 +554,7 @@ internal static class WarmHostLoop
             var sink = new RunSink
             {
                 Requested = runRequested,
+                SetUp = SetUpCarriersOf(host),
                 SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
@@ -860,10 +867,15 @@ internal static class WarmHostLoop
         WriteRes(cleanReplay);
     }
 
+    private static SetUpCarriers? SetUpCarriersOf(ITestHost host) =>
+        host.SetUpInFirstTest is { } declared ? new SetUpCarriers(declared) : null;
+
     // Whether the mutant's own point ran in this run, read once its tests are done.
     private static Reach ReachOf(ITestHost host, RunSink sink) => Reach.Of(
         MutantContext.ActiveReached,
-        MutantContext.ReachedTests() is { } reached ? sink.PassedReach(FixtureCredit.Tests(host, reached)) : null,
+        MutantContext.ReachedTests() is { } reached
+            ? sink.PassedReach(FixtureCredit.Tests(host, sink.SetUp, reached))
+            : null,
         MutantContext.ReachCapped);
 
     /// <summary>For a host that counts its cases at discovery: a 0-case baseline would score everything Survived, so

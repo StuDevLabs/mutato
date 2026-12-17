@@ -15,7 +15,11 @@ internal sealed class VsTestHost : ITestHost
 {
     private readonly IMutatoVsTestDriver driver;
 
-    private VsTestHost(IMutatoVsTestDriver driver) => this.driver = driver;
+    private VsTestHost(IMutatoVsTestDriver driver, SetUpDeclarations? setUp = null)
+    {
+        this.driver = driver;
+        SetUpInFirstTest = setUp;
+    }
 
     // The currently executing test's uid, bracketed by CaseStarting/CaseFinished: valid only because execution is
     // serial. Read by MutantContext.CurrentTestResolver at Hit time.
@@ -54,7 +58,7 @@ internal sealed class VsTestHost : ITestHost
 
         WarmHostLoop.ExitIfNoCases(driver.TestCount, $"VSTest host: [{driver.AdapterNames}]", testDll, selection);
         MutantContext.CurrentTestResolver = CurrentUidResolver;
-        return new VsTestHost(driver);
+        return new VsTestHost(driver, SetUpDeclarations.Read(testDll));
     }
 
     private static IMutatoVsTestDriver Discover(string testDll, TestSelection? selection)
@@ -93,6 +97,12 @@ internal sealed class VsTestHost : ITestHost
     public int TestCount => driver.TestCount;
     public bool CanRecheck => true;
     public bool FailFastMayDropFailure => false; // the driver records the failure before Cancel()
+
+    // MSTest runs class and assembly set-up inside the first test that needs it.
+    public SetUpDeclarations? SetUpInFirstTest
+    {
+        get;
+    }
 
     public Task RunAllAsync(RunSink sink, CancellationToken ct)
     {
