@@ -5,7 +5,7 @@ using Mutato.Cli.Infra;
 
 namespace Mutato.Cli.Scope;
 
-// The --since <git-ref> scope: which .cs files changed relative to merge-base(<ref>, HEAD),
+// The --since <git-ref> scope: which source files (.cs, .fs) changed relative to merge-base(<ref>, HEAD),
 // and which NEW-side line ranges within them. The diff is base → WORKTREE, so uncommitted
 // and staged edits are in scope — we mutate exactly what we build.
 //
@@ -109,6 +109,12 @@ internal sealed class GitScope
         }
     }
 
+    /// <summary>A file mutants can come from: C# or F# source. Not an F# signature (.fsi) or script (.fsx), which
+    /// no build mutates.</summary>
+    internal static bool IsSource(string path) =>
+        path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".fs", StringComparison.OrdinalIgnoreCase);
+
     public bool ContainsFile(string absPath) =>
         Changed.ContainsKey(absPath) || Changed.ContainsKey(Canon(absPath));
 
@@ -199,7 +205,7 @@ internal sealed class GitScope
         var changed = new Dictionary<string, IReadOnlyList<LineRange>>(StringComparer.OrdinalIgnoreCase);
         foreach (var rel in candidates)
         {
-            if (!rel.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+            if (!IsSource(rel))
             {
                 continue;
             }
@@ -454,7 +460,7 @@ internal sealed class GitScope
         return null;
     }
 
-    // Walk the worktree finding .cs files that differ from HEAD: tracked files are
+    // Walk the worktree finding source files that differ from HEAD: tracked files are
     // change-checked by recomputing the git blob hash from disk bytes (no blob is ever
     // inflated for an unchanged file); files absent from the HEAD tree are untracked.
     // .gitignore filtering (GitReader's Glob, nested files combined ancestor-first) gates
@@ -494,7 +500,7 @@ internal sealed class GitScope
                     continue;
                 }
 
-                if (!name.EndsWith(".cs", StringComparison.OrdinalIgnoreCase))
+                if (!IsSource(name))
                 {
                     continue;
                 }
@@ -528,7 +534,7 @@ internal sealed class GitScope
     }
 
     // git blob identity from disk bytes: sha1("blob <len>\0" + content). Cheap enough to
-    // run over every tracked .cs in the repo, and it never touches the object store. A
+    // run over every tracked source file in the repo, and it never touches the object store. A
     // SHA-256 object-format repo (rare) defeats the shortcut — everything becomes a
     // candidate and the content diff decides, slower but still correct.
     static bool DiskMatchesBlob(string absPath, TreeBlobEntry blob)

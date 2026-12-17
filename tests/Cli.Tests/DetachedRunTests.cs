@@ -346,7 +346,7 @@ public class DetachedRunTests
         RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting), time);
         using (var reporter = RunReporter.Start(runDir, time))
         {
-            reporter.NothingToMutate("no .cs changes since main, merge-base 1a2b3c4d5e6f");
+            reporter.NothingToMutate("no .cs or .fs changes since main, merge-base 1a2b3c4d5e6f");
         }
 
         DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false, time);
@@ -354,7 +354,7 @@ public class DetachedRunTests
         var status = RunStore.Read(runDir)!;
         await Assert.That(status.Phase).IsEqualTo(RunPhase.Done);
         await Assert.That(status.Outcome).IsEqualTo(
-            "completed — no mutants in scope (no .cs changes since main, merge-base 1a2b3c4d5e6f)");
+            "completed — no mutants in scope (no .cs or .fs changes since main, merge-base 1a2b3c4d5e6f)");
     }
 
     [Test]
