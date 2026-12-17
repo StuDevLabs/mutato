@@ -192,8 +192,12 @@ sealed class DiagnosticOnly
         }
 
         var names = locals.Keys.Select(l => l.Name).ToHashSet(StringComparer.Ordinal);
-        var references = locals.Keys.ToDictionary(l => l, _ => new List<IdentifierNameSyntax>(),
-            SymbolEqualityComparer.Default);
+        var references = new Dictionary<ILocalSymbol, List<IdentifierNameSyntax>>(SymbolEqualityComparer.Default);
+        foreach (var local in locals.Keys)
+        {
+            references[local] = [];
+        }
+
         foreach (var id in member.DescendantNodes().OfType<IdentifierNameSyntax>())
         {
             if (names.Contains(id.Identifier.ValueText) && _model.GetSymbolInfo(id).Symbol is ILocalSymbol l
