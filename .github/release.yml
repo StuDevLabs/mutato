@@ -1,0 +1,7 @@
+# Release notes GitHub generates for a release (release.yml in workflows/ asks for them, under the
+# version's CHANGELOG.md entry). Dependency bumps are left out: the changelog names the ones a user
+# would notice.
+changelog:
+  exclude:
+    authors:
+      - renovate[bot]

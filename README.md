@@ -6,9 +6,9 @@
 
 **Break your code on purpose.** Mutation testing for .NET.
 
+[![NuGet](https://img.shields.io/nuget/v/mutato?logo=nuget&label=nuget)](https://www.nuget.org/packages/mutato)
 [![engine-tests](https://github.com/StuDevLabs/mutato/actions/workflows/engine-tests.yml/badge.svg?branch=main)](https://github.com/StuDevLabs/mutato/actions/workflows/engine-tests.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
 [![Docs](https://img.shields.io/badge/docs-mutato.dev-3fa34d)](https://mutato.dev)
 
 [Website](https://mutato.dev) · [Docs](https://mutato.dev/docs) · [Getting started](https://mutato.dev/docs/getting-started) · [How it works](https://mutato.dev/docs/how-it-works)
@@ -536,7 +536,8 @@ dotnet tool install -g --add-source artifacts mutato --version $v --allow-downgr
 ```
 
 Releases are cut by tagging `v<Version>`; see [`.github/workflows/release.yml`](.github/workflows/release.yml)
-and [CHANGELOG.md](CHANGELOG.md).
+and [CHANGELOG.md](CHANGELOG.md). Each release is also a
+[GitHub Release](https://github.com/StuDevLabs/mutato/releases) carrying that version's changelog.
 
 ## Contributing
 

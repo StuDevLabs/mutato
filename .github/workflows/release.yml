@@ -2,16 +2,20 @@ name: release
 
 # Ships the three packages to nuget.org: mutato (a manifest package plus one package per
 # RID, each carrying that RID's `--gui` window, built by gui.yml), Mutato.Testing and Mutato.Runtime. The version is <Version> in src/Directory.Build.props.
+# Once they are pushed, it creates the tag's GitHub Release: the version's CHANGELOG.md entry, then
+# the merged pull requests GitHub lists since the previous tag (minus Renovate's, see
+# .github/release.yml).
 #
 #   1. Bump <Version> and add the CHANGELOG.md entry; merge to main.
 #   2. git tag v<Version> && git push origin v<Version>
 #
-# The tag must match <Version>, or the run stops before packing. Every package is packed, the tool
+# The tag must match <Version> and CHANGELOG.md must have a `## <Version>` entry, or the run stops
+# before packing. Every package is packed, the tool
 # is installed from the packed feed and run against sample/ (with the hooks package added by
 # `mutato init`), and only then does the publish job push.
 #
 # Run it by hand (workflow_dispatch) for a dry run: it packs and smoke-tests, uploads the packages
-# as an artifact, and never publishes.
+# and the release notes as artifacts, and never publishes.
 #
 # Publishing uses nuget.org trusted publishing, so no API key is stored here. One-time setup:
 #   - nuget.org > your profile > Trusted Publishing: add a policy for owner StuDevLabs,
@@ -45,6 +49,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.version }}
+      previous-tag: ${{ steps.notes.outputs.previous-tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -69,6 +74,38 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME points at $(git rev-parse --short HEAD), which is not on main"
             exit 1
           fi
+
+      # The CHANGELOG.md entry for the version, everything between its `## <Version>` heading and
+      # the next `## `, becomes the top of the GitHub Release. Checked here, before anything ships.
+      - name: Write the release notes
+        id: notes
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mkdir -p release-notes
+          notes=release-notes/notes.md
+          awk -v v="$VERSION" '
+            /^## / { if (found) exit; if ($2 == v) { found = 1; next } }
+            found && (started || NF) { started = 1; print }
+          ' CHANGELOG.md > "$notes"
+          if ! grep -q '[^[:space:]]' "$notes"; then
+            echo "::error::CHANGELOG.md has no '## $VERSION' entry"
+            exit 1
+          fi
+          printf '\n**NuGet:** [mutato %s](https://www.nuget.org/packages/mutato/%s)\n' "$VERSION" "$VERSION" >> "$notes"
+          # GitHub lists pull requests from this tag back to the previous one. Named here because,
+          # left to itself, it starts from the latest GitHub Release, and tags before the first
+          # release have none.
+          previous=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD^ 2>/dev/null || true)
+          echo "previous-tag=$previous" >> "$GITHUB_OUTPUT"
+          echo "Previous tag: ${previous:-none}"
+          cat "$notes"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes-${{ steps.version.outputs.version }}
+          path: release-notes/notes.md
+          if-no-files-found: error
 
       # Into gui/dist/<rid>/, where `dotnet pack src/Mutato.Cli` bundles each RID's window from.
       - uses: actions/download-artifact@v8
@@ -196,3 +233,35 @@ jobs:
             push "nupkgs/mutato.$rid.$VERSION.nupkg"
           done
           push "nupkgs/mutato.$VERSION.nupkg"
+
+  # The tag's GitHub Release, once the packages it points at are on nuget.org. A rerun after the
+  # release exists leaves it alone.
+  github-release:
+    needs: [pack, publish]
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes-${{ needs.pack.outputs.version }}
+          path: release-notes
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.pack.outputs.version }}
+          PREVIOUS_TAG: ${{ needs.pack.outputs.previous-tag }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::the $tag release already exists"
+            exit 0
+          fi
+          args=(--repo "$GITHUB_REPOSITORY" --verify-tag --title "$tag"
+                --notes-file release-notes/notes.md --generate-notes)
+          [ -n "$PREVIOUS_TAG" ] && args+=(--notes-start-tag "$PREVIOUS_TAG")
+          case "$VERSION" in *-*) args+=(--prerelease) ;; esac
+          gh release create "$tag" "${args[@]}"
