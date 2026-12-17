@@ -4,6 +4,33 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.8 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **Code that only feeds a diagnostic gets no mutants.** Log arguments, `Debug`/`Trace` writes,
+  invariants, `ignore-methods` calls and exception messages are now sinks: their pure arguments,
+  and locals that only feed them, get no mutants, and removing such a call is not a mutant when
+  everything it takes away is pure. An argument that calls user code, or anything not known to be
+  side-effect free, keeps its mutants. Purity comes from a table of .NET methods and from an
+  author's own `[Pure]` (`System.Diagnostics.Contracts` or `JetBrains.Annotations`). On Brighter's
+  core this removed 70 mutants, nearly all survivors, uncovered, or killed only by tests that
+  assert a log line or message. A run that ends with no mutants counts them under a
+  `diagnostic-only` exclusion reason. See ADR 0006. (#1061, #1067)
+- **Calls to `[LoggerMessage]` methods are treated like `ILogger.LogX` calls,** whatever the
+  method is named: static, extension and instance forms. (#1061)
+- **xUnit v3 class and collection fixtures are credited to the tests that share them.** Code a
+  fixture runs while it is built or disposed was recorded as outside any test, so its mutants ran
+  cold in a whole-suite run. They now run warm against the fixture's tests, and a warm kill is
+  kept. Assembly fixtures, and hosts other than the in-process xUnit v3 one, still record it as
+  before. Thanks to @HandyS11. (#1063, #1059)
+- **`--since` counts changed `.fs` files.** On an F# project where only `.fs` files changed, it
+  printed "nothing to mutate" and exited 0. (#1065, #1062)
+- **Each release tag now gets a GitHub Release** with its changelog entry and the merged pull
+  requests. (#1064)
+
 ## 0.9.7 (2026-12)
 
 ```bash
