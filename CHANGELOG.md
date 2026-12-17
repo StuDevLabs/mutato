@@ -10,16 +10,18 @@ version may change the command line, the config file or the report.
 dotnet tool update -g mutato
 ```
 
-- **Code that only feeds a diagnostic gets no mutants.** Log arguments, `Debug`/`Trace` writes,
-  invariants, `ignore-methods` calls and exception messages are now sinks: their pure arguments,
-  and locals that only feed them, get no mutants, and removing such a call is not a mutant when
-  everything it takes away is pure. An argument that calls user code, or anything not known to be
-  side-effect free, keeps its mutants. Purity comes from a table of .NET methods and from an
-  author's own `[Pure]` (`System.Diagnostics.Contracts` or `JetBrains.Annotations`). On Brighter's
-  core this removed 70 mutants, nearly all survivors, uncovered, or killed only by tests that
-  assert a log line or message. A run that ends with no mutants counts them under a
-  `diagnostic-only` exclusion reason. See ADR 0006. (#1061, #1067)
-- **Calls to `[LoggerMessage]` methods are treated like `ILogger.LogX` calls,** whatever the
+- **C#: code that only feeds a diagnostic gets no mutants.** Log calls, `Debug`/`Trace` writes and
+  exception messages are now sinks: their pure arguments, and locals that only feed them, get no
+  mutants, and removing such a call is not a mutant when everything it takes away is pure. An
+  argument that calls code not known to be side-effect free keeps its mutants. Purity comes from a
+  table of .NET methods and from an author's own `[Pure]` (`System.Diagnostics.Contracts` or
+  `JetBrains.Annotations`); other user code is never assumed pure. Invariant calls
+  (`Debug.Assert`, `ThrowIf*`) and `ignore-methods` calls still lose the whole call, impure
+  arguments included, and now also take the locals that only feed them. On Brighter's core this
+  removed 70 mutants, nearly all survivors, uncovered, or killed only by tests that assert a log
+  line or message. A run that ends with no mutants counts them under a `diagnostic-only`
+  exclusion reason. F# is unchanged. See ADR 0006. (#1061, #1067)
+- **C#: calls to `[LoggerMessage]` methods are treated like `ILogger.LogX` calls,** whatever the
   method is named: static, extension and instance forms. (#1061)
 - **xUnit v3 class and collection fixtures are credited to the tests that share them.** Code a
   fixture runs while it is built or disposed was recorded as outside any test, so its mutants ran
