@@ -76,7 +76,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 5 | `&=`→`|=`, `|=`→`&=` | ✅ | Assignment | Un-gated (one type domain). `Support.cs:633-634`. |
 | 5 | `&=`→`^=`, `|=`→`^=`, `^=`→`|=`, `^=`→`&=` (xor-assignment) | 🟡 | Bitwise | **Shipped default-on 2026-10-30 (#417)** for `^=`→`&=` / `|=` on integral operands. `&=`/`|=` gain no `^=` ([`UNARY-BITWISE.md`](./UNARY-BITWISE.md)). |
 | 5 | `<<=`→`>>=`, `>>=`→`<<=` (shift-assignment) | ✅ | Bitwise | **Shipped default-on 2026-10-30 (#417)**, plus `>>>=`→`<<=`. |
-| 5 | `??=`→`=` (null-coalescing assignment) | ❌ | — | No `??=` mutation. |
+| 5 | `??=`→`=` (null-coalescing assignment) | 🟡 | NullHandling (opt-in) | `--null-handling` (#413), [`NULL-HANDLING.md`](NULL-HANDLING.md). Opt-in on N: 9 of 15 covered survived, most of them memoised or optional-dependency defaults. |
 | **6** | **Initializer** array/collection init `{ 1, 2 }`→`{ }` | 🟡 | DataTable (divergent) | mutato does **not** empty arbitrary initializers. It collapses **large static literal tables** (≥8 entries, static-data / read-only-collection context) to a **1-entry HOM**, not to empty, and only for reference-table contexts. `Support.cs:200-304`. General small-initializer emptying is absent. |
 | **7** | **Removal — Block** empty a statement block/body | 🟡 | BlockRemoval (divergent) | mutato removes an **individual void-returning call statement** (guarded so the surviving `else` can't dangle), not whole block bodies. `Support.cs:481-486`, builder `534-542`. |
 | 7 | `M();` (void method call) removed | ✅ | BlockRemoval | The one removal mutato ships. Not when the call declares a variable (`M(out var x)`). `Support.cs:481-486`. |
@@ -106,7 +106,7 @@ Status legend: **✅** covered · **🟡** partial · **❌** absent · **🚫**
 | 14 | `<<`↔`>>` (shift) | ✅ | Bitwise | **Shipped default-on 2026-10-30 (#417)** on integral operands, plus `>>>`→`<<`. |
 | 14 | `a^b`→`~(a^b)` (xor complement) | 🟡 | Bitwise (divergent) | mutato swaps `^`→`&` / `|` and `&`→`^` instead of complementing (#417). |
 | **15** | **Math methods** `Ceiling()`↔`Floor()`, `Cos()`↔`Sin()`↔`Tan()` (+ hyperbolic/arc), `Exp()`↔`Log()`, `Log()`↔`Pow()`, `MaxMagnitude()`↔`MinMagnitude()`, `BitDecrement()`↔`BitIncrement()`, `ReciprocalEstimate()`↔`ReciprocalSqrtEstimate()` | 🟡 | Math (opt-in) | `Ceiling`↔`Floor` ships **opt-in** behind `--math-methods` (#419, 2026-10-30), on `System.Math` and `System.MathF`, beside `Min`↔`Max` and `Round`↔`Truncate`, which Stryker does not have. Trig, `Exp`/`Log`/`Pow`, `*Magnitude`, `Bit*` and `*Estimate` stay absent (roadmap: frequency floor). Off by default on N: survival of covered runs above the shipped set's, see [`MATH-DATETIME-SWAPS.md`](./MATH-DATETIME-SWAPS.md). |
-| **16** | **Null-coalescing** `a ?? b`→`b ?? a`, `a ?? b`→`a`, `a ?? b`→`b` | ❌ | — | **Whole group absent.** `??` not mutated. (#57 candidate 2 — C#-relevant, note the live Stryker.NET transforms differ from the survey's `NullCoalescingToAnd` — see discrepancies.) |
+| **16** | **Null-coalescing** `a ?? b`→`b ?? a`, `a ?? b`→`a`, `a ?? b`→`b` | 🟡 | `NullHandling` (opt-in) | `a ?? b`→`a` and →`b` behind `--null-handling` (#413), with `x?.M()`→`x.M()` and `??=`→`=`; `b ?? a` is not offered. Opt-in on N: pooled survival of covered 48.6% against the shipped 16.3% on four full suites, two survivors in three equivalent by convention (optional-dependency defaults, null-tolerant receivers, `?? throw` guards, message text) even with the NRT-flow carve-out. [`NULL-HANDLING.md`](NULL-HANDLING.md). |
 | **17** | **Conditional (forcing)** `x ? a : b`→`true ? a : b`, `x ? a : b`→`false ? a : b`; relational `*ToTrue`/`*ToFalse` | 🟡 | `ForcedConditional` | **Partial since #453 (2026-10-30).** Default-on for a ternary whose condition is a bare bool (`ctx.IsInList ? a : b`), the sub-shape no other mutato operator touches, and since #1026 (2026-12-15) for an `if`/`else` over a bare bool; the else-less `if` over a bare bool is opt-in behind its own `--bare-if-conditions`. Every other condition (`if` over a comparison / negation / pattern / `&&`, loops forced false, ternaries over the same) is opt-in behind `--force-conditionals`, measured per sub-shape in [`FORCE-CONDITIONALS.md`](FORCE-CONDITIONALS.md). Loops forced true are not offered. |
 | **18** | **Collection expressions** `[1, 2, 3]`→`[]`, `[]`→`[default]` | 🟡 | DataTable (divergent) | Large static collection expressions (≥8 data entries) collapse to a **1-entry HOM**, not empty; `[]`→`[default]` not emitted. `Support.cs:255-267`. General `[…]`→`[]` emptying absent. |
 
@@ -147,7 +147,8 @@ here — enumerated with a one-line value note each; #60 scores them.**
   low equivalent rate; reuses the existing overload-verified `SiblingExists` swap infra.
 - **Null-coalescing `??`** (group 16) — `a ?? b`→`a`, →`b`, →`b ?? a`. Null-guarding is where C# bugs
   concentrate; forces the "is the fallback path tested?" question. C#-relevant niche the shared
-  Stryker table marks JS-only.
+  Stryker table marks JS-only. *(Since #413: `a ?? b`→`a`/`b` opt-in behind `--null-handling`; see
+  [`NULL-HANDLING.md`](NULL-HANDLING.md).)*
 - **Conditional forcing / predicate collapse** (group 17) — `if`/`?:`/loop predicate → `true`/`false`.
   Distinct from mutato's operator negation; one mutant per branch asks "is this guard exercised both
   ways?" *(Since #453: bare-bool ternaries default-on, the rest opt-in; since #1026 bare-bool `if`/`else` too; see

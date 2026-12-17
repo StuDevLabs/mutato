@@ -1,0 +1,170 @@
+target	n	symbol	site	class
+lunr	1	a ?? b -> b	AsyncEnumerableExtensions.cs:66	genuine
+lunr	2	a ?? b -> b	Builder.cs:228	default
+lunr	3	a ?? b -> a	Builder.cs:248	default
+lunr	4	a ?? b -> b	Builder.cs:248	default
+lunr	5	a ?? b -> b	Builder.cs:259	default
+lunr	6	??= -> =	FieldReference.cs:31	memo
+lunr	7	a ?? b -> b	Index.cs:96	default
+lunr	8	a ?? b -> b	Index.cs:97	default
+lunr	9	a ?? b -> b	Index.cs:98	default
+lunr	10	a ?? b -> b	Index.cs:114	default
+lunr	11	??= -> =	Index.cs:613	default
+lunr	12	a ?? b -> b	Index.cs:616	default
+lunr	13	a ?? b -> a	QueryParser.cs:26	default
+lunr	14	a ?? b -> b	QueryParser.cs:26	default
+lunr	15	a ?? b -> a	TokenSet.cs:55	default
+lunr	16	a ?? b -> b	TokenSet.cs:55	default
+lunr	17	??= -> =	TokenSet.cs:76	default
+lunr	18	??= -> =	TokenSet.cs:101	default
+lunr	19	a ?? b -> b	TokenSet.cs:442	default
+lunr	20	a ?? b -> a	Tokenizer.cs:61	default
+lunr	21	a ?? b -> b	Tokenizer.cs:61	default
+shouldly	1	?. -> .	ExpressionStringBuilder.cs:78	genuine
+shouldly	2	a ?? b -> b	EquivalencyComparison.cs:64	genuine
+shouldly	3	??= -> =	EquivalencyComparison.cs:362	genuine
+shouldly	4	a ?? b -> a	EquivalencyComparison.cs:460	message
+shouldly	5	a ?? b -> a	EquivalencyComparison.cs:465	message
+shouldly	6	a ?? b -> b	EquivalencyShapes.cs:24	default
+shouldly	7	a ?? b -> a	ReflectionShapeProvider.cs:41	genuine
+shouldly	8	a ?? b -> b	ReflectionShapeProvider.cs:41	other
+shouldly	9	?. -> .	ReflectionShapeProvider.cs:51	genuine
+shouldly	10	a ?? b -> b	ReflectionShapeProvider.cs:99	genuine
+shouldly	11	a ?? b -> a	AssertionErrorFormatter.cs:24	message
+shouldly	12	a ?? b -> b	EqualityComparer.cs:52	default
+shouldly	13	?. -> .	StackTraceHelpers.cs:26	message
+shouldly	14	?. -> .	StackTraceHelpers.cs:26	message
+shouldly	15	a ?? b -> a	DictionaryShouldOrNotContainKeyMessageGenerator.cs:20	message
+shouldly	16	?. -> .	DynamicShouldMessageGenerator.cs:24	message
+shouldly	17	a ?? b -> a	ShouldBeSubsetOfMessageGenerator.cs:14	message
+shouldly	18	a ?? b -> a	ShouldBeSubsetOfMessageGenerator.cs:15	message
+shouldly	19	?. -> .	ShouldHaveSingleItemMessageGenerator.cs:36	message
+shouldly	20	?. -> .	ShouldSatisfyAllConditionsMessageGenerator.cs:15	message
+shouldly	21	?. -> .	DynamicShould.cs:66	genuine
+shouldly	22	a ?? b -> a	DynamicShould.cs:66	genuine
+shouldly	23	a ?? b -> b	ShouldThrowTask.cs:83	genuine
+shouldly	24	a ?? b -> b	ShouldThrowTask.cs:127	genuine
+shouldly	25	a ?? b -> b	ShouldThrowTask.cs:203	genuine
+shouldly	26	a ?? b -> b	ShouldlyConfiguration.cs:80	default
+cake	1	a ?? b -> a	CakeContext.cs:55	throw-guard
+cake	2	a ?? b -> a	CakeEngine.cs:138	genuine
+cake	3	?. -> .	CakeTaskBuilderOfT.Dependencies.cs:98	genuine
+cake	4	?. -> .	CakeTaskBuilderOfT.Dependencies.cs:213	genuine
+cake	5	a ?? b -> a	CakeTaskCriteria.cs:40	message
+cake	6	a ?? b -> a	CakeTaskDependency.cs:32	throw-guard
+cake	7	a ?? b -> a	ConfigurationTokenStream.cs:24	null-input
+cake	8	a ?? b -> a	AnsiConsoleRenderer.cs:22	throw-guard
+cake	9	a ?? b -> a	ConsoleRenderer.cs:18	throw-guard
+cake	10	?. -> .	CharReader.cs:14	throw-guard
+cake	11	a ?? b -> a	CharReader.cs:14	throw-guard
+cake	12	?. -> .	LogExtensions.Formattable.cs:24	receiver
+cake	13	?. -> .	LogExtensions.Formattable.cs:45	receiver
+cake	14	?. -> .	LogExtensions.Formattable.cs:89	receiver
+cake	15	?. -> .	LogExtensions.Formattable.cs:133	receiver
+cake	16	?. -> .	LogExtensions.Formattable.cs:177	receiver
+cake	17	?. -> .	LogExtensions.Formattable.cs:221	receiver
+cake	18	?. -> .	ConsoleExtensions.cs:19	receiver
+cake	19	?. -> .	ConsoleExtensions.cs:28	receiver
+cake	20	?. -> .	MethodInfoExtensions.cs:53	genuine
+cake	21	?. -> .	ProcessArgumentListExtensions.cs:33	receiver
+cake	22	?. -> .	ProcessArgumentListExtensions.cs:52	receiver
+cake	23	?. -> .	ProcessArgumentListExtensions.cs:73	receiver
+cake	24	?. -> .	ProcessArgumentListExtensions.cs:139	receiver
+cake	25	?. -> .	ProcessArgumentListExtensions.cs:158	receiver
+cake	26	?. -> .	ProcessArgumentListExtensions.cs:179	receiver
+cake	27	?. -> .	ProcessArgumentListExtensions.cs:237	receiver
+cake	28	?. -> .	ProcessArgumentListExtensions.cs:249	receiver
+cake	29	?. -> .	ProcessArgumentListExtensions.cs:262	receiver
+cake	30	?. -> .	ProcessArgumentListExtensions.cs:281	receiver
+cake	31	?. -> .	ProcessArgumentListExtensions.cs:300	receiver
+cake	32	?. -> .	ProcessArgumentListExtensions.cs:320	receiver
+cake	33	?. -> .	ProcessArgumentListExtensions.cs:380	receiver
+cake	34	?. -> .	ProcessArgumentListExtensions.cs:392	receiver
+cake	35	?. -> .	ProcessArgumentListExtensions.cs:405	receiver
+cake	36	?. -> .	ProcessArgumentListExtensions.cs:424	receiver
+cake	37	?. -> .	ProcessArgumentListExtensions.cs:443	receiver
+cake	38	?. -> .	ProcessArgumentListExtensions.cs:463	receiver
+cake	39	?. -> .	ProcessArgumentListExtensions.cs:523	receiver
+cake	40	?. -> .	ProcessArgumentListExtensions.cs:535	receiver
+cake	41	?. -> .	ProcessArgumentListExtensions.cs:548	receiver
+cake	42	?. -> .	ProcessArgumentListExtensions.cs:649	receiver
+cake	43	?. -> .	ProcessArgumentListExtensions.cs:750	receiver
+cake	44	?. -> .	ProcessArgumentListExtensions.cs:830	receiver
+cake	45	?. -> .	ProcessArgumentListExtensions.cs:930	receiver
+cake	46	?. -> .	ProcessArgumentListExtensions.cs:1010	receiver
+cake	47	?. -> .	ProcessArgumentListExtensions.cs:1110	receiver
+cake	48	?. -> .	ProcessArgumentListExtensions.cs:1190	receiver
+cake	49	?. -> .	CakeGraph.cs:121	null-input
+cake	50	a ?? b -> a	CakeGraph.cs:121	null-input
+cake	51	?. -> .	DirectoryPath.cs:244	genuine
+cake	52	a ?? b -> a	FileContentExtensions.cs:246	null-input
+cake	53	a ?? b -> a	FileContentExtensions.cs:1058	null-input
+cake	54	a ?? b -> a	FileContentExtensions.cs:1073	null-input
+cake	55	a ?? b -> a	FileContentExtensions.cs:1170	null-input
+cake	56	a ?? b -> a	FileContentExtensions.cs:1300	null-input
+cake	57	a ?? b -> a	FileContentExtensions.cs:1454	null-input
+cake	58	a ?? b -> a	FilePath.cs:55	genuine
+cake	59	?. -> .	FilePath.cs:225	genuine
+cake	60	?. -> .	Globber.cs:42	other
+cake	61	a ?? b -> b	GlobParser.cs:30	default
+cake	62	?. -> .	GlobParser.cs:46	genuine
+cake	63	?. -> .	GlobParser.cs:116	genuine
+cake	64	?. -> .	GlobParser.cs:126	genuine
+cake	65	?. -> .	GlobParser.cs:131	genuine
+cake	66	?. -> .	Path.cs:54	null-input
+cake	67	a ?? b -> a	Path.cs:54	null-input
+cake	68	?. -> .	PathComparer.cs:53	throw-guard
+cake	69	?. -> .	PathComparer.cs:53	throw-guard
+cake	70	a ?? b -> a	ProcessRunner.cs:41	throw-guard
+cake	71	a ?? b -> b	ProcessRunner.cs:139	default
+cake	72	a ?? b -> a	ProcessWrapper.cs:29	default
+cake	73	a ?? b -> a	ProcessWrapper.cs:31	default
+cake	74	a ?? b -> a	ProcessWrapper.cs:32	default
+cake	75	a ?? b -> a	ProcessWrapper.cs:34	default
+cake	76	a ?? b -> a	WindowsRegistryKey.cs:22	throw-guard
+cake	77	?. -> .	AssemblyPathResolver.cs:50	genuine
+cake	78	a ?? b -> b	ScriptAnalyzerContext.cs:64	message
+cake	79	a ?? b -> a	ScriptAnalyzerContext.cs:64	message
+cake	80	a ?? b -> b	ScriptAnalyzerContext.cs:64	message
+cake	81	a ?? b -> b	NullableAnnotationContext.cs:61	genuine
+cake	82	?. -> .	NullableAnnotationContext.cs:139	genuine
+cake	83	a ?? b -> a	NullableAnnotationContext.cs:169	genuine
+cake	84	a ?? b -> b	NullableAnnotationContext.cs:169	genuine
+cake	85	a ?? b -> a	NullableAnnotationContext.cs:235	genuine
+cake	86	a ?? b -> a	NullableAnnotationContext.cs:325	genuine
+cake	87	a ?? b -> a	LoadDirectiveProcessor.cs:21	null-input
+cake	88	a ?? b -> b	ScriptAlias.cs:57	genuine
+cake	89	?. -> .	ScriptConventions.cs:95	genuine
+cake	90	a ?? b -> a	ScriptHost.cs:39	throw-guard
+cake	91	a ?? b -> a	ScriptRunner.cs:56	throw-guard
+cake	92	a ?? b -> a	ScriptRunner.cs:57	throw-guard
+cake	93	a ?? b -> a	ScriptRunner.cs:61	throw-guard
+cake	94	a ?? b -> b	Tool.cs:87	default
+cake	95	a ?? b -> a	Tool.cs:165	default
+cake	96	a ?? b -> b	Tool.cs:165	default
+cake	97	a ?? b -> a	ToolInstaller.cs:50	null-input
+otel-api	1	a ?? b -> b	Baggage.cs:297	genuine
+otel-api	2	??= -> =	Baggage.cs:300	genuine
+otel-api	3	a ?? b -> b	Baggage.cs:306	genuine
+otel-api	4	a ?? b -> a	Baggage.cs:338	genuine
+otel-api	5	a ?? b -> b	Baggage.cs:450	genuine
+otel-api	6	??= -> =	Baggage.cs:453	genuine
+otel-api	7	a ?? b -> b	Baggage.cs:459	genuine
+otel-api	8	a ?? b -> b	Baggage.cs:481	other
+otel-api	9	?. -> .	EnvironmentVariableCarrier.cs:166	other
+otel-api	10	??= -> =	LogRecordAttributeList.cs:264	memo
+otel-api	11	??= -> =	LogRecordAttributeList.cs:318	memo
+otel-api	12	?. -> .	LoggerProvider.cs:92	genuine
+otel-api	13	?. -> .	TelemetrySpan.cs:40	genuine
+otel-api	14	?. -> .	TelemetrySpan.cs:205	genuine
+otel-api	15	?. -> .	TelemetrySpan.cs:353	genuine
+otel-api	16	?. -> .	Tracer.cs:61	genuine
+otel-api	17	a ?? b -> b	Tracer.cs:102	genuine
+otel-api	18	a ?? b -> b	Tracer.cs:144	genuine
+otel-api	19	?. -> .	TracerProvider.cs:134	genuine
+otel-api	20	a ?? b -> a	TracerProvider.cs:154	genuine
+otel-api	21	a ?? b -> b	TracerProvider.cs:171	other
+otel-api	22	a ?? b -> b	TracerProvider.cs:172	other
+otel-api	23	a ?? b -> b	TracerProvider.cs:173	other
+otel-api	24	?. -> .	Guard.cs:184	message
+otel-api	25	a ?? b -> a	Guard.cs:184	message
