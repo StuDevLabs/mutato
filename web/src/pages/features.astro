@@ -229,6 +229,11 @@ const optInFlags = [
                 <code>GC.SuppressFinalize</code>.
               </li>
               <li>
+                <strong>Code that only feeds a diagnostic:</strong> in C#, the arguments a log call,
+                assert or exception message formats, and the locals only they read, as long as
+                computing them has no side effect.
+              </li>
+              <li>
                 <strong>Declared invariants:</strong> <code>Debug.Assert</code>,
                 <code>Trace.Assert</code>, BCL <code>ThrowIf*</code> guards,
                 <code>ThrowIfCancellationRequested</code>, <code>ConfigureAwait(bool)</code>, and

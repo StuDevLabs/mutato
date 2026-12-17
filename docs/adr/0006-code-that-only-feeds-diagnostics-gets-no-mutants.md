@@ -1,6 +1,6 @@
 # Code that only feeds diagnostics gets no mutants
 
-**Status:** proposed, Dec 17 2026. Design only, nothing built yet. Extends ADR 0001 from the diagnostic call itself to
+**Status:** accepted, Dec 17 2026; all three slices built (#1061). Extends ADR 0001 from the diagnostic call itself to
 the code that only exists to feed it. The rule: if deleting a diagnostic sink would let you delete other code too,
 the way an IDE greys out a local nothing reads any more, then that code gets no mutants either.
 
@@ -219,3 +219,30 @@ The rule lives in the C# wrapper. F# keeps today's behaviour, and `ParityTests` 
 
 Each slice is measured on Brighter core: `--baseline-only` counts before and after, plus a groundtruth check that
 every removed mutant was a survivor, a no-coverage mutant, or killed only by a log-asserting test.
+
+## As built
+
+- The gate sits in front of the rewriter's walk (`DiagnosticOnly.cs`, called from `SchemataRewriter.Visit`), so every
+  operator is covered without asking it. A diagnostic-only node is returned unrewritten, as an `ignore-methods`
+  call is. The String operator's own `IsCarvedArgument` check stays, because it is the rule the F# front-end mirrors.
+- A `Message` sink's text is any argument passed a string literal or typed `string`. Another argument of an
+  exception, such as an error code, keeps its mutants.
+- `Task<T>.Result` is not pure: the rewriter guards a blocking read against a mutant that never completes the task.
+- A lambda with an effect is kept whole. The pure parts inside it aren't looked for.
+- The import (`scripts/import-pure-annotations.py`, ExternalAnnotations `cd6279f9`) lists 1,526 methods. The
+  assemblies are CoreLib, System.Runtime, System.Runtime.Extensions, System.Linq, System.Collections and
+  System.Text.RegularExpressions. 31 entries are added by hand: `string.Join` over a sequence, the primitives'
+  parameterless `ToString`, and `Guid.NewGuid`.
+
+Brighter core, all three slices at once, against #1061's first two commits (same clone, `--tf net10.0`): 3,774 → 3,704
+mutants. The before run's verdicts for the 70 that went:
+
+| Status | Count | |
+|---|---|---|
+| Survived | 33 | |
+| NoCoverage | 22 | |
+| Killed | 15 | 11 by tests that assert a log line, 4 by tests that assert an exception's message |
+
+By operator: 31 String, 23 BlockRemoval, 10 InitializerValue, 4 ForcedConditional, 2 Comparison. 15 log-call
+removals remain. Each passes user code (`TraceWrapPipeline(…)`, a user type's `ToString()`) or
+`JsonSerializer.Serialize`, so it is kept by design.
