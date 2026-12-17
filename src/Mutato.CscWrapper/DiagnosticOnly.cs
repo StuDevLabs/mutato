@@ -137,8 +137,12 @@ sealed class DiagnosticOnly
             return;
         }
 
-        // A lambda with an effect runs as a whole wherever it is passed.
-        if (op is IAnonymousFunctionOperation or IDelegateCreationOperation)
+        // A lambda with an effect runs as a whole wherever it is passed. An operand that decides
+        // whether an impure sibling runs (`ok ? Next() : 0`, `a && Next()`, `x ?? Next()`, `x?.Next()`)
+        // is read by that effect, so the whole expression stays.
+        if (op is IAnonymousFunctionOperation or IDelegateCreationOperation or IConditionalOperation
+            or ICoalesceOperation or IConditionalAccessOperation or ISwitchExpressionOperation
+            or IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr })
         {
             return;
         }

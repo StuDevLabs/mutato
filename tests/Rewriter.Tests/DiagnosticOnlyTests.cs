@@ -42,6 +42,11 @@ public class DiagnosticOnlyTests
                     _log.LogInformation("{N} {Peer}", Next(n + 1), peer ?? "unknown");
                 }
 
+                public void DecidesAnEffect(int n)
+                {
+                    _log.LogInformation("{N}", n > 1 ? Next(n) : 0);
+                }
+
                 public void ExceptionMessage(int n)
                 {
                     throw new InvalidOperationException($"bad {n * 2}");
@@ -157,6 +162,13 @@ public class DiagnosticOnlyTests
             .IsEquivalentTo(["Arithmetic", "BlockRemoval"])
             .Because(R.Value.Dump());
     }
+
+    [Test]
+    public async Task A_condition_that_decides_whether_an_effect_runs_keeps_its_mutants() =>
+        await Assert
+            .That(R.Value.In("DecidesAnEffect"))
+            .Contains(m => m.Category == "Comparison")
+            .Because(R.Value.Dump());
 
     [Test]
     public async Task An_exception_argument_that_is_not_its_message_keeps_its_mutants() =>

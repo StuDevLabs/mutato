@@ -228,10 +228,12 @@ every removed mutant was a survivor, a no-coverage mutant, or killed only by a l
 - A `Message` sink's text is any argument passed a string literal or typed `string`. Another argument of an
   exception, such as an error code, keeps its mutants.
 - `Task<T>.Result` is not pure: the rewriter guards a blocking read against a mutant that never completes the task.
-- A lambda with an effect is kept whole. The pure parts inside it aren't looked for.
-- The import (`scripts/import-pure-annotations.py`, ExternalAnnotations `cd6279f9`) lists 1,526 methods. The
+- A lambda with an effect is kept whole. The pure parts inside it aren't looked for. So is a `?:`, `&&`, `||`, `??`,
+  `?.` or `switch` with an impure part: the operand that decides whether the effect runs is read by it.
+- A call that writes through a `ref` or `out` argument is not pure, whatever the table says.
+- The import (`scripts/import-pure-annotations.py`, ExternalAnnotations `cd6279f9`) lists 1,279 methods. The
   assemblies are CoreLib, System.Runtime, System.Runtime.Extensions, System.Linq, System.Collections and
-  System.Text.RegularExpressions. 31 entries are added by hand: `string.Join` over a sequence, the primitives'
+  System.Text.RegularExpressions, less `Queryable` and `Expressions`, whose work a provider does. 31 entries are added by hand: `string.Join` over a sequence, the primitives'
   parameterless `ToString`, and `Guid.NewGuid`.
 
 Brighter core, all three slices at once, against #1061's first two commits (same clone, `--tf net10.0`): 3,774 → 3,704

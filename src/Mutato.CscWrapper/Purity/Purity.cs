@@ -45,11 +45,12 @@ static class Purity
         IUnaryOperation u => u.OperatorMethod is null || IsPureMethod(u.OperatorMethod),
         IConversionOperation c => c.OperatorMethod is null || IsPureMethod(c.OperatorMethod),
         IRangeOperation r => r.Method is null || IsPureMethod(r.Method),
-        IObjectCreationOperation o => o.Constructor is { } ctor && IsPureMethod(ctor),
+        IObjectCreationOperation o => o.Constructor is { } ctor && IsPureMethod(ctor) && !WritesThrough(o.Arguments),
         // `$"…"` passed to a handler parameter: the handler is a new object, and each part is
         // appended to it, whatever the handler's own Append is declared as.
         IInterpolatedStringAppendOperation => true,
-        IInvocationOperation i => IsAppendToHandler(i) || IsInitializerAdd(i) || IsPureMethod(i.TargetMethod),
+        IInvocationOperation i => !WritesThrough(i.Arguments)
+            && (IsAppendToHandler(i) || IsInitializerAdd(i) || IsPureMethod(i.TargetMethod)),
         // Filling an object this expression created: `new Options { Name = n }`, `x with { A = 1 }`.
         ISimpleAssignmentOperation a => a.Target is IMemberReferenceOperation
         {
@@ -71,6 +72,10 @@ static class Purity
             || m.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() is
                 "System.Diagnostics.Contracts.PureAttribute" or "JetBrains.Annotations.PureAttribute");
     }
+
+    // `int.TryParse(s, out n)` writes n, which outlives the call.
+    private static bool WritesThrough(System.Collections.Immutable.ImmutableArray<IArgumentOperation> arguments) =>
+        arguments.Any(a => a.Parameter?.RefKind is RefKind.Ref or RefKind.Out);
 
     // `task.Result` blocks, and the rewriter guards a blocking read against a mutant that never
     // completes the task; reading it is not something to leave unrewritten.

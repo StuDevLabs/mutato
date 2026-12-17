@@ -59,6 +59,8 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\LazyStaticInit.cs" Link="Rewrite\LazyStaticInit.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\TypeInitBrackets.cs" Link="Rewrite\TypeInitBrackets.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\Purity\Purity.cs" Link="Rewrite\Purity.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\DiagnosticOnly.cs" Link="Rewrite\DiagnosticOnly.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\DisableComments.cs" Link="Rewrite\DisableComments.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
@@ -66,6 +68,8 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />
     <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
+    <EmbeddedResource Include="..\..\src\Mutato.CscWrapper\Purity\PureMethods.Imported.txt" LogicalName="PureMethods.Imported.txt" />
+    <EmbeddedResource Include="..\..\src\Mutato.CscWrapper\Purity\PureMethods.Added.txt" LogicalName="PureMethods.Added.txt" />
   </ItemGroup>
 
 </Project>

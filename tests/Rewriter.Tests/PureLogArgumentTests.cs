@@ -75,6 +75,18 @@ public class PureLogArgumentTests
                     _log.LogInformation("Sent {Item}", pending.Result);
                 }
 
+                public double OutArgument(string text)
+                {
+                    double parsed = 0;
+                    _log.LogInformation("Parsed {Ok}", double.TryParse(text, out parsed));
+                    return parsed;
+                }
+
+                public void Queried(IQueryable<Item> items)
+                {
+                    _log.LogInformation("Sent {Count}", items.Count());
+                }
+
                 public void LambdaWritesCapture(List<Item> items)
                 {
                     _log.LogInformation("Sent {Names}", string.Join(", ", items.Select(i => { _n++; return i.Name; })));
@@ -117,6 +129,8 @@ public class PureLogArgumentTests
     [Arguments("Unmarked")]
     [Arguments("Delegate")]
     [Arguments("Blocking")]
+    [Arguments("OutArgument")]
+    [Arguments("Queried")]
     [Arguments("LambdaWritesCapture")]
     public async Task A_log_call_with_an_impure_argument_keeps_its_removal(string method) =>
         await Assert.That(R.Value.In(method)).Contains(m => m.Category == "BlockRemoval").Because(R.Value.Dump());
