@@ -4,8 +4,19 @@ using Xunit.v3;
 using XunitV3FourFidelity;
 
 [assembly: TestPipelineStartup(typeof(XunitV3FourFidelity.Tests.Startup))]
+// One collection at a time, by name, so which test a run starts first is the same on every run.
+[assembly: Parallelization(Mode = ParallelMode.None)]
+[assembly: TestCollectionOrderer(typeof(XunitV3FourFidelity.Tests.ByName))]
 
 namespace XunitV3FourFidelity.Tests;
+
+public class ByName : ITestCollectionOrderer
+{
+    public IReadOnlyCollection<TTestCollection> OrderTestCollections<TTestCollection>(
+        IReadOnlyCollection<TTestCollection> testCollections)
+        where TTestCollection : notnull, ITestCollection =>
+        [.. testCollections.OrderBy(c => c.TestCollectionDisplayName, StringComparer.Ordinal)];
+}
 
 public class Startup : ITestPipelineStartup
 {
@@ -70,6 +81,14 @@ public sealed class ClassCleanupFixture : IDisposable
             throw new InvalidOperationException("class cleanup failed");
         }
     }
+}
+
+// Runs before ClassCleanupTests and reaches what its fixture checks, without checking it: the run for that mutant starts
+// here, so a failure in the fixture's cleanup must still be charged to ClassCleanupTests, whose run builds the fixture.
+public class AlsoReachesClassCleanupTests
+{
+    [Fact]
+    public void Reaches_it_without_checking() => Assert.True(Rules.ClassCleanupBalance() != int.MinValue);
 }
 
 public class ClassCleanupTests(ClassCleanupFixture fixture) : IClassFixture<ClassCleanupFixture>

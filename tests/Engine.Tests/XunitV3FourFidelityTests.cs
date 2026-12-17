@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Engine.Tests;
 
 /// <summary>
@@ -40,12 +42,33 @@ public class XunitV3FourFidelityTests
             .That(Verdicts(driver))
             .IsEquivalentTo(Verdicts(mtp))
             .Because($"driver:\n{driver.Log}\nmtp:\n{mtp.Log}");
+
+        // The class cleanup mutant's run starts with a test of another class. Its failure is still charged to
+        // ClassCleanupTests, so the clean replay runs a test that builds and disposes the fixture that failed.
+        await Assert
+            .That(KilledBy(driver.Report, "4 - 3"))
+            .IsEquivalentTo(["XunitV3FourFidelity.Tests.ClassCleanupTests.Body_always_passes"])
+            .Because(driver.Log);
     }
 
-    private static string[] Verdicts((string Log, List<ReportMutant> Rows) run) =>
+    private static string[] KilledBy(string report, string replacement)
+    {
+        var json = JsonNode.Parse(File.ReadAllText(report))!;
+        var names = json["testFiles"]!.AsObject()
+            .SelectMany(f => f.Value!["tests"]!.AsArray())
+            .ToDictionary(t => t!["id"]!.GetValue<string>(), t => t!["name"]!.GetValue<string>());
+        var mutant = json["files"]!.AsObject()
+            .SelectMany(f => f.Value!["mutants"]!.AsArray())
+            .Single(m => m!["replacement"]!.GetValue<string>() == replacement)!;
+        return [.. mutant["killedBy"]!.AsArray().Select(id => names[id!.GetValue<string>()])];
+    }
+
+    private static string[] Verdicts((string Log, List<ReportMutant> Rows, string Report) run) =>
         run.Rows.Select(m => $"{m.Replacement}: {m.Status}").Order().ToArray();
 
-    private static async Task<(string Log, List<ReportMutant> Rows)> Run(string name, params string[] extra)
+    private static async Task<(string Log, List<ReportMutant> Rows, string Report)> Run(
+        string name,
+        params string[] extra)
     {
         Harness.CleanFixture("XunitV3FourFidelity");
         var fx = Harness.Fixture("XunitV3FourFidelity");
@@ -62,6 +85,6 @@ public class XunitV3FourFidelityTests
 
         await Assert.That(r.TimedOut).IsFalse().Because($"{name} timed out:\n" + r.Merged);
         await Assert.That(r.ExitCode).IsEqualTo(0).Because($"{name} exit {r.ExitCode}:\n" + r.Merged);
-        return (r.StdOut, Harness.ParseReport(report));
+        return (r.StdOut, Harness.ParseReport(report), report);
     }
 }
