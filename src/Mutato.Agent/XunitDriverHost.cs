@@ -62,6 +62,8 @@ internal sealed class XunitDriverHost : ITestHost
     public bool CanRecheck => true;
     public bool FailFastMayDropFailure => false; // the bail is sink-driven; the failure is recorded first
 
+    public IReadOnlyList<string>? TestsSharingFixture(string scope) => driver.TestsSharingFixture(scope);
+
     public Task RunAllAsync(RunSink sink, CancellationToken ct) => driver.RunAllAsync(sink);
 
     public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,

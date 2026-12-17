@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.Loader;
 using Mutato.HostContract;
@@ -28,6 +29,12 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     // process starts from its own copy of the tests' folder.
     private readonly Dictionary<string, string> uidOfUniqueId = new(StringComparer.Ordinal);
     private readonly StableUids stableUids = new();
+    // The FixtureScope id of the fixture xUnit builds for a class or a collection, by that class's or collection's
+    // unique id, and the cases that share each. Filled by discovery and read without a lock after it, as
+    // uidOfUniqueId is.
+    private readonly Dictionary<string, string> classFixtures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> collectionFixtures = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> casesSharingFixture = new(StringComparer.Ordinal);
     private InProcessFrontController? controller;
     private ITestFrameworkDiscoveryOptions? findOpts;
     private ITestFrameworkExecutionOptions? runOpts;
@@ -100,6 +107,8 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
                     {
                         cases.Add(testCase);
                         indexOfUid[uid] = cases.Count - 1;
+                        ShareFixture(classFixtures, testCase.TestClass?.UniqueID, uid);
+                        ShareFixture(collectionFixtures, testCase.TestCollection.UniqueID, uid);
                     }
                 }
                 return new ValueTask<bool>(true);
@@ -133,17 +142,54 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private static string KeyOf(ITestCase testCase) =>
         $"{testCase.TestClassName}\n{testCase.TestMethodName}\n{testCase.TestCaseDisplayName}";
 
+    private void ShareFixture(Dictionary<string, string> fixtures, string? ownerId, string uid)
+    {
+        if (ownerId is null)
+        {
+            return;
+        }
+
+        if (!fixtures.TryGetValue(ownerId, out var scope))
+        {
+            fixtures[ownerId] = scope =
+                FixtureScope.Prefix + casesSharingFixture.Count.ToString(CultureInfo.InvariantCulture);
+            casesSharingFixture[scope] = [];
+        }
+        casesSharingFixture[scope].Add(uid);
+    }
+
+    /// <summary>With no test case running, xUnit is building or disposing a fixture at the class or collection
+    /// stage, and every run of the tests sharing it does that again: such a hit is answered with the fixture's
+    /// scope.</summary>
     public Func<string?> BuildCurrentTestResolver() => () =>
     {
         try
         {
-            return Xunit.TestContext.Current?.TestCase?.UniqueID is { } id ? Uid(id) : null;
+            var context = Xunit.TestContext.Current;
+            if (context?.TestCase?.UniqueID is { } id)
+            {
+                return Uid(id);
+            }
+
+            return context?.PipelineStage switch
+            {
+                Xunit.TestPipelineStage.TestClassExecution => ScopeOf(classFixtures, context.TestClass?.UniqueID),
+                Xunit.TestPipelineStage.TestCollectionExecution =>
+                    ScopeOf(collectionFixtures, context.TestCollection?.UniqueID),
+                _ => null,
+            };
         }
         catch
         {
             return null;
         }
     };
+
+    private static string? ScopeOf(Dictionary<string, string> fixtures, string? ownerId) =>
+        ownerId is not null && fixtures.TryGetValue(ownerId, out var scope) ? scope : null;
+
+    public IReadOnlyList<string>? TestsSharingFixture(string scope) =>
+        casesSharingFixture.TryGetValue(scope, out var uids) ? uids : null;
 
     public string? DisplayName(string uid) =>
         indexOfUid.TryGetValue(uid, out var index) ? cases[index].TestCaseDisplayName : null;
@@ -215,17 +261,30 @@ internal sealed class DriverMessageSink(
     private readonly bool failSkips = config.FailSkipsOrDefault;
     private readonly bool failWarnings = config.FailTestsWithWarningsOrDefault;
     private string? firstStartedUid;
+#if MUTATO_XUNIT4
+    // xUnit's unique id for each method, class and collection the run started a test in → the first such test.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> firstStartedIn =
+        new(StringComparer.Ordinal);
+#endif
 
     public bool OnMessage(IMessageSinkMessage message)
     {
         switch (message)
         {
             case ITestCaseStarting starting:
-                Interlocked.CompareExchange(ref firstStartedUid, driver.Uid(starting.TestCaseUniqueID), null);
-                sink.CaseStarting(
-                    driver.Uid(starting.TestCaseUniqueID),
-                    starting.TestCaseDisplayName,
-                    starting.TestClassName);
+                var startedUid = driver.Uid(starting.TestCaseUniqueID);
+                Interlocked.CompareExchange(ref firstStartedUid, startedUid, null);
+#if MUTATO_XUNIT4
+                foreach (var owner in (string?[])
+                    [starting.TestMethodUniqueID, starting.TestClassUniqueID, starting.TestCollectionUniqueID])
+                {
+                    if (owner is not null)
+                    {
+                        firstStartedIn.TryAdd(owner, startedUid);
+                    }
+                }
+#endif
+                sink.CaseStarting(startedUid, starting.TestCaseDisplayName, starting.TestClassName);
                 break;
             case ITestCaseFinished finished:
                 sink.CaseFinished(driver.Uid(finished.TestCaseUniqueID));
@@ -257,13 +316,32 @@ internal sealed class DriverMessageSink(
                 break;
 #if MUTATO_XUNIT4
             case IErrorMetadata error when IsCleanupFailure(message) && firstStartedUid is { } first:
-                var uid = (message as ITestCaseMessage)?.TestCaseUniqueID is { } id ? driver.Uid(id) : first;
-                sink.Result(uid, passed: false, millis: -1, HostFailures.CleanupPrefix + Describe(error));
+                sink.Result(
+                    ChargedTo(message, first),
+                    passed: false,
+                    millis: -1,
+                    HostFailures.CleanupPrefix + Describe(error));
                 break;
 #endif
         }
         return true;
     }
+
+#if MUTATO_XUNIT4
+    /// <summary>The test a cleanup failure is charged to. One that names no test goes to the first test the run
+    /// started in the method, class or collection whose cleanup failed: run alone, that test builds and disposes what
+    /// failed, so the clean replay reads the failure on its own path. The assembly's cleanup, which every run repeats,
+    /// goes to the run's first test.</summary>
+    private string ChargedTo(IMessageSinkMessage message, string first) => message switch
+    {
+        ITestCaseMessage test => driver.Uid(test.TestCaseUniqueID),
+        ITestMethodMessage { TestMethodUniqueID: { } id } when firstStartedIn.TryGetValue(id, out var uid) => uid,
+        ITestClassMessage { TestClassUniqueID: { } id } when firstStartedIn.TryGetValue(id, out var uid) => uid,
+        ITestCollectionMessage collection
+            when firstStartedIn.TryGetValue(collection.TestCollectionUniqueID, out var uid) => uid,
+        _ => first,
+    };
+#endif
 
     private static bool IsCleanupFailure(IMessageSinkMessage message) =>
         message is ITestAssemblyCleanupFailure or ITestCollectionCleanupFailure or ITestClassCleanupFailure

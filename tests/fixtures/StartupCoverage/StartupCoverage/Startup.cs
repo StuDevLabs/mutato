@@ -1,7 +1,7 @@
 namespace StartupCoverage;
 
 // Swashbuckle (#123) fixture. Both methods execute ONLY during test-fixture construction —
-// xunit builds class fixtures outside any test case, so the ambient test context is empty
+// xunit builds assembly fixtures outside any test case, so the ambient test context is empty
 // and their coverage records the "*" process sentinel, not a test uid. The engine must
 // reroute such mutants to the cold phase (full suite, fresh process) instead of warm
 // uid-scoping: "*" matches nothing, the warm run executes zero tests, and the passed-count

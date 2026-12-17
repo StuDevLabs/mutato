@@ -1,4 +1,5 @@
 using Mutato;
+using Mutato.HostContract;
 
 namespace Mutato.Cli;
 
@@ -42,6 +43,10 @@ internal interface ITestHost
     /// failing mutant that left <c>[ThreadStatic]</c> state corrupted does not poison the worker. Returns true when
     /// the host swapped threads, allowing a failed inline clean-replay to retry once on the fresh thread.</summary>
     bool ResetExecutionThread() => false;
+
+    /// <summary>The tests that share the fixture a <see cref="FixtureScope"/> id names, for a host whose resolver
+    /// answers one while a fixture is built; null for an id it didn't hand out.</summary>
+    IReadOnlyList<string>? TestsSharingFixture(string scope) => null;
 
     /// <summary>One full suite pass (COVER / RECHECK). Never fail-fast — the baseline must
     /// run everything.</summary>
@@ -260,7 +265,7 @@ internal static class WarmHostLoop
         {
             foreach (var (mid, uids) in MutantContext.Coverage)
             {
-                w.WriteLine($"{mid}\t{string.Join("\t", uids)}");
+                w.WriteLine($"{mid}\t{string.Join("\t", FixtureCredit.Tests(host, uids))}");
             }
         }
         // Per-case baseline durations -> adaptive per-mutant timeout. Invariant, not the
@@ -301,7 +306,7 @@ internal static class WarmHostLoop
         // Per-test max magnitude reported through the cooperative envelope guard (only
         // non-empty when the target's tests installed an adapter, e.g. the
         // GuardedTimeProvider) -> per-mutant budget ceiling.
-        var budgets = MutantContext.EnvelopeBaseline();
+        var budgets = FixtureCredit.Envelopes(host, MutantContext.EnvelopeBaseline());
         if (budgets.Count > 0)
         {
             using var w = new StreamWriter(covFile + ".budget", false, WorkerProtocol.Utf8);
@@ -726,7 +731,7 @@ internal static class WarmHostLoop
         int carriedFrom = CarriedExceptions.EndRun();
         var runMs = time.GetElapsedTime(commandStarted).TotalMilliseconds;
         var guardKill = guardFirst && failed > 0 && !cancelled;
-        var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(rsink);
+        var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(host, rsink);
         var messageHash = rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null;
 
         int resWritten = 0;
@@ -856,9 +861,9 @@ internal static class WarmHostLoop
     }
 
     // Whether the mutant's own point ran in this run, read once its tests are done.
-    private static Reach ReachOf(RunSink sink) => Reach.Of(
+    private static Reach ReachOf(ITestHost host, RunSink sink) => Reach.Of(
         MutantContext.ActiveReached,
-        MutantContext.ReachedTests() is { } reached ? sink.PassedReach(reached) : null,
+        MutantContext.ReachedTests() is { } reached ? sink.PassedReach(FixtureCredit.Tests(host, reached)) : null,
         MutantContext.ReachCapped);
 
     /// <summary>For a host that counts its cases at discovery: a 0-case baseline would score everything Survived, so

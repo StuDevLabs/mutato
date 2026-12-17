@@ -1,11 +1,13 @@
 using StartupCoverage;
 
+[assembly: AssemblyFixture(typeof(StartupCoverage.Tests.AppFixture))]
+
 namespace StartupCoverage.Tests;
 
-// The ASP.NET-integration shape reduced to its skeleton: the target code runs during
-// class-fixture construction (WebApplicationFactory / TestServer host startup in the real
-// world), where xunit has no current test case — so its coverage lands on the "*" process
-// sentinel instead of a test uid.
+// The ASP.NET-integration shape reduced to its skeleton: the target code runs while xunit builds
+// an assembly fixture (WebApplicationFactory / TestServer host startup shared by the whole suite in
+// the real world), where no test case is running and no class's tests share it alone — so its
+// coverage lands on the "*" process sentinel instead of a test uid.
 public sealed class AppFixture
 {
     public int Answer { get; } = Startup.BuildAnswer(21, 21);
@@ -15,7 +17,7 @@ public sealed class AppFixture
     public int Margin { get; } = Startup.Margin(1);
 }
 
-public class StartupTests : IClassFixture<AppFixture>
+public class StartupTests
 {
     private readonly AppFixture _app;
 

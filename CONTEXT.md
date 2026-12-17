@@ -138,8 +138,17 @@ A coverage hit where its test's async flow doesn't reach (a pool thread under
 `ExecutionContext.SuppressFlow`, a timer), on a host that runs one test at a time and so knows
 which test is running. It is attributed to that test, and its mutant is scored warm with no cold
 one-shot; a kill is read a second time in a fresh worker. A hit with no test running stays `*`,
-outside any test context, and still owes the cold one-shot.
+outside any test context, and still owes the cold one-shot, unless it is a **fixture hit**.
 _Avoid_: star hit (that is the hit with no test running)
+
+**Fixture hit**:
+A coverage hit while the in-process xUnit v3 host builds or disposes a class or collection fixture, when no test case
+is running. Every run of the tests that share the fixture builds it again, so the hit is credited to each of them, and
+its mutant is read warm like any other: a warm run of those tests builds the fixture with the mutant active, and a kill
+there stands. What the fixture's code keeps for the process is still found as for any test (a static initializer is a
+**type-init hit**, a cache the first-touch scan finds). An assembly fixture's hit stays `*`: no tests short of the
+whole suite share it.
+_Avoid_: startup hit (code no test runs, which stays `*`)
 
 **Type-init hit**:
 A coverage hit while the target's type initialization runs (#825): a static field or property initializer, or a static

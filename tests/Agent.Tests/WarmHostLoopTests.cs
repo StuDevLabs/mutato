@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli;
+using Mutato.HostContract;
 
 namespace Agent.Tests;
 
@@ -55,6 +56,11 @@ public class WarmHostLoopTests
         public Func<RunSink, CancellationToken, Task>? OnRunAll;
         public Func<IReadOnlyList<string>, int, bool, RunSink, CancellationToken, Task<HostRunOutcome>>? OnRunTests;
         public readonly List<(string[] Uids, int TimeoutMs, bool FailFast)> Calls = new();
+
+        /// <summary>Fixture scope id -> the tests sharing that fixture.</summary>
+        public readonly Dictionary<string, string[]> Fixtures = new();
+
+        public IReadOnlyList<string>? TestsSharingFixture(string scope) => Fixtures.GetValueOrDefault(scope);
 
         public Task RunAllAsync(RunSink sink, CancellationToken ct) =>
             OnRunAll?.Invoke(sink, ct) ?? Task.CompletedTask;
@@ -891,6 +897,100 @@ public class WarmHostLoopTests
                 File.Delete(f);
             }
         }
+    }
+
+    /// <summary>xUnit builds a class or collection fixture before the tests that share it, with no test case running,
+    /// and builds it again for every run of them. A hit while it is built belongs to each of those tests: the coverage
+    /// file names them, and what the fixture declares joins their envelopes. A scope the host can't name tests for is
+    /// a hit outside any test.</summary>
+    [Test]
+    public async Task Cover_credits_a_hit_while_a_fixture_is_built_to_the_tests_sharing_it()
+    {
+        var covFile = Path.GetTempFileName();
+        const string fixture = FixtureScope.Prefix + "1";
+        const string unknown = FixtureScope.Prefix + "2";
+        try
+        {
+            var host = new FakeHost
+            {
+                Fixtures = { [fixture] = ["FixtureA", "FixtureB"] },
+                OnRunAll = (sink, _) =>
+                {
+                    MutantContext.CurrentTest.Value = fixture;
+                    MutantContext.Hit(31);
+                    MutantContext.Hit(32);
+                    MutantContext.DeclareOperationSize(40);
+                    MutantContext.CurrentTest.Value = unknown;
+                    MutantContext.Hit(33);
+                    MutantContext.CurrentTest.Value = "FixtureA";
+                    MutantContext.Hit(32);
+                    MutantContext.DeclareOperationSize(10);
+                    MutantContext.CurrentTest.Value = null;
+                    sink.Result("FixtureA", passed: true, 1, null);
+                    sink.Result("FixtureB", passed: true, 1, null);
+                    return Task.CompletedTask;
+                },
+            };
+            await Serve(host, "COVER " + covFile, "BYE");
+
+            var hits = File.ReadLines(covFile)
+                .Select(l => l.Split('\t'))
+                .ToDictionary(
+                    sp => int.Parse(sp[0]),
+                    sp => string.Join(",", sp.Skip(1).Where(u => u.Length > 0).Order()));
+            await Assert.That(hits[31]).IsEqualTo("FixtureA,FixtureB");
+            await Assert.That(hits[32]).IsEqualTo("FixtureA,FixtureB");
+            await Assert.That(hits[33]).IsEqualTo("*");
+            var budgets = File.ReadLines(covFile + ".budget").ToHashSet();
+            await Assert.That(budgets).Contains("FixtureA\t40.0");
+            await Assert.That(budgets).Contains("FixtureB\t40.0");
+            await Assert.That(budgets.Any(l => l.StartsWith(FixtureScope.Prefix, StringComparison.Ordinal))).IsFalse();
+        }
+        finally
+        {
+            MutantContext.CurrentTest.Value = null;
+            MutantContext.ClearCoverage();
+            foreach (var f in new[]
+            {
+                covFile,
+                covFile + ".time",
+                covFile + ".skip",
+                covFile + ".budget",
+                covFile + ".fail"
+            })
+            {
+                File.Delete(f);
+            }
+        }
+    }
+
+    /// <summary>A mutant's point reached while the fixture its tests share is built is reached in each of them: their
+    /// run built the fixture with the mutant active. Counting it only for the test that also called the point would
+    /// read the other passed tests as runs that never reached it, and send the survivor to a fresh worker.</summary>
+    [Test]
+    public async Task Run_counts_a_point_reached_while_a_fixture_is_built_as_reached_in_the_tests_sharing_it()
+    {
+        const string fixture = FixtureScope.Prefix + "1";
+        var host = new FakeHost
+        {
+            Fixtures = { [fixture] = ["A", "B"] },
+            OnRunTests = (_, _, _, sink, _) =>
+            {
+                MutantContext.CurrentTest.Value = fixture;
+                _ = MutantContext.IsActive(7);
+                MutantContext.CurrentTest.Value = "A";
+                _ = MutantContext.IsActive(7);
+                MutantContext.CurrentTest.Value = null;
+                sink.Result("A", passed: true, 1.0, null);
+                sink.Result("B", passed: true, 1.0, null);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var lines = await Serve(host, RunCommand.Format(7, 30_000, 500, 0, new[] { ("A", 500), ("B", 500) }), "BYE");
+
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That(res.Passed).IsEqualTo(2);
+        await Assert.That(res.Reach).IsEqualTo(Reach.Ran);
     }
 
     [Test]
