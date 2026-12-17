@@ -109,7 +109,7 @@ internal sealed record InstrumentationRecovery(
 
     /// <summary>What the rewrite left out on purpose, in words: "20 types and 3 members excluded by
     /// [ExcludeFromCodeCoverage]; 5 calls excluded by ignore-methods". <paramref name="invariants"/> adds the
-    /// invariant calls, which nearly every target has, so only a run left with no mutants says them. Null when there is
+    /// invariant calls and the diagnostic-only code, which nearly every target has, so only a run left with no mutants says them. Null when there is
     /// nothing to say.</summary>
     public string? ExcludedSaid(bool invariants)
     {
@@ -147,6 +147,10 @@ internal sealed record InstrumentationRecovery(
         if (invariants && Counted(Exclusions.Invariant) is { Length: > 0 } invariant)
         {
             said.Add($"{invariant} left unmutated as invariants (asserts, argument guards, disposal)");
+        }
+        if (invariants && Counted(Exclusions.DiagnosticOnly) is { Length: > 0 } diagnostic)
+        {
+            said.Add($"{diagnostic} left unmutated as diagnostic-only (log arguments and the locals only they read)");
         }
         return said.Count == 0 ? null : string.Join("; ", said);
     }

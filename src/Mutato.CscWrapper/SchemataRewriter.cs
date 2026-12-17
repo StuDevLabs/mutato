@@ -27,6 +27,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     private readonly IgnoredMethods _ignoredMethods;
     private readonly IReadOnlySet<string> _excludeOperators;
     private readonly DisableComments _comments;
+    private readonly DiagnosticOnly _diagnosticOnly;
 
     // Set while recursing the ELEMENTS of a detected static data table (only in
     // --data-detail mode). Read by Record so those per-element mutants are tagged
@@ -58,6 +59,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         _awaitGuard = options.AwaitGuard;
         _excludeOperators = options.ExcludeOperators ?? new HashSet<string>();
         _comments = comments ?? DisableComments.None;
+        _diagnosticOnly = new DiagnosticOnly(model, ignoredMethods);
     }
 
     // A declaration marked [ExcludeFromCodeCoverage] is returned untouched: no mutant inside
@@ -68,8 +70,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //
     // So is a call the user listed in `ignore-methods` (IgnoredMethods.cs), and a statement
     // that only makes one: the project has declared it out of scope, as the registry's
-    // invariants are by default. Each is recorded in Excluded, so a run left with few
-    // mutants or none can say why.
+    // invariants are by default. So is code that only feeds a diagnostic (DiagnosticOnly.cs).
+    // Each is recorded in Excluded, so a run left with few mutants or none can say why.
     public override SyntaxNode? Visit(SyntaxNode? node)
     {
         if (node is null)
@@ -86,6 +88,17 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         if (_ignoredMethods.Matches(node, _model))
         {
             ExcludeCall(Exclusions.IgnoreMethods, node);
+            return node;
+        }
+
+        _diagnosticOnly.Enter(node);
+        if (_diagnosticOnly.Taken(node) is var (kind, position))
+        {
+            if (_typeMatches(Describe(node).Type))
+            {
+                Excluded.Add(new ExcludedSite(Exclusions.DiagnosticOnly, kind, $"{_file}:{position}"));
+            }
+
             return node;
         }
 
