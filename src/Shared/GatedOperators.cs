@@ -25,6 +25,7 @@ internal enum GatedOperator
     ForIncrements,
     PatternBounds,
     BareIfConditions,
+    NullHandling,
 }
 
 internal static class GatedOperators
@@ -46,6 +47,7 @@ internal static class GatedOperators
     public const string ForIncrements = "for-increments";
     public const string PatternBounds = "pattern-bounds";
     public const string BareIfConditions = "bare-if-conditions";
+    public const string NullHandling = "null-handling";
 
     /// <summary>Declaration order is the canonical CSV order — the order the CLI emitted
     /// before the set was typed, so <see cref="Csv"/> stays byte-stable against existing
@@ -69,6 +71,7 @@ internal static class GatedOperators
         GatedOperator.ForIncrements => ForIncrements,
         GatedOperator.PatternBounds => PatternBounds,
         GatedOperator.BareIfConditions => BareIfConditions,
+        GatedOperator.NullHandling => NullHandling,
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -105,6 +108,8 @@ internal static class GatedOperators
             "C#: also shift the bound of a relational pattern onto or off its constant (is >= 1000 and < 2000 -> is > 1000 and < 2000), wherever the shifted pattern binds; in a switch, a shift whose constant an earlier arm already takes is left alone. Off by default on the noise floor: on five corpus targets survivors ran at the binary boundary shift's own rate, but of 49, 19 were equivalent or showed only with other locale data and 22 were char or Unicode range edges",
         GatedOperator.BareIfConditions =>
             "C#: also force an else-less `if` whose condition is a bare bool (if (task.IsCompleted) …, if (got) …, if (options.Enabled) …) to true and to false — with the default-on `if`/`else` and ternary over a bare bool, the sites Stryker's negate-condition mutant reaches and no other operator does. A subset of --force-conditionals, which also forces comparison, negation, pattern and compound conditions. Off by default on the noise floor: on six corpus targets survivors ran at about one and a half times the shipped set's rate, a fifth of them one repeated idiom (a cancellation poll forced false), and two in five log or telemetry guards, platform checks, failure-message text, fast paths or bodies that change nothing when run twice. On a suite strong enough that the shipped set rarely survives, it rarely survives either",
+        GatedOperator.NullHandling =>
+            "C#: also mutate null handling: a ?? b -> a and -> b, x?.M() -> x.M() and x?[i] -> x[i] (one mutant per ? of a chain), x ??= y -> x = y. No mutant where nullable flow analysis proves the operand non-null. Off by default on the noise floor: on four corpus targets about half of covered mutants survived, three times the shipped set's rate, and two survivors in three were null paths that are fine by convention rather than untested — an optional dependency's default no test varies, an extension that tolerates a null receiver, a ?? throw guard, failure-message text or a memoised ??=",
         _ => throw new ArgumentOutOfRangeException(nameof(op), op, "unknown gated operator"),
     };
 
@@ -120,7 +125,7 @@ internal static class GatedOperators
         GatedOperator.GuardRemoval or GatedOperator.AssignmentRemoval or GatedOperator.CallRemoval
             or GatedOperator.LinqUnwrap or GatedOperator.MathMethods or GatedOperator.DateTimeUnits
             or GatedOperator.NumericUnary or GatedOperator.ForIncrements or GatedOperator.PatternBounds
-            or GatedOperator.BareIfConditions => frontEnd == InstrumentationFrontEnd.Csc,
+            or GatedOperator.BareIfConditions or GatedOperator.NullHandling => frontEnd == InstrumentationFrontEnd.Csc,
         _ => frontEnd == InstrumentationFrontEnd.Fsc,
     };
 

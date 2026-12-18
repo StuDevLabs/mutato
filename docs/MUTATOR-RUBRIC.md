@@ -187,6 +187,7 @@ a rubric bug.**
 | 13 | BlockRemoval | drop a `void`-returning call statement | ✅ | ✅ | ✅ / **🟡** / ✅ | default-on *(N is the close call — see F2)* | default-on ⚠ |
 | 14 | GuardRemoval | delete an else-less `if` whose body is a jump (`--guard-removal`) | ✅* | ✅* | ✅ / **✗** / ✅ | opt-in / gated (N-floor) | opt-in ✔ |
 | 15 | AssignmentRemoval | delete a simple assignment statement (`--assignment-removal`) | ✅* | ✅* | ✅ / **🟡** / ✅ | opt-in / gated *(N is the close call — composition, not rate)* | opt-in ✔ |
+| 16 | NullHandling | `a ?? b`→`a`/`b`, `x?.M()`→`x.M()`, `??=`→`=` (`--null-handling`) | ✅* | ✅* | ✅ / **✗** / ✅ | opt-in / gated (N-floor, rate and composition) | opt-in ✔ |
 
 `*` = the gate passes *because* an existing carve-out/type-gate already excludes the failing
 sub-context (Boolean→ConfigureAwait, Linq→`Count`/arity, Assignment→string/delegate `+=`,
@@ -195,7 +196,8 @@ Update→no user-defined `++` and no fix swap where the value is discarded;
 Comparison→a swap offered only where the replacement operator binds and keeps `bool`, a pattern
 bound only where the shifted pattern binds;
 AssignmentRemoval→Roslyn's `DefinitelyAssignedOnEntry` for locals and parameters, which is what
-keeps CS0165 out of reach). Those carve-outs are the rubric's G1/G2 mechanics already embodied in
+keeps CS0165 out of reach; NullHandling→each arm and each `?.` removal bound at the site's type,
+and the NRT-flow carve-out for operands nullable analysis proves non-null). Those carve-outs are the rubric's G1/G2 mechanics already embodied in
 code — validation that the engine and the rubric agree.
 
 Rows 14 and 15 are the two added by a **measured** walk rather than an a-priori one
@@ -216,6 +218,15 @@ problem: 82% of its kills are an index fault or the loop budget, so a kill says 
 that a test checked anything. `docs/wayfinder/EXPRESSION-INCREMENTS.md` splits each kill into fault
 and assertion from the report's `statusReason`, which turns "coverage-shaped" into a number any
 future V question can reuse. The same split puts row 12's own statement form at 53% faults.
+
+Row 16 is the row whose G2 carve-out was expected to carry N, and measurably doesn't
+([#413](https://github.com/StuDevLabs/mutato/issues/413), `docs/wayfinder/NULL-HANDLING.md`). The
+NRT-flow carve-out removes every operand nullable analysis proves non-null, yet the rest survive at
+48.6% against the shipped 16.3%, and 46.5% on the nullable-enabled targets alone. Two survivors in
+three are equivalent by convention rather than by flow (an optional dependency's default the suite
+never varies, a null-tolerant extension receiver, a `?? throw` guard, message text), which is the
+F1/F2 lesson again: a syntactic or flow carve-out reaches the provable equivalents, and N is decided
+by the conventional ones.
 
 ### Divergences & findings for #60
 

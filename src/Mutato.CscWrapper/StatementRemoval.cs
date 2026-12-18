@@ -72,6 +72,11 @@ sealed partial class SchemataRewriter
         // (Debug.Assert, ThrowIf*): asserting it holds is not the suite's job. A call made
         // through `?.` (`sink?.Flush();`) is the same statement: removing it asks the same
         // question, whether the call matters, so it is read through to the call it makes.
+        //
+        // The statement a removal guards is the one null handling made (--null-handling,
+        // NullHandling.cs: `x?.M();` -> `x.M();`, `x ??= y;` -> `x = y;`), so both mutate the one
+        // statement: the guard skips the whole switch, and the switch's arms run when it doesn't.
+        var body = NullHandlingStatement(node, rw) ?? rw;
         var statementCall = StatementCall(node.Expression);
         if (statementCall is { } inv
             && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
@@ -79,7 +84,7 @@ sealed partial class SchemataRewriter
             && !FirstAssignsOuterVariable(node)
             && !CarveOuts.RemovalIsUnobservable(inv, _model))
         {
-            return StmtGuard(node, rw, "BlockRemoval", $"remove {m.Name}()");
+            return StmtGuard(node, body, "BlockRemoval", $"remove {m.Name}()");
         }
 
         // Call removal — the same rule past void: a call statement whose result is
@@ -99,7 +104,7 @@ sealed partial class SchemataRewriter
             && !FirstAssignsOuterVariable(node)
             && !CarveOuts.RemovalIsUnobservable(call, _model))
         {
-            return StmtGuard(node, rw, "CallRemoval", $"remove {cm.Name}()");
+            return StmtGuard(node, body, "CallRemoval", $"remove {cm.Name}()");
         }
 
         // Assignment removal — DELETE a simple assignment statement: `_x = x;`,
@@ -120,10 +125,10 @@ sealed partial class SchemataRewriter
             && plain.IsKind(SyntaxKind.SimpleAssignmentExpression)
             && AssignmentRemovable(node, plain) is { } label)
         {
-            return StmtGuard(node, rw, "AssignmentRemoval", $"remove {label} assignment");
+            return StmtGuard(node, body, "AssignmentRemoval", $"remove {label} assignment");
         }
 
-        return rw;
+        return body;
     }
 
     // Is deleting this assignment a type-valid mutant, and what is it an assignment TO?

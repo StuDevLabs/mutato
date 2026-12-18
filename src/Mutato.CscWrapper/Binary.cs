@@ -29,6 +29,12 @@ sealed partial class SchemataRewriter
     private SyntaxNode MutateBinary(BinaryExpressionSyntax node)
     {
         var rewritten = (BinaryExpressionSyntax)base.VisitBinaryExpression(node)!;
+        // `a ?? b` (--null-handling, NullHandling.cs): no other operator reads a coalesce.
+        if (node.IsKind(SyntaxKind.CoalesceExpression))
+        {
+            return NullHandlingOn ? NullCoalesce(node, rewritten) : rewritten;
+        }
+
         if (TypeTestFlip(node, rewritten) is { } typeTest)
         {
             return typeTest;

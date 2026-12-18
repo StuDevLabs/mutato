@@ -1,0 +1,22 @@
+id	status	category	symbol	file	line	method	source	replacement
+2	Survived	NullHandling	a ?? b -> b	LunrCore/AsyncEnumerableExtensions.cs	66	AsyncEnumerableExtensions.ToList	if (cancellationToken?.IsCancellationRequested ?? false)	false
+21	Survived	NullHandling	a ?? b -> b	LunrCore/Builder.cs	228	Builder.Add	= new Document(attributes ?? new Dictionary<string, object>())	new Dictionary<string, object>()
+26	Survived	NullHandling	a ?? b -> a	LunrCore/Builder.cs	248	Builder.Add	culture ?? CultureInfo.CurrentCulture,	culture
+27	Survived	NullHandling	a ?? b -> b	LunrCore/Builder.cs	248	Builder.Add	culture ?? CultureInfo.CurrentCulture,	CultureInfo.CurrentCulture
+28	Survived	NullHandling	a ?? b -> b	LunrCore/Builder.cs	259	Builder.Add	CancellationToken cToken = cancellationToken ?? new CancellationToken();	new CancellationToken()
+200	Survived	NullHandling	??= -> =	LunrCore/FieldReference.cs	31	FieldReference.ToString	=> _stringValue ??= FieldName + Joiner + DocumentReference;	_stringValue = FieldName + Joiner + DocumentReference
+203	Survived	NullHandling	a ?? b -> b	LunrCore/Index.cs	96	Index.Build	Pipeline.Function trimmerFunction = (trimmer ?? new Trimmer()).FilterFunction;	new Trimmer()
+205	Survived	NullHandling	a ?? b -> b	LunrCore/Index.cs	97	Index.Build	Pipeline.Function filterFunction = (stopWordFilter ?? new EnglishStopWordFilter()).FilterFunction;	new EnglishStopWordFilter()
+207	Survived	NullHandling	a ?? b -> b	LunrCore/Index.cs	98	Index.Build	Pipeline.Function stemmerFunction = (stemmer ?? new EnglishStemmer()).StemmerFunction;	new EnglishStemmer()
+218	Survived	NullHandling	a ?? b -> b	LunrCore/Index.cs	114	Index.Build	tokenizer: tokenizer ?? new Tokenizer(),	new Tokenizer()
+254	Survived	NullHandling	??= -> =	LunrCore/Index.cs	613	Index.ProcessDeserializedIndex	registry ??= new PipelineFunctionRegistry();	registry = new PipelineFunctionRegistry();
+258	Survived	NullHandling	a ?? b -> b	LunrCore/Index.cs	616	Index.ProcessDeserializedIndex	Pipeline.Function stemmerFunction = (stemmer ?? new EnglishStemmer()).StemmerFunction;	new EnglishStemmer()
+377	Survived	NullHandling	a ?? b -> a	LunrCore/QueryParser.cs	26	QueryParser..ctor	Culture = culture ?? CultureInfo.CurrentCulture;	culture
+378	Survived	NullHandling	a ?? b -> b	LunrCore/QueryParser.cs	26	QueryParser..ctor	Culture = culture ?? CultureInfo.CurrentCulture;	CultureInfo.CurrentCulture
+587	Survived	NullHandling	a ?? b -> a	LunrCore/TokenSet.cs	55	TokenSet.FromArray	var builder = new Builder(idProvider ?? TokenSetIdProvider.Instance);	idProvider
+588	Survived	NullHandling	a ?? b -> b	LunrCore/TokenSet.cs	55	TokenSet.FromArray	var builder = new Builder(idProvider ?? TokenSetIdProvider.Instance);	TokenSetIdProvider.Instance
+591	Survived	NullHandling	??= -> =	LunrCore/TokenSet.cs	76	TokenSet.FromClause	idProvider ??= TokenSetIdProvider.Instance;	idProvider = TokenSetIdProvider.Instance;
+594	Survived	NullHandling	??= -> =	LunrCore/TokenSet.cs	101	TokenSet.FromFuzzyString	idProvider ??= TokenSetIdProvider.Instance;	idProvider = TokenSetIdProvider.Instance;
+664	Survived	NullHandling	a ?? b -> b	LunrCore/TokenSet.cs	442	Builder..ctor	_idProvider = idProvider ?? TokenSetIdProvider.Instance;	TokenSetIdProvider.Instance
+579	Survived	NullHandling	a ?? b -> a	LunrCore/Tokenizer.cs	61	Tokenizer.Tokenize	str.Substring(sliceStart, sliceEnd - sliceStart).ToLower(culture ?? CultureInfo.CurrentCulture),	culture
+580	Survived	NullHandling	a ?? b -> b	LunrCore/Tokenizer.cs	61	Tokenizer.Tokenize	str.Substring(sliceStart, sliceEnd - sliceStart).ToLower(culture ?? CultureInfo.CurrentCulture),	CultureInfo.CurrentCulture

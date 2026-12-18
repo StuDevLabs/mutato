@@ -171,4 +171,38 @@ public class ConditionalCallRemovalTests
         await Assert.That(Activation.With(id, () => Run(true))).IsEqualTo(0);
         await Assert.That(Activation.With(id, () => Run(false))).IsEqualTo(-1);
     }
+
+    // With --null-handling the one statement carries both: the removal guards the switch null
+    // handling made, so neither hides the other and each runs on its own.
+    [Test]
+    public async Task With_null_handling_on_the_statement_carries_both_mutants()
+    {
+        var r = Snippets.Rewrite(Calls, gated: [GatedOperator.NullHandling]);
+        await Snippets.AssertMutatedCompiles(r);
+        var asm = r.LoadMutated();
+        var removed = Removals(r, "Finish").Single();
+        var unguarded = r.In("Finish").Single(m => m.Category == "NullHandling");
+        await Assert.That(removed.Category).IsEqualTo("BlockRemoval").Because(r.Dump());
+        await Assert.That(unguarded.Replacement).IsEqualTo("sink.Flush();").Because(r.Dump());
+        var sinkType = asm.GetType("Probe.CountingSink")!;
+
+        object? Run(bool withSink)
+        {
+            try
+            {
+                return Snippets.Call(asm, "Probe.Api", "Run", withSink ? Activator.CreateInstance(sinkType) : null);
+            }
+            catch (System.Reflection.TargetInvocationException e)
+            {
+                return e.InnerException?.GetType();
+            }
+        }
+
+        await Assert.That(Run(true)).IsEqualTo(1);
+        await Assert.That(Run(false)).IsEqualTo(-1);
+        await Assert.That(Activation.With(removed.Id, () => Run(true))).IsEqualTo(0);
+        await Assert.That(Activation.With(removed.Id, () => Run(false))).IsEqualTo(-1);
+        await Assert.That(Activation.With(unguarded.Id, () => Run(true))).IsEqualTo(1);
+        await Assert.That(Activation.With(unguarded.Id, () => Run(false))).IsEqualTo(typeof(NullReferenceException));
+    }
 }

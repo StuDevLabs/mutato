@@ -43,7 +43,8 @@ public class InstrumentationRequestTests
             GatedOperator.NumericUnary,
             GatedOperator.ForIncrements,
             GatedOperator.PatternBounds,
-            GatedOperator.BareIfConditions
+            GatedOperator.BareIfConditions,
+            GatedOperator.NullHandling
         },
         IncludeGenerated = true,
         IgnoreMethods = ["*Exception.ctor", "Lib.*.Throw*"],
@@ -319,7 +320,8 @@ public class InstrumentationRequestTests
                 "--numeric-unary",
                 "--for-increments",
                 "--pattern-bounds",
-                "--bare-if-conditions"
+                "--bare-if-conditions",
+                "--null-handling"
             ])).IsTrue()
             .Because(string.Join(" ", req.UnhonouredBy(InstrumentationFrontEnd.Fsc)));
 
@@ -351,10 +353,10 @@ public class InstrumentationRequestTests
         // Each csc row is appended LAST in the enum, so adding one can't shift any existing name's
         // position in the CSV and every cache stamp written before it still matches.
         var parsed = GatedOperators.Parse(
-            "bare-if-conditions,pattern-bounds,for-increments,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
+            "null-handling,bare-if-conditions,pattern-bounds,for-increments,numeric-unary,date-time-units,math-methods,linq-unwrap,call-removal,assignment-removal,guard-removal,blank-predicates , COLLECTION-LITERALS,not-a-real-op");
 
         await Assert.That(GatedOperators.Csv(parsed)).IsEqualTo(
-            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary,for-increments,pattern-bounds,bare-if-conditions");
+            "collection-literals,blank-predicates,guard-removal,assignment-removal,call-removal,linq-unwrap,math-methods,date-time-units,numeric-unary,for-increments,pattern-bounds,bare-if-conditions,null-handling");
         await Assert.That(GatedOperators.Csv(GatedOperators.Parse(null))).IsEqualTo("");
     }
 }

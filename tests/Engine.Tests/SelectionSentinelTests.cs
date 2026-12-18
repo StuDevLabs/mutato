@@ -194,7 +194,7 @@ public class SelectionSentinelTests
         await Assert.That(control.Rows).IsNotEmpty().Because("the unscoped run is the control");
         await Assert.That(control.Rows)
             .DoesNotContain(r => r.Mutato is "GuardRemoval" or "AssignmentRemoval" or "CallRemoval"
-                or "ForcedConditional" or "Math" or "DateTime" or "Update")
+                or "ForcedConditional" or "Math" or "DateTime" or "Update" or "NullHandling")
             .Because("opt-in operators in a default run: " + string.Join("; ", control.Rows));
 
         await AssertOpensOnly(Run("--guard-removal"), "guard-removal", "GuardRemoval", "AssignmentRemoval",
@@ -212,6 +212,8 @@ public class SelectionSentinelTests
             "AssignmentRemoval", "CallRemoval");
         await AssertOpensOnly(Run("--for-increments"), "for-increments", "Update", "GuardRemoval",
             "AssignmentRemoval", "CallRemoval", "Math", "DateTime");
+        await AssertOpensOnly(Run("--null-handling"), "null-handling", "NullHandling", "GuardRemoval",
+            "AssignmentRemoval", "CallRemoval", "Math", "DateTime", "Update");
     }
 
     /// <summary>One gate open, the others shut. <c>Alpha</c> is built with exactly ONE site of
@@ -276,6 +278,9 @@ public class SelectionSentinelTests
 
         Config("\"operators\": [\"for-increments\"]");
         await AssertOpensOnly(RunConfigured(dir), "the for-increments operator", "Update", "CallRemoval");
+
+        Config("\"operators\": [\"null-handling\"]");
+        await AssertOpensOnly(RunConfigured(dir), "the null-handling operator", "NullHandling", "CallRemoval");
     }
 
     static Selection RunConfigured(string dir)

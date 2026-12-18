@@ -13,7 +13,7 @@ internal static class MutationOperators
     [
         "Arithmetic", "Assignment", "AssignmentRemoval", "Bitwise", "BlockRemoval", "Boolean", "CallRemoval",
         "Comparison", "DataTable", "DateTime", "Equality", "ForcedConditional", "GuardRemoval", "InitializerValue",
-        "Linq", "LinqUnwrap", "Literal", "Logical", "Math", "Pattern", "Return", "String", "StringMethod", "Unary",
+        "Linq", "LinqUnwrap", "Literal", "Logical", "Math", "NullHandling", "Pattern", "Return", "String", "StringMethod", "Unary",
         "Update",
         "Argument", "Char", "CollectionLiteral", "Composition", "Guard", "LogicalOperand", "ModuleFn", "Option",
         "OptionDefault", "PatternConstant", "Pipeline", "StringConcat", "Unwrap",

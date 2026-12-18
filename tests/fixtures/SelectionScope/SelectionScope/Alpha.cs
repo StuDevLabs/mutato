@@ -47,4 +47,7 @@ public static class Alpha
             _ticks += xs[i];
         }
     }
+
+    // A conditional access (--null-handling), gated: one `?.` with a maybe-null receiver.
+    public static int? Length(string? text) => text?.Length;
 }

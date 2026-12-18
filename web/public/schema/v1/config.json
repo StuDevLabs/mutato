@@ -137,7 +137,8 @@
           "numeric-unary",
           "for-increments",
           "pattern-bounds",
-          "bare-if-conditions"
+          "bare-if-conditions",
+          "null-handling"
         ],
         "enumDescriptions": [
           "Also mutate numeric literals. Off by default because it tends to produce noisy survivors.",
@@ -155,7 +156,8 @@
           "C#: flip numeric signs (-x <-> +x) and drop bitwise complement (~x -> x). Off by default because it mostly mutates -1 sentinel values.",
           "C#: swap ++ and -- in a for loop's incrementor (i++ -> i--). Off by default because kills are usually index faults or loop timeouts rather than failed assertions; ++ and -- elsewhere are mutated by default.",
           "C#: shift the bound of a relational pattern (is >= 1000 -> is > 1000). Off by default because few survivors point at a rule worth testing: most are equivalent, show only with other locale data, or are char and Unicode range edges.",
-          "C#: force an else-less if whose condition is a bare bool (if (task.IsCompleted) ..., if (got) ...) to true and to false: with the default-on if/else and ternary over a bare bool, the sites Stryker's negate-condition mutant reaches. A subset of force-conditionals. Off by default because survivors run above the shipped rate, many of them cancellation polls, log guards, platform checks or message text."
+          "C#: force an else-less if whose condition is a bare bool (if (task.IsCompleted) ..., if (got) ...) to true and to false: with the default-on if/else and ternary over a bare bool, the sites Stryker's negate-condition mutant reaches. A subset of force-conditionals. Off by default because survivors run above the shipped rate, many of them cancellation polls, log guards, platform checks or message text.",
+          "C#: mutate null handling (a ?? b -> a and -> b, x?.M() -> x.M(), x ??= y -> x = y), except where nullable flow analysis proves the operand non-null. Off by default because about half of covered mutants survive, most of them null paths that are fine by convention: optional-dependency defaults, null-tolerant receivers, memoised ??=, ?? throw guards and message text."
         ]
       },
       "uniqueItems": true,
@@ -197,6 +199,7 @@
           "literal",
           "logical",
           "math",
+          "null-handling",
           "pattern",
           "return",
           "string",
@@ -235,6 +238,7 @@
           "Literal",
           "Logical",
           "Math",
+          "NullHandling",
           "Pattern",
           "Return",
           "String",
