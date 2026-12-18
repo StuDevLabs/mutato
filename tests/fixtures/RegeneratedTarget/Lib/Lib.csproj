@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Optimize>false</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+  <!-- A build-info file written before every compile, as a version or build-date stamp is: the file is always newer than
+       the assembly, so every build compiles Lib again, each suite's build of a run included. -->
+  <Target Name="WriteBuildInfo" BeforeTargets="CoreCompile">
+    <WriteLinesToFile File="$(IntermediateOutputPath)BuildInfo.cs"
+                      Lines="namespace Lib%3B static class BuildInfo { public const string At = &quot;$([System.DateTime]::UtcNow.Ticks)&quot;%3B }"
+                      Overwrite="true" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)BuildInfo.cs" />
+    </ItemGroup>
+  </Target>
+
+</Project>

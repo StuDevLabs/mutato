@@ -57,7 +57,10 @@ so adding a target to a run does not recompile the others.
 
 The forced recompile of stale targets happens once, before the first suite builds; a later suite finds each
 shared target up to date and copies the instrumented assembly MSBuild already built. A target therefore compiles
-once per run however many suites reach it. The post-build checks (the compile ledger and its rebuild, #616; the
+once per run however many suites reach it, unless its build rewrites one of its own inputs (a generated build-info
+file): such a target is never up to date and compiles again in each suite's build. When that compile has the same
+framework and mutant catalog, every suite that reaches the target is given the last suite's copy, so they still load one
+build. The post-build checks (the compile ledger and its rebuild, #616; the
 recovery check; the catalog-framework check) run per target.
 
 A target has one target framework per run. When two suites would load different TFMs of one target, the run

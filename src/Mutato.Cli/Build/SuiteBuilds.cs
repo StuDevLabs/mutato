@@ -123,6 +123,10 @@ internal static class SuiteBuilds
             plan = plan.Keeping(kept);
             suitePlans = plan.SuitePlans();
         }
+        foreach (var line in ShareLatestBuilds(suitePlans, builds))
+        {
+            SetupLog.Line(line);
+        }
         if (SuitesBuildProblem(suitePlans, builds) is { } mismatch)
         {
             buildPhase?.Stop();
@@ -251,21 +255,82 @@ internal static class SuiteBuilds
                         + $"{other}: a run scores one build of each target, and each test project loads the one its own "
                         + "reference picks, whatever --target-framework says. Make their references agree, or run the test projects apart";
                 }
-                // The same build of the target, not only the same catalog: each suite loads MSBuild's copy of one compile.
-                if (mvid is not null && Mvid(part.Loaded) is { } other2 && other2 != mvid)
-                {
-                    return $"{Suite(k)} loads another build of {first.TargetFileName} than {Suite(j)}: one run scores one "
-                        + "build of each target. Rerun, or run the test projects apart";
-                }
                 if (!SameCatalog(first.Catalog, part.Catalog))
                 {
                     return $"{Suite(k)}'s build left {first.TargetFileName} with another mutant catalog than {Suite(j)}'s "
                         + $"({part.Catalog.Count} mutants, not {first.Catalog.Count}): its ids would name other "
                         + "mutants. Rerun";
                 }
+                // The same build of the target, not only the same catalog (ShareLatestBuilds gives the suites one where it can): each suite loads MSBuild's copy of one compile.
+                if (mvid is not null && Mvid(part.Loaded) is { } other2 && other2 != mvid)
+                {
+                    return $"{Suite(k)} loads another build of {first.TargetFileName} than {Suite(j)}: one run scores one "
+                        + "build of each target. Rerun, or run the test projects apart";
+                }
             }
         }
         return null;
+    }
+
+    /// <summary>Gives every suite that loads a target the build of it the last of them loads, when a later suite's build
+    /// compiled the target again: a target whose build rewrites one of its own inputs (a generated build-info file, a
+    /// version stamped from the clock) is never up to date, so each suite's build compiles it anew. Only a copy built for
+    /// the same framework with the same mutant catalog is replaced, since that compile instrumented the same sources;
+    /// any other difference is left for <see cref="SuitesBuildProblem"/> to refuse. The latest compile is the one the
+    /// target's own output and catalog now hold. A line for each suite whose copy was replaced.</summary>
+    public static List<string> ShareLatestBuilds(IReadOnlyList<RunPlan> plans, IReadOnlyList<BuildOutput> builds)
+    {
+        var said = new List<string>();
+        if (builds.Count < 2)
+        {
+            return said;
+        }
+        foreach (var project in builds.SelectMany(b => b.Parts).Select(p => p.Project).Distinct(PathCanon.Comparer))
+        {
+            var loading = builds
+                .Select(
+                    (b, k) => (K: k, Part: b.Parts.FirstOrDefault(p => PathCanon.Comparer.Equals(p.Project, project))))
+                .Where(x => x.Part is not null)
+                .ToList();
+            if (loading.Count < 2)
+            {
+                continue;
+            }
+            var (latestSuite, latest) = loading[^1];
+            if (Mvid(latest!.Loaded) is not { } mvid)
+            {
+                continue;
+            }
+            var tf = RunHistory.TargetFrameworkOf(latest.Loaded);
+            foreach (var (k, part) in loading.SkipLast(1))
+            {
+                if (PathCanon.Comparer.Equals(Path.GetFullPath(part!.Loaded), Path.GetFullPath(latest.Loaded))
+                    || Mvid(part.Loaded) is not { } other || other == mvid
+                    || !string.Equals(RunHistory.TargetFrameworkOf(part.Loaded), tf, StringComparison.OrdinalIgnoreCase)
+                    || !SameCatalog(part.Catalog, latest.Catalog))
+                {
+                    continue;
+                }
+                try
+                {
+                    File.Copy(latest.Loaded, part.Loaded, overwrite: true);
+                    var pdb = Path.ChangeExtension(latest.Loaded, ".pdb");
+                    if (File.Exists(pdb))
+                    {
+                        File.Copy(pdb, Path.ChangeExtension(part.Loaded, ".pdb"), overwrite: true);
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // The copy each suite's build left stays, and the check after names the mismatch.
+                    continue;
+                }
+                said.Add($"  {Path.GetFileName(plans[latestSuite].TestsProject)}'s build compiled "
+                    + $"{latest.TargetFileName} again (its build isn't up to date from one build to the next): "
+                    + $"{Path.GetFileName(plans[k].TestsProject)} loads that build too");
+            }
+        }
+        return said;
     }
 
     /// <summary>An assembly's module version id, which a recompile changes; null when it can't be read.</summary>
