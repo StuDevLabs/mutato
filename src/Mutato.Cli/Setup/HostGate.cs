@@ -134,6 +134,14 @@ internal static class HostGate
             return default;
         }
 
+        var hostReported = false;
+
+        void ReportHost(string detail)
+        {
+            SetupLog.Host($"  host: {effHost} — {detail}");
+            hostReported = true;
+        }
+
         // xunit.v3 major skew: the in-process xUnit host has a driver per major, and one built for another
         // major discovers NOTHING from the suite's copy: not an error, an empty run.
         // Auto-selection has already stepped around it (Resolve routes the suite to the MTP host); say so, because
@@ -160,14 +168,14 @@ internal static class HostGate
             }
             if (host is null)
             {
-                SetupLog.Host($"  host: {effHost} — {why}, so this suite runs on the {effHost} host");
+                ReportHost($"{why}, so this suite runs on the {effHost} host");
             }
         }
         else if (hasXunitV3 && host is null && effHost == "xunit"
             && TestHostRegistry.DeployedXunitV3Core(testDir) is { } served)
         {
-            SetupLog.Host(
-                $"  host: xunit — xunit.v3 {served.ToString(3)} beside the tests, in process on the suite's own xUnit (--host mtp runs it through MTP instead)");
+            ReportHost($"xunit.v3 {served.ToString(3)} beside the tests, in process on the suite's own xUnit "
+                + "(--host mtp runs it through MTP instead)");
         }
 
         if (effHost == "nunit")
@@ -187,9 +195,8 @@ internal static class HostGate
                     : "  Fix: drop --host to let auto-selection pick the host that runs this suite.");
                 return default;
             }
-            SetupLog.Host(
-                $"  host: nunit — in-process NUnit {nunit!.ToString(3)}, the suite's own runner without the VSTest adapter, serial execution"
-              + (host is null && hasVsTestAdapter ? " (--host vstest runs it through the adapter instead)" : ""));
+            ReportHost($"in-process NUnit {nunit!.ToString(3)}, the suite's own runner without the VSTest adapter, serial execution"
+                + (host is null && hasVsTestAdapter ? " (--host vstest runs it through the adapter instead)" : ""));
         }
         if (info.RequiresVsTestAdapters)
         {
@@ -199,13 +206,13 @@ internal static class HostGate
                 err.WriteLine("--host vstest: no VSTest adapter (*.TestAdapter.dll) found beside the tests");
                 return default;
             }
-            SetupLog.Host(
-                $"  host: vstest — in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
+            ReportHost(
+                $"in-process VSTest adapter ({string.Join(", ", adapters.Select(Path.GetFileName))}), serial execution");
         }
 
         if (effHost == "mstest")
         {
-            SetupLog.Host("  host: mstest — native Microsoft.Testing.Platform, serial execution within each worker "
+            ReportHost("native Microsoft.Testing.Platform, serial execution within each worker "
                 + "(--host vstest uses the compatibility adapter instead)");
         }
 
@@ -244,6 +251,10 @@ internal static class HostGate
         {
             err.WriteLine($"unsupported: {cannot}");
             return default;
+        }
+        if (!hostReported)
+        {
+            SetupLog.Host($"  host: {effHost}");
         }
         return new HostDecision(effHost);
     }

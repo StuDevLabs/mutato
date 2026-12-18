@@ -89,6 +89,35 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
+    [Arguments("TUnit.Engine.dll", null, "tunit")]
+    [Arguments("TUnit.Engine.dll", "tunit", "tunit")]
+    [Arguments("TUnit.Engine.dll", "mtp", "mtp")]
+    [Arguments("xunit.v3.mtp-v2.dll", null, "mtp")]
+    [Arguments(null, null, "mtp")]
+    public async Task A_suite_on_mtp_2x_prints_the_selected_host(string? marker, string? requested, string expected)
+    {
+        var dir = marker is null ? TempDirWith() : TempDirWith(marker);
+        WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(2, 0, 0, 0));
+
+        HostGate.Evaluate(dir, requested);
+
+        await Assert.That(TestContext.Current!.GetStandardOutput()).Contains($"host: {expected}");
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("xunit")]
+    public async Task An_xunit_v3_suite_prints_the_selected_host(string? requested)
+    {
+        var dir = TempDirWith("xunit.v3.runner.common.dll");
+        WriteAssembly(dir, "xunit.v3.core", new Version(3, 2, 2, 0));
+
+        HostGate.Evaluate(dir, requested);
+
+        await Assert.That(TestContext.Current!.GetStandardOutput()).Contains("host: xunit");
+    }
+
+    [Test]
     public async Task Mtp_1x_suite_is_gated_with_a_message_not_a_midrun_crash()
     {
         // The 1.x→2.x ABI break (IDataConsumer relocation) — boundary pinned by the
