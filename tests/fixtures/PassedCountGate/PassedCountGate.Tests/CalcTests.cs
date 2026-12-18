@@ -37,7 +37,7 @@ public class CalcTests
         Assert.Equal(0, Calc.Blind(0));
     }
 
-    // #606 — runs Calc.Hidden, then skips itself in every process, the coverage pass included.
+    // A skip in the coverage pass lets the gate distinguish this test from Drift's missing cover.
     [Fact]
     public void Hidden_runs_then_skips_itself()
     {
@@ -45,7 +45,7 @@ public class CalcTests
         Assert.Skip("exercises Calc.Hidden, then skips itself at run time");
     }
 
-    // #606 — Calc.Hidden's other cover: passes either way ('2 - 3' is not 0 either).
+    // Calc.Hidden's other cover passes either way ('2 - 3' is not 0 either).
     [Fact]
     public void Hidden_is_not_zero()
     {

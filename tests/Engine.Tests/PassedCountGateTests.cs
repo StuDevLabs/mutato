@@ -18,7 +18,6 @@ namespace Engine.Tests;
 /// scores Survived. Drift's skip, from a test that passed in the
 /// coverage pass, still counts as not run. Both on the native xUnit v3 host and on the MTP host.
 /// </summary>
-[NotInParallel("fixture:PassedCountGate")]
 public class PassedCountGateTests
 {
     [Test]
@@ -26,64 +25,49 @@ public class PassedCountGateTests
     [Arguments("mtp", new[] { "--host", "mtp" })]
     public async Task Under_run_would_be_survivor_is_gated_not_scored_survived(string host, string[] extra)
     {
-        Harness.CleanFixture("PassedCountGate");
-        var fx = Harness.Fixture("PassedCountGate");
-        var scratch = Harness.ScratchDir("passed-count-gate-" + host);
-        var report = Path.Combine(scratch, "report.json");
-        var marker = Path.Combine(scratch, "drift.marker");
-
-        try
-        {
-            string[] args =
+        var root = Harness.CopyFixture("PassedCountGate", "passed-count-gate-" + host);
+        var report = Path.Combine(root, "report.json");
+        var marker = Path.Combine(root, "drift.marker");
+        var r = Harness.MutateIn(root,
+            new Dictionary<string, string> { ["PASSED_COUNT_GATE_MARKER"] = marker },
             [
-                "--project", Path.Combine(fx, "PassedCountGate", "PassedCountGate.csproj"),
-                "--test-project", Path.Combine(fx, "PassedCountGate.Tests", "PassedCountGate.Tests.csproj"),
+                "--project", Path.Combine(root, "PassedCountGate", "PassedCountGate.csproj"),
+                "--test-project", Path.Combine(root, "PassedCountGate.Tests", "PassedCountGate.Tests.csproj"),
                 "--json", report,
                 "--workers", "2",
                 .. extra,
-            ];
-            var env = new Dictionary<string, string> { ["PASSED_COUNT_GATE_MARKER"] = marker };
-            var r = Harness.Mutate("PassedCountGate", env, args);
+            ]);
 
-            await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
-            await Assert
-                .That(File.Exists(report))
-                .IsTrue()
-                .Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
-            await Assert.That(r.StdOut).Contains("baseline green");
-            await Assert
-                .That(File.Exists(marker))
-                .IsTrue()
-                .Because("the coverage pass must leave its marker in this run's scratch directory");
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert
+            .That(File.Exists(report))
+            .IsTrue()
+            .Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("baseline green");
+        await Assert
+            .That(File.Exists(marker))
+            .IsTrue()
+            .Because("the coverage pass must leave its marker in this run's scratch directory");
 
-            var rows = Harness.ParseReport(report);
+        var rows = Harness.ParseReport(report);
 
-            string StatusOf(string replacement) =>
-                rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
+        string StatusOf(string replacement) =>
+            rows.Single(m => m.File == "Calc.cs" && m.Replacement == replacement).Status;
 
-            // THE GATE: Calc.Drift's only covering test never ran under the mutant, so the
-            // engine must NOT report a clean survivor. Revert the gate and this flips to
-            // Survived (a mutant no test exercised, scored a false gap).
-            await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // Drift: under-ran -> gated to Killed
-            // Control — an ordinary kill is unchanged (a failing test, not the gate).
-            await Assert.That(StatusOf("x - y")).IsEqualTo("Killed"); // Kept: '3 - 4 != 7'
-            // Control — a genuinely covered survivor is NOT over-killed by the gate.
-            await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // Blind: passed == covering, at n=0 survives
-            // A covering test that skips itself in the baseline too ran; it is no under-run.
-            await Assert.That(StatusOf("p - q")).IsEqualTo("Survived");
+        // THE GATE: Calc.Drift's only covering test never ran under the mutant, so the
+        // engine must NOT report a clean survivor. Revert the gate and this flips to
+        // Survived (a mutant no test exercised, scored a false gap).
+        await Assert.That(StatusOf("a - b")).IsEqualTo("Killed"); // Drift: under-ran -> gated to Killed
+        // Control — an ordinary kill is unchanged (a failing test, not the gate).
+        await Assert.That(StatusOf("x - y")).IsEqualTo("Killed"); // Kept: '3 - 4 != 7'
+        // Control — a genuinely covered survivor is NOT over-killed by the gate.
+        await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // Blind: passed == covering, at n=0 survives
+        // A covering test that skips itself in the baseline too ran; it is no under-run.
+        await Assert.That(StatusOf("p - q")).IsEqualTo("Survived");
 
-            // The gate's re-check is surfaced, so a systematic drift is visible, not silent.
-            await Assert.That(r.StdOut).Contains("under-ran");
-            // A survivor exists (Blind); with no break threshold the run still exits 0.
-            await Assert.That(r.ExitCode).IsEqualTo(0);
-        }
-        finally
-        {
-            try
-            {
-                File.Delete(marker);
-            }
-            catch { }
-        }
+        // The gate's re-check is surfaced, so a systematic drift is visible, not silent.
+        await Assert.That(r.StdOut).Contains("under-ran");
+        // A survivor exists (Blind); with no break threshold the run still exits 0.
+        await Assert.That(r.ExitCode).IsEqualTo(0);
     }
 }
