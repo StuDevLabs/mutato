@@ -35,7 +35,9 @@ Category `NullHandling`, behind `--null-handling` (config `"operators": ["null-h
   outermost node of a chain, with one mutant per `?`: `a?.B?.C` → `a.B?.C` and `a?.B.C`. A
   member binding cannot leave its chain, so the inner nodes have no schema of their own.
 - `x ??= y` → `x = y` (`??= -> =`).
-- A discarded `x?.M();` or `x ??= y;` is mutated as a statement (the if/else statement switch).
+- A discarded `x?.M();` or `x ??= y;` is mutated as a statement (the if/else statement switch). The
+  same `x?.M();` also gets BlockRemoval (CONDITIONAL-CALL-REMOVAL.md): its guard wraps the switch, so
+  each mutant runs on its own.
   Everything else uses the expression ternary.
 
 **The NRT-flow carve-out.** No mutant where Roslyn's nullable flow analysis proves the operand
