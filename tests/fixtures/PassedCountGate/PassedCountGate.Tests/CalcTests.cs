@@ -2,10 +2,22 @@ using PassedCountGate;
 
 namespace PassedCountGate.Tests;
 
+// #110 / G-100 — the passed-count gate. A Survived verdict must PROVE its covering tests
+// ran; a warm host silently skips any covering uid it can't match, so a zero-/subset-match
+// RUN reports no failures yet exercised the mutant with fewer tests than covered it.
+//
+// The engine runs the coverage pass in its OWN worker process, then the warm mutant RUNs in
+// FRESH worker processes. A per-run marker file cleanly separates the two: the first
+// process to touch it is the coverage pass; every later process is a warm RUN. The engine
+// harness supplies a fresh marker path for each run (see PassedCountGateTests).
 public class CalcTests
 {
-    // Only the coverage pass should reach Calc.Drift. Its marker makes later workers in
-    // the same run skip this test, simulating a covering test the host can no longer match.
+    // The SOLE covering test of Calc.Drift. It runs for real exactly once — in the coverage
+    // pass — pinning the '+' mutant as covered, then plants the marker. Every later process
+    // (each warm mutant RUN) sees the marker and SKIPS, simulating a covering test that
+    // silently does not execute under the active mutant (test-id drift). The RUN then reports
+    // passed(0) < covering(1) with no failures: exactly the shape of a false Survived, which
+    // the passed-count gate must refuse.
     [Fact]
     public void Drift_covering_test_runs_once_then_skips()
     {
@@ -37,7 +49,7 @@ public class CalcTests
         Assert.Equal(0, Calc.Blind(0));
     }
 
-    // A skip in the coverage pass lets the gate distinguish this test from Drift's missing cover.
+    // #606 — runs Calc.Hidden, then skips itself in every process, the coverage pass included.
     [Fact]
     public void Hidden_runs_then_skips_itself()
     {
@@ -45,7 +57,7 @@ public class CalcTests
         Assert.Skip("exercises Calc.Hidden, then skips itself at run time");
     }
 
-    // Calc.Hidden's other cover passes either way ('2 - 3' is not 0 either).
+    // #606 — Calc.Hidden's other cover: passes either way ('2 - 3' is not 0 either).
     [Fact]
     public void Hidden_is_not_zero()
     {

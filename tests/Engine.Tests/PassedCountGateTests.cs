@@ -25,9 +25,13 @@ public class PassedCountGateTests
     [Arguments("mtp", new[] { "--host", "mtp" })]
     public async Task Under_run_would_be_survivor_is_gated_not_scored_survived(string host, string[] extra)
     {
-        var root = Harness.CopyFixture("PassedCountGate", "passed-count-gate-" + host);
-        var report = Path.Combine(root, "report.json");
-        var marker = Path.Combine(root, "drift.marker");
+        var key = "passed-count-gate-" + host;
+        var root = Harness.CopyFixture("PassedCountGate", key + "-fixture");
+        var scratch = Harness.ScratchDir(key);
+        var report = Path.Combine(scratch, "report.json");
+        // Keep the marker outside the fixture copy — a stale marker would make the coverage
+        // pass skip Calc.Drift's cover too, degenerating the mutant to NoCoverage.
+        var marker = Path.Combine(scratch, "drift.marker");
         var r = Harness.MutateIn(root,
             new Dictionary<string, string> { ["PASSED_COUNT_GATE_MARKER"] = marker },
             [
