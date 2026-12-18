@@ -102,8 +102,17 @@ internal sealed class RunSink : IMutatoRunSink
 
     /// <summary>A case has begun. Its name goes on as text any line or file can carry
     /// (<see cref="TestText.EscapeLoneSurrogates"/>): a name holds its arguments, and so whatever UTF-16 they do.</summary>
-    public void CaseStarting(string uid, string displayName) =>
+    public void CaseStarting(string uid, string displayName) => Starting(uid, displayName, null);
+
+    private void Starting(string uid, string displayName, string? className)
+    {
+        SetUp?.Started(uid, className);
         OnCaseStarting?.Invoke(uid, TestText.EscapeLoneSurrogates(displayName));
+    }
+
+    /// <summary>The tests of this run that carried set-up their framework ran inside them, for a host whose framework
+    /// does that (<see cref="ITestHost.SetUpInFirstTest"/>); null for any other.</summary>
+    public SetUpCarriers? SetUp;
 
     /// <summary>Test uid -> the class its host says it belongs to, for the hosts that can say. Only the
     /// coverage pass sets it, and writes it out so the run can name the class to exclude for a test that dominates
@@ -118,9 +127,14 @@ internal sealed class RunSink : IMutatoRunSink
             Classes?.TryAdd(uid, className);
         }
 
-        CaseStarting(uid, displayName);
+        Starting(uid, displayName, className);
     }
-    public void CaseFinished(string uid) => OnCaseFinished?.Invoke(uid);
+
+    public void CaseFinished(string uid)
+    {
+        SetUp?.Finished(uid);
+        OnCaseFinished?.Invoke(uid);
+    }
 
     public void Result(string uid, bool passed, double millis, string? failDetail)
     {

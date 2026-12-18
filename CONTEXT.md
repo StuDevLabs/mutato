@@ -150,6 +150,18 @@ there stands. What the fixture's code keeps for the process is still found as fo
 whole suite share it.
 _Avoid_: startup hit (code no test runs, which stays `*`)
 
+**Set-up carrier**:
+The test MSTest or TUnit runs class or assembly set-up inside: the first test of a class with `[ClassInitialize]` or
+`[Before(Class)]`, or the run's first test when the suite has `[AssemblyInitialize]`, `[Before(Assembly)]` or
+`[Before(TestSession)]` (or their `[BeforeEvery]` forms). The framework reports the test started before the set-up runs,
+so the set-up's hits are recorded as that test's. The worker credits what a class's carrier reached to every test of the
+class, and what the run's carrier reached also to `*`, as an assembly **fixture hit** is: a later test that checks what
+the set-up built then covers it. Which tests carry set-up is read from the test assembly's metadata, and the carrier's own
+code is credited along with the set-up's, which costs time on its mutants but never a false survivor.
+The set-up also runs on the carrier's clock, so the coverage pass times each carrier, and every test that may carry the
+set-up in a later run gets that time on its budget: a slow `[ClassInitialize]` is not a test overstaying.
+_Avoid_: first-test hit
+
 **Type-init hit**:
 A coverage hit while the target's type initialization runs (#825): a static field or property initializer, or a static
 constructor body, which csc-mutato brackets so the runtime can tell. What that code builds is kept for the process, so

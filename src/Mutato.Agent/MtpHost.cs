@@ -37,9 +37,10 @@ internal sealed class MtpHost : ITestHost
     private readonly string[] filterArgs;
 
     private MtpHost(IMutatoDriver driver, string[] filterArgs, bool mstest, string[] settingsArgs,
-        string[] wholeSuiteArgs)
+        string[] wholeSuiteArgs, SetUpDeclarations? setUp)
     {
         this.driver = driver;
+        SetUpInFirstTest = setUp;
         this.filterArgs = filterArgs;
         this.mstest = mstest;
         this.settingsArgs = settingsArgs;
@@ -63,10 +64,11 @@ internal sealed class MtpHost : ITestHost
         MutantContext.CurrentTestResolver = mstest ? VsTestHost.CurrentUidResolver : driver.BuildCurrentTestResolver();
         var settings = mstestArgs ?? [];
         var minimumAt = Array.IndexOf(settings, MinimumExpectedTests);
+        var setUp = SetUpDeclarations.Read(testDll);
         return minimumAt < 0
-            ? new MtpHost(driver, filterArgs, mstest, settings, [])
+            ? new MtpHost(driver, filterArgs, mstest, settings, [], setUp)
             : new MtpHost(driver, filterArgs, mstest, [.. settings[..minimumAt], .. settings[(minimumAt + 2)..]],
-                settings[minimumAt..(minimumAt + 2)]);
+                settings[minimumAt..(minimumAt + 2)], setUp);
     }
 
     public static async Task<int> RunColdMSTest(string testDll, string[] mstestArgs, TimeProvider time)
@@ -86,6 +88,12 @@ internal sealed class MtpHost : ITestHost
     }
 
     public int TestCount => 0; // MTP can't count cases without a run
+
+    // MSTest and TUnit run class and assembly set-up inside the first test that needs it.
+    public SetUpDeclarations? SetUpInFirstTest
+    {
+        get;
+    }
     public bool CanRecheck => true;
     // A fail-fast abort can tear the MTP session down before the failing result reaches the
     // consumer (as TUnit --fail-fast can) — the loop re-runs ambiguous bails plain.

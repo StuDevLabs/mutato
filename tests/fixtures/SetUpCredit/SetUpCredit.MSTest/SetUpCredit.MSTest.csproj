@@ -1,0 +1,15 @@
+<!-- MSTest runs class and assembly set-up inside the first test that needs it, after that test is reported started.
+     MSTest.Sdk deploys both runner paths, so the same suite runs on the native host and on VSTest. -->
+<Project Sdk="MSTest.Sdk/4.5.3">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SetUpCredit\SetUpCredit.csproj" />
+  </ItemGroup>
+
+</Project>

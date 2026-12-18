@@ -342,7 +342,7 @@ internal sealed partial class WarmSweep
         this.confirmCold = confirmCold?.Ids ?? new HashSet<int>();
         coldQueue = confirmCold?.Queue;
         this.rereadKills = rereadKills ?? new HashSet<int>();
-        budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs);
+        budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs, coverage.SetUp);
         caseMs = coverage.CaseMs;
         baseline = coverage;
         covTests = warmCovered.ToDictionary(m => m.Id,
