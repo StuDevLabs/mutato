@@ -1,0 +1,40 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3264 mutants, B=3312, of which 48 new in B
+   PASS: 8 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   LogExtensions.Formattable.cs             BlockRemoval                 16     22      0      6
+   LogExtensions.cs                         BlockRemoval                 26     31      0      5
+   Disposable.cs                            BlockRemoval                  0      1      0      1
+   ConsoleExtensions.cs                     BlockRemoval                  0      2      0      2
+   DirectoryExtensions.cs                   BlockRemoval                  0      1      0      1
+   ProcessArgumentListExtensions.cs         BlockRemoval                  1     31      0     30
+   ScriptAnalyzerContext.cs                 BlockRemoval                 12     13      0      1
+   Tool.cs                                  BlockRemoval                  3      5      0      2
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3264   2582    399   15.5%     0
+   NEW                                        48     37      0    0.0%     0
+   -- new, by category --
+   BlockRemoval                               48     37      0    0.0%     0
+   -- new, by symbol --
+   remove Write()                             11     11      0    0.0%     0
+   remove Append()                            10      5      0    0.0%     0
+   remove Insert()                            10     10      0    0.0%     0
+   remove Prepend()                           10      5      0    0.0%     0
+   remove Invoke()                             4      3      0    0.0%     0
+   remove Add()                                1      1      0    0.0%     0
+   remove WriteErrorLine()                     1      1      0    0.0%     0
+   remove WriteLine()                          1      1      0    0.0%     0
+   -- new, top files (total / covered / survived) --
+   ProcessArgumentListExtensions.cs            30 /    20 /     0
+   LogExtensions.Formattable.cs                 6 /     6 /     0
+   LogExtensions.cs                             5 /     5 /     0
+   ConsoleExtensions.cs                         2 /     2 /     0
+   Tool.cs                                      2 /     2 /     0
+   Disposable.cs                                1 /     1 /     0
+   DirectoryExtensions.cs                       1 /     0 /     0
+   ScriptAnalyzerContext.cs                     1 /     1 /     0
+
+== 3. survivors of the new set: all of 0 (seed 408)
+   full listing: /home/stu/.cache/corpus-ab/e1050/cake/survivors.tsv

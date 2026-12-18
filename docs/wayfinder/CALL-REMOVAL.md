@@ -52,7 +52,8 @@ BlockRemoval's rule:
   - shapes that are not call statements: `await M();`, `=> M()` in a member or an expression
     lambda, and `_ = M();`. A call made through `?.` (`x?.M();`) is one, read through to the
     call the chain ends in, for BlockRemoval and this rule alike
-    ([#1050](https://github.com/StuDevLabs/mutato/issues/1050)); it was refused here until then.
+    ([#1050](https://github.com/StuDevLabs/mutato/issues/1050),
+    [`CONDITIONAL-CALL-REMOVAL.md`](CONDITIONAL-CALL-REMOVAL.md)); it was refused here until then.
 
 ## Targets
 
