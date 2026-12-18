@@ -22,7 +22,10 @@ cli() { # cli <rev>: batch.sh's frozen-CLI convention, so later batches can reus
     src=$CACHE/src-$short
     git -C "$REPO" worktree remove --force "$src" 2>/dev/null || rm -rf "$src"
     git -C "$REPO" worktree prune; git -C "$REPO" worktree add --quiet --detach "$src" "$sha"
-    rm -rf "$snap"; dotnet build "$src/src/Mutato.Cli" -c Debug -o "$snap" > "$CACHE/cli-$short.build.log" 2>&1
+    rm -rf "$snap"
+    if ! dotnet build "$src/src/Mutato.Cli" -c Debug -o "$snap" > "$CACHE/cli-$short.build.log" 2>&1; then
+      git -C "$REPO" worktree remove --force "$src"; echo "build of $short failed: $CACHE/cli-$short.build.log" >&2; return 1
+    fi
     git -C "$REPO" worktree remove --force "$src"; echo "$sha" > "$snap/.ok"
   fi
   exec 9>&-; echo "dotnet $snap/Mutato.Cli.dll"

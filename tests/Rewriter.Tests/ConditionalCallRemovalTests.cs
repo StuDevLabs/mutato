@@ -126,12 +126,12 @@ public class ConditionalCallRemovalTests
         var r = Snippets.Rewrite(Calls);
         await Snippets.AssertMutatedCompiles(r);
 
-        await Assert.That(Removals(r, "Through").Select(m => (m.Category, m.Symbol)).ToArray())
+        await Assert.That(Removals(r, "Through").Select(m => (m.LineText.Trim(), m.Category, m.Symbol)).ToArray())
             .IsEquivalentTo(new[]
             {
-                ("BlockRemoval", "remove Flush()"),
-                ("BlockRemoval", "remove Flush()"),
-                ("BlockRemoval", "remove Flush()"),
+                ("s?.Next.Flush();", "BlockRemoval", "remove Flush()"),
+                ("s?.Self()?.Flush();", "BlockRemoval", "remove Flush()"),
+                ("all[0]?.Self().Flush();", "BlockRemoval", "remove Flush()"),
             }).Because(r.Dump());
     }
 
