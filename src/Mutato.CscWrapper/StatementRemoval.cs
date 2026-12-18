@@ -69,8 +69,11 @@ sealed partial class SchemataRewriter
         // that only writes diagnostics either (logging, Trace, Debug.Write*,
         // GC.SuppressFinalize): nothing observable is left to kill, so the carve-out registry
         // skips it, unless its operands do work of their own. So is a declared invariant
-        // (Debug.Assert, ThrowIf*): asserting it holds is not the suite's job.
-        if (node.Expression is InvocationExpressionSyntax inv
+        // (Debug.Assert, ThrowIf*): asserting it holds is not the suite's job. A call made
+        // through `?.` (`sink?.Flush();`) is the same statement: removing it asks the same
+        // question, whether the call matters, so it is read through to the call it makes.
+        var statementCall = StatementCall(node.Expression);
+        if (statementCall is { } inv
             && _model.GetSymbolInfo(inv).Symbol is IMethodSymbol m && m.ReturnsVoid
             && !DeclaresVariable(node.Expression)
             && !FirstAssignsOuterVariable(node)
@@ -83,14 +86,14 @@ sealed partial class SchemataRewriter
         // discarded (`list.Remove(x);`, `sb.Append(y);`, `dict.TryAdd(k, v);`). Gated behind
         // --call-removal. The refusals are BlockRemoval's, through the same registry. It keys
         // on the statement, so a fluent chain `sb.A().B();` is one mutant, and a void call has
-        // already returned above, so the two never both emit. `await M();`, `x?.M();` and
-        // `=> M()` are not invocation statements and are never reached.
+        // already returned above, so the two never both emit. `await M();` and `=> M()` are not
+        // call statements and are never reached; `x?.M();` is, as it is for BlockRemoval.
         //
         // Gated on N by composition (docs/wayfinder/CALL-REMOVAL.md): most survivors repeat state
         // another statement already establishes (a pool that clears on Rent AND Return, a reader
         // advanced to the token it is on), which no registry context can spell, and return type
         // doesn't split off a subset that could be promoted.
-        if (_gated.Contains(GatedOperator.CallRemoval) && node.Expression is InvocationExpressionSyntax call
+        if (_gated.Contains(GatedOperator.CallRemoval) && statementCall is { } call
             && _model.GetSymbolInfo(call).Symbol is IMethodSymbol cm && !cm.ReturnsVoid
             && !DeclaresVariable(node.Expression)
             && !FirstAssignsOuterVariable(node)
@@ -381,4 +384,14 @@ sealed partial class SchemataRewriter
 
         return false;
     }
+
+    // The call an expression statement makes: `M();`, or the last call of a `?.` chain, which
+    // is the one whose result the statement discards (`x?.M();`, `x?.A.M();`, `a?.B()?.M();`).
+    // A `?.` chain that ends in anything else (`x?.P = 1;`) makes no call to remove.
+    private static InvocationExpressionSyntax? StatementCall(ExpressionSyntax e) => e switch
+    {
+        InvocationExpressionSyntax i => i,
+        ConditionalAccessExpressionSyntax c => StatementCall(c.WhenNotNull),
+        _ => null,
+    };
 }

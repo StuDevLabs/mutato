@@ -1,0 +1,80 @@
+== 1. revert check: per-file counts of pre-existing categories, A (off) vs B (on)
+   A=3135 mutants, B=3223, of which 88 new in B
+   PASS: 18 file/category cells changed — all gains, none lost: the flag extends these categories (read them in section 2)
+   file                                     category                      A      B   lost gained
+   BackplaneSubscriptionOptions.cs          BlockRemoval                  0      2      0      2
+   FusionCacheBackplaneEventsHub.cs         BlockRemoval                  0      6      0      6
+   FusionCacheCommonEventsHub.cs            BlockRemoval                  0      4      0      4
+   FusionCacheDistributedEventsHub.cs       BlockRemoval                  4     14      0     10
+   FusionCacheEventsHub.cs                  BlockRemoval                  4     28      0     24
+   FusionCacheMemoryEventsHub.cs            BlockRemoval                  4     12      0      8
+   FusionCache.cs                           BlockRemoval                 38     40      0      2
+   FusionCacheEntryOptions.cs               BlockRemoval                  2      4      0      2
+   FusionCacheExtMethods.cs                 BlockRemoval                  0      1      0      1
+   FusionCache_Async.cs                     BlockRemoval                 79     83      0      4
+   FusionCache_Sync.cs                      BlockRemoval                103    107      0      4
+   AutoRecoveryService.cs                   BlockRemoval                  4      5      0      1
+   FusionCacheBuilder.cs                    BlockRemoval                  5      8      0      3
+   DistributedCacheAccessor_Async.cs        BlockRemoval                 15     16      0      1
+   DistributedCacheAccessor_Sync.cs         BlockRemoval                 18     19      0      1
+   MemoryCacheAccessor.cs                   BlockRemoval                 14     16      0      2
+   RunUtils.cs                              BlockRemoval                  6     18      0     12
+   NullFusionCache.cs                       BlockRemoval                  0      1      0      1
+
+== 2. survival of covered, run B (new vs the same run's shipped set)
+   set                                     total  cover   surv   surv%   tmo
+   shipped (B minus new)                    3135    836    490   58.6%     0
+   NEW                                        88     19     16   84.2%     0
+   -- new, by category --
+   BlockRemoval                               88     19     16   84.2%     0
+   -- new, by symbol --
+   remove AddWithCommonTags()                 42     12     12  100.0%     0
+   remove SafeExecute()                       22      4      4  100.0%     0
+   remove Invoke()                            19      3      0    0.0%     0
+   remove Cancel()                             3      0      0    nan%     0
+   remove Log()                                1      0      0    nan%     0
+   remove OnEviction()                         1      0      0    nan%     0
+   -- new, top files (total / covered / survived) --
+   FusionCacheEventsHub.cs                     24 /     5 /     5
+   RunUtils.cs                                 12 /     0 /     0
+   FusionCacheDistributedEventsHub.cs          10 /     0 /     0
+   FusionCacheMemoryEventsHub.cs                8 /     3 /     3
+   FusionCacheBackplaneEventsHub.cs             6 /     0 /     0
+   FusionCacheCommonEventsHub.cs                4 /     3 /     3
+   FusionCache_Async.cs                         4 /     0 /     0
+   FusionCache_Sync.cs                          4 /     4 /     4
+
+== 3. survivors of the new set: all of 16 (seed 408)
+   #53    Survived   remove SafeExecute() · FusionCacheCommonEventsHub.OnHit · FusionCacheCommonEventsHub.cs:52
+          Hit?.SafeExecute(operationId, key, _cache, new FusionCacheEntryHitEventArgs(key, isStale), nameof(Hit), _logger, _errorsLogLevel, _syncExecution);  =>  /* removed */
+   #55    Survived   remove SafeExecute() · FusionCacheCommonEventsHub.OnMiss · FusionCacheCommonEventsHub.cs:60
+          Miss?.SafeExecute(operationId, key, _cache, new FusionCacheEntryEventArgs(key), nameof(Miss), _logger, _errorsLogLevel, _syncExecution);  =>  /* removed */
+   #56    Survived   remove SafeExecute() · FusionCacheCommonEventsHub.OnSet · FusionCacheCommonEventsHub.cs:65
+          Set?.SafeExecute(operationId, key, _cache, new FusionCacheEntryEventArgs(key), nameof(Set), _logger, _errorsLogLevel, _syncExecution);  =>  /* removed */
+   #82    Survived   remove AddWithCommonTags() · FusionCacheEventsHub.OnFactorySuccess · FusionCacheEventsHub.cs:120
+          Metrics.CounterFactorySuccess.Maybe()?.AddWithCommonTags(1, _cache.CacheName, _cache.InstanceId, new KeyValuePair<string, object?>(Tags.Names.OperationBackground, false));  =>  /* removed */
+   #83    Survived   remove SafeExecute() · FusionCacheEventsHub.OnFactorySuccess · FusionCacheEventsHub.cs:122
+          FactorySuccess?.SafeExecute(operationId, key, _cache, new FusionCacheEntryEventArgs(key), nameof(FactorySuccess), _logger, _errorsLogLevel, _syncExecution);  =>  /* removed */
+   #100   Survived   remove AddWithCommonTags() · FusionCacheEventsHub.OnHit · FusionCacheEventsHub.cs:184
+          Metrics.CounterHit.Maybe()?.AddWithCommonTags(1, _cache.CacheName, _cache.InstanceId, new KeyValuePair<string, object?>(Tags.Names.Stale, isStale));  =>  /* removed */
+   #102   Survived   remove AddWithCommonTags() · FusionCacheEventsHub.OnMiss · FusionCacheEventsHub.cs:192
+          Metrics.CounterMiss.Maybe()?.AddWithCommonTags(1, _cache.CacheName, _cache.InstanceId);  =>  /* removed */
+   #104   Survived   remove AddWithCommonTags() · FusionCacheEventsHub.OnSet · FusionCacheEventsHub.cs:200
+          Metrics.CounterSet.Maybe()?.AddWithCommonTags(1, _cache.CacheName, _cache.InstanceId);  =>  /* removed */
+   #113   Survived   remove AddWithCommonTags() · FusionCacheMemoryEventsHub.OnHit · FusionCacheMemoryEventsHub.cs:64
+          Metrics.CounterMemoryHit.Maybe()?.AddWithCommonTags(1, _cache.CacheName, _cache.InstanceId, new KeyValuePair<string, object?>(Tags.Names.Stale, isStale));  =>  /* removed */
+   #115   Survived   remove AddWithCommonTags() · FusionCacheMemoryEventsHub.OnMiss · FusionCacheMemoryEventsHub.cs:72
+          Metrics.CounterMemoryMiss.Maybe()?.AddWithCommonTags(1, _cache.CacheName, _cache.InstanceId);  =>  /* removed */
+   #117   Survived   remove AddWithCommonTags() · FusionCacheMemoryEventsHub.OnSet · FusionCacheMemoryEventsHub.cs:80
+          Metrics.CounterMemorySet.Maybe()?.AddWithCommonTags(1, _cache.CacheName, _cache.InstanceId);  =>  /* removed */
+   #1397  Survived   remove AddWithCommonTags() · FusionCache.GetOrSet · FusionCache_Sync.cs:400
+          Metrics.CounterGetOrSet.Maybe()?.AddWithCommonTags(1, _options.CacheName, _options.InstanceId!);  =>  /* removed */
+   #1413  Survived   remove AddWithCommonTags() · FusionCache.GetOrSet · FusionCache_Sync.cs:455
+          Metrics.CounterGetOrSet.Maybe()?.AddWithCommonTags(1, _options.CacheName, _options.InstanceId!);  =>  /* removed */
+   #1478  Survived   remove AddWithCommonTags() · FusionCache.TryGet · FusionCache_Sync.cs:653
+          Metrics.CounterTryGet.Maybe()?.AddWithCommonTags(1, _options.CacheName, _options.InstanceId!);  =>  /* removed */
+   #1490  Survived   remove AddWithCommonTags() · FusionCache.GetOrDefault · FusionCache_Sync.cs:704
+          Metrics.CounterGetOrDefault.Maybe()?.AddWithCommonTags(1, _options.CacheName, _options.InstanceId!);  =>  /* removed */
+   #2935  Survived   remove AddWithCommonTags() · MemoryCacheAccessor.TryGetEntry · MemoryCacheAccessor.cs:130
+          Metrics.CounterMemoryGet.Maybe()?.AddWithCommonTags(1, _options.CacheName, _options.InstanceId!);  =>  /* removed */
+   full listing: /home/stu/.cache/corpus-ab/e1050/fusioncache/survivors.tsv
