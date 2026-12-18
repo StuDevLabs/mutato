@@ -21,22 +21,12 @@ namespace Engine.Tests;
 [NotInParallel("fixture:PassedCountGate")]
 public class PassedCountGateTests
 {
-    // Must match CalcTests.Marker in the fixture — a stale marker would make the coverage
-    // pass skip Calc.Drift's cover too, degenerating the mutant to NoCoverage.
-    static readonly string Marker =
-        Path.Combine(Path.GetTempPath(), "mutato-g100-passed-count-gate.marker");
-
     [Test]
     [Arguments("native", new string[0])]
     [Arguments("mtp", new[] { "--host", "mtp" })]
     public async Task Under_run_would_be_survivor_is_gated_not_scored_survived(string host, string[] extra)
     {
         Harness.CleanFixture("PassedCountGate");
-        try
-        {
-            File.Delete(Marker);
-        }
-        catch { }
         var fx = Harness.Fixture("PassedCountGate");
         var scratch = Harness.ScratchDir("passed-count-gate-" + host);
         var report = Path.Combine(scratch, "report.json");
@@ -52,7 +42,8 @@ public class PassedCountGateTests
                 "--workers", "2",
                 .. extra,
             ];
-            var r = Harness.Mutate("PassedCountGate", args);
+            var env = new Dictionary<string, string> { ["PASSED_COUNT_GATE_MARKER"] = marker };
+            var r = Harness.Mutate("PassedCountGate", env, args);
 
             await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
             await Assert
@@ -90,7 +81,7 @@ public class PassedCountGateTests
         {
             try
             {
-                File.Delete(Marker);
+                File.Delete(marker);
             }
             catch { }
         }
