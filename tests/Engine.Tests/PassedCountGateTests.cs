@@ -40,6 +40,7 @@ public class PassedCountGateTests
         var fx = Harness.Fixture("PassedCountGate");
         var scratch = Harness.ScratchDir("passed-count-gate-" + host);
         var report = Path.Combine(scratch, "report.json");
+        var marker = Path.Combine(scratch, "drift.marker");
 
         try
         {
@@ -59,6 +60,10 @@ public class PassedCountGateTests
                 .IsTrue()
                 .Because("mutato produced no JSON report (exit " + r.ExitCode + "):\n" + r.Merged);
             await Assert.That(r.StdOut).Contains("baseline green");
+            await Assert
+                .That(File.Exists(marker))
+                .IsTrue()
+                .Because("the coverage pass must leave its marker in this run's scratch directory");
 
             var rows = Harness.ParseReport(report);
 
