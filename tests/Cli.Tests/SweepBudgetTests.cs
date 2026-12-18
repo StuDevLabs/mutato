@@ -276,4 +276,57 @@ public class SweepBudgetTests
         await Assert.That(slow).IsEqualTo(4);
         await Assert.That(b.TryOverstayOverrunOf("unmeasured", 30_000, out _)).IsFalse();
     }
+
+    /// <summary>MSTest and TUnit run class and assembly set-up inside whichever test needs it first, on that test's
+    /// clock. Each test that may carry set-up gets the coverage pass's time for it on top of its own budget, a run
+    /// gets each of its classes' set-up once plus the assembly's, and the silence window waits out the slowest.
+    /// </summary>
+    [Test]
+    public async Task Set_up_a_test_may_carry_widens_its_budget_the_run_s_and_the_silence_window()
+    {
+        var caseMs = new Dictionary<string, double> { ["a"] = 10, ["b"] = 10, ["c"] = 10, ["x"] = 10 };
+        var plain = Budget(caseMs);
+        var setUp = new SetUpAllowance(
+            new Dictionary<string, double> { ["Slow"] = 3000, ["Other"] = 500, [SetUpAllowance.Assembly] = 200 },
+            new Dictionary<string, string> { ["a"] = "Slow", ["b"] = "Slow", ["c"] = "Other" });
+        var budget = new SweepBudget(caseMs, new Dictionary<string, double>(), 10, setUp: setUp);
+        string[] covering = ["a", "b", "c"];
+
+        await Assert.That(budget.AdaptiveMs(covering)).IsEqualTo(plain.AdaptiveMs(covering) + 3000 + 500 + 200);
+        await Assert.That(budget.InactivityMs(covering)).IsEqualTo(plain.InactivityMs(covering) + 3200);
+
+        var tmo = budget.AdaptiveMs(covering);
+        var plainTests = plain.PerTestBudgets(covering, tmo).ToDictionary(t => t.Uid, t => t.BudgetMs);
+        var tests = budget.PerTestBudgets(covering, tmo).ToDictionary(t => t.Uid, t => t.BudgetMs);
+        await Assert.That(tests["b"]).IsEqualTo(plainTests["b"] + 3200);
+        await Assert.That(tests["c"]).IsEqualTo(plainTests["c"] + 700);
+
+        // A test of no class with set-up still may carry the assembly's.
+        await Assert.That(budget.PerTestBudgets(["x"], tmo).Single().BudgetMs)
+            .IsEqualTo(plain.PerTestBudgets(["x"], tmo).Single().BudgetMs + 200);
+    }
+
+    [Test]
+    public async Task Set_up_allowances_read_back_as_written()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"setup-{Guid.NewGuid():N}");
+        try
+        {
+            File.WriteAllLines(path, SetUpAllowance.Lines([
+                (SetUpAllowance.Assembly, 200, []),
+                ("Ns.Slow", 3000, ["a", "b"]),
+            ]));
+
+            var read = SetUpAllowance.Read(path);
+
+            await Assert.That(read.TestMs("a")).IsEqualTo(3200);
+            await Assert.That(read.TestMs("z")).IsEqualTo(200);
+            await Assert.That(read.RunMs(["a", "b", "z"])).IsEqualTo(3200);
+            await Assert.That(SetUpAllowance.Read(path + ".missing").RunMs(["a"])).IsEqualTo(0);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
 }

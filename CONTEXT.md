@@ -158,6 +158,8 @@ so the set-up's hits are recorded as that test's. The worker credits what a clas
 class, and what the run's carrier reached also to `*`, as an assembly **fixture hit** is: a later test that checks what
 the set-up built then covers it. Which tests carry set-up is read from the test assembly's metadata, and the carrier's own
 code is credited along with the set-up's, which costs time on its mutants but never a false survivor.
+The set-up also runs on the carrier's clock, so the coverage pass times each carrier, and every test that may carry the
+set-up in a later run gets that time on its budget: a slow `[ClassInitialize]` is not a test overstaying.
 _Avoid_: first-test hit
 
 **Type-init hit**:

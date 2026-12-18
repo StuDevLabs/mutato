@@ -240,7 +240,7 @@ internal static class WarmHostLoop
         var sink = new RunSink
         {
             Classes = new(StringComparer.Ordinal),
-            SetUp = SetUpCarriersOf(host),
+            SetUp = SetUpCarriersOf(host, time),
             Verdicts = recheck ? null : new(StringComparer.Ordinal),
             OnCaseStarting = (uid, displayName) =>
             {
@@ -309,6 +309,12 @@ internal static class WarmHostLoop
                 // A partial file is still read row by row; a test missing from it falls back like any other.
             }
         }
+        // How long each carrier of class or assembly set-up took, so a later run's carrier isn't read as overstaying.
+        if (sink.SetUp?.AllowanceLines() is { Count: > 0 } setUpLines)
+        {
+            File.WriteAllLines(covFile + ".setup", setUpLines, WorkerProtocol.Utf8);
+        }
+
         // Per-test max magnitude reported through the cooperative envelope guard (only
         // non-empty when the target's tests installed an adapter, e.g. the
         // GuardedTimeProvider) -> per-mutant budget ceiling.
@@ -867,8 +873,8 @@ internal static class WarmHostLoop
         WriteRes(cleanReplay);
     }
 
-    private static SetUpCarriers? SetUpCarriersOf(ITestHost host) =>
-        host.SetUpInFirstTest is { } declared ? new SetUpCarriers(declared) : null;
+    private static SetUpCarriers? SetUpCarriersOf(ITestHost host, TimeProvider? time = null) =>
+        host.SetUpInFirstTest is { } declared ? new SetUpCarriers(declared, time) : null;
 
     // Whether the mutant's own point ran in this run, read once its tests are done.
     private static Reach ReachOf(ITestHost host, RunSink sink) => Reach.Of(

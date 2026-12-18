@@ -33,6 +33,7 @@ namespace Agent.Tests
         [Arguments(Shapes + "Outer.Inner")]
         [Arguments(Shapes + "GenericBase`1")]
         [Arguments(Shapes + "GenericBase<int>")]
+        [Arguments(Shapes + "GenericBase`1[[System.Int32, System.Private.CoreLib]]")]
         public async Task A_class_is_matched_however_a_host_spells_it(string className) =>
             await Assert.That(Declared().HasClassSetUp(className)).IsTrue();
 
@@ -132,6 +133,41 @@ namespace Agent.Tests
             sink.CaseFinished("b");
 
             await Assert.That(carriers.Credit(Set("a"))).IsEquivalentTo(new[] { "a", "b", "*" });
+        }
+
+        [Test]
+        public async Task A_test_skipped_without_starting_ends_no_carrier_s_window()
+        {
+            // A host reports a skip as a finish with no start; the run's first real test still carries its set-up.
+            var carriers = new SetUpCarriers(Declared());
+            var cls = Shapes + nameof(MSTestClass);
+            carriers.Finished("skipped");
+            carriers.Started("a", cls);
+            carriers.Finished("a");
+
+            await Assert.That(carriers.Credit(Set("a"))).IsEquivalentTo(new[] { "a", "*" });
+        }
+
+        [Test]
+        public async Task Each_scope_s_allowance_is_its_slowest_carrier_s_time()
+        {
+            var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+            var carriers = new SetUpCarriers(Declared(), clock);
+            var cls = Shapes + nameof(MSTestClass);
+            carriers.Started("a", cls);
+            clock.Advance(TimeSpan.FromMilliseconds(3000));
+            carriers.Finished("a");
+            carriers.Started("b", cls);
+            clock.Advance(TimeSpan.FromMilliseconds(5000));
+            carriers.Finished("b");
+
+            await Assert.That(carriers.AllowanceLines()).IsEquivalentTo(new[]
+            {
+                "S\t*\t3000.0",
+                $"S\t{cls}\t3000.0",
+                $"T\ta\t{cls}",
+                $"T\tb\t{cls}",
+            });
         }
 
         private static HashSet<string> Set(params string[] ids) => new(ids, StringComparer.Ordinal);

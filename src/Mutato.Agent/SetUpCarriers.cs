@@ -200,21 +200,30 @@ internal sealed partial class SetUpDeclarations
                     ? Base(module, signature.ReadTypeHandle(), modules)
                     : null;
             case HandleKind.TypeReference:
-                var reference = md.GetTypeReference((TypeReferenceHandle)baseType);
-                if (reference.ResolutionScope.Kind != HandleKind.AssemblyReference)
-                {
-                    return null;
-                }
-
-                var assembly = md.GetString(md.GetAssemblyReference((AssemblyReferenceHandle)reference.ResolutionScope)
-                    .Name);
-                return modules.Open(assembly) is { } other
-                       && other.Find(Qualified(md, reference)) is { } found
+                return Referenced(md, (TypeReferenceHandle)baseType) is { } referenced
+                       && modules.Open(referenced.Assembly) is { } other
+                       && other.Find(referenced.FullName) is { } found
                     ? (other, found)
                     : null;
             default:
                 return null;
         }
+    }
+
+    // The assembly a type reference resolves in, and the type's full name there; a nested type is named through the
+    // types it is declared in.
+    private static (string Assembly, string FullName)? Referenced(MetadataReader md, TypeReferenceHandle handle)
+    {
+        var reference = md.GetTypeReference(handle);
+        return reference.ResolutionScope.Kind switch
+        {
+            HandleKind.AssemblyReference => (
+                md.GetString(md.GetAssemblyReference((AssemblyReferenceHandle)reference.ResolutionScope).Name),
+                Qualified(md, reference)),
+            HandleKind.TypeReference when Referenced(md, (TypeReferenceHandle)reference.ResolutionScope) is { } outer =>
+                (outer.Assembly, $"{outer.FullName}+{md.GetString(reference.Name)}"),
+            _ => null,
+        };
     }
 
     private static string Qualified(MetadataReader md, TypeReference reference)
@@ -256,7 +265,8 @@ internal sealed partial class SetUpDeclarations
     [GeneratedRegex(@"`\d+")]
     private static partial Regex Arity();
 
-    [GeneratedRegex(@"<[^<>]*>")]
+    // C#'s <int>, and reflection's [[System.Int32, ...]].
+    [GeneratedRegex(@"<[^<>]*>|\[[^\[\]]*\]")]
     private static partial Regex TypeArguments();
 
     private sealed class Module(PEReader pe) : IDisposable
@@ -276,7 +286,7 @@ internal sealed partial class SetUpDeclarations
                 foreach (var handle in Md.TypeDefinitions)
                 {
                     var type = Md.GetTypeDefinition(handle);
-                    if (type.GetDeclaringType().IsNil && FullName(Md, type) is { } name)
+                    if (FullName(Md, type) is { } name)
                     {
                         byName.TryAdd(name, handle);
                     }
@@ -340,17 +350,25 @@ internal sealed partial class SetUpDeclarations
 /// assembly fixture's hit is. A carrier is any test that started before the first of its class (or of the run)
 /// finished, which is that one test on a host that runs one at a time. The test's own code is credited along with the
 /// set-up's: the host can't tell them apart, and crediting more tests costs time but never a false survivor.
+/// <para>
+/// Given a clock, it also times each carrier, for the set-up a later run's carrier may spend
+/// (<see cref="SetUpAllowance"/>).
+/// </para>
 /// </summary>
-internal sealed class SetUpCarriers(SetUpDeclarations declared)
+internal sealed class SetUpCarriers(SetUpDeclarations declared, TimeProvider? time = null)
 {
     /// <summary>What the runtime records for a hit outside any test.</summary>
     private const string OutsideAnyTest = "*";
 
     private readonly object gate = new();
+    // Started and not yet finished: only their finish ends a carrier's window.
+    private readonly HashSet<string> running = new(StringComparer.Ordinal);
     private readonly HashSet<string> runCarriers = new(StringComparer.Ordinal);
     private bool runFinishedOne;
     private readonly Dictionary<string, ClassRun> classes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ClassRun> classOf = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, long> carrierStarted = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> carrierMs = new(StringComparer.Ordinal);
 
     private sealed class ClassRun
     {
@@ -363,28 +381,33 @@ internal sealed class SetUpCarriers(SetUpDeclarations declared)
     {
         lock (gate)
         {
+            running.Add(uid);
+            var carrier = false;
             if (declared.Assembly && !runFinishedOne)
             {
-                runCarriers.Add(uid);
+                carrier = runCarriers.Add(uid);
             }
 
-            if (!declared.HasClassSetUp(className))
+            if (declared.HasClassSetUp(className))
             {
-                return;
+                if (!classes.TryGetValue(className!, out var run))
+                {
+                    classes[className!] = run = new ClassRun();
+                }
+
+                run.Tests.Add(uid);
+                if (!run.FinishedOne)
+                {
+                    carrier |= run.Carriers.Add(uid);
+                }
+
+                classOf[uid] = run;
             }
 
-            if (!classes.TryGetValue(className!, out var run))
+            if (carrier && time is not null)
             {
-                classes[className!] = run = new ClassRun();
+                carrierStarted.TryAdd(uid, time.GetTimestamp());
             }
-
-            run.Tests.Add(uid);
-            if (!run.FinishedOne)
-            {
-                run.Carriers.Add(uid);
-            }
-
-            classOf[uid] = run;
         }
     }
 
@@ -392,10 +415,22 @@ internal sealed class SetUpCarriers(SetUpDeclarations declared)
     {
         lock (gate)
         {
+            // A host reports a test it skipped without starting it: that ends no one's set-up.
+            if (!running.Remove(uid))
+            {
+                return;
+            }
+
             runFinishedOne = true;
             if (classOf.TryGetValue(uid, out var run))
             {
                 run.FinishedOne = true;
+            }
+
+            if (time is not null && carrierStarted.Remove(uid, out var started))
+            {
+                carrierMs[uid] = Math.Max(carrierMs.GetValueOrDefault(uid),
+                    time.GetElapsedTime(started).TotalMilliseconds);
             }
         }
     }
@@ -441,5 +476,44 @@ internal sealed class SetUpCarriers(SetUpDeclarations declared)
         }
 
         return envelopes;
+    }
+
+    /// <summary>The <c>.setup</c> sidecar's lines (<see cref="SetUpAllowance"/>): each scope's slowest timed carrier,
+    /// and the tests of each class scope.</summary>
+    public List<string> AllowanceLines()
+    {
+        lock (gate)
+        {
+            var scopes = new List<(string, double, IEnumerable<string>)>();
+            if (Slowest(runCarriers) is { } assemblyMs)
+            {
+                scopes.Add((SetUpAllowance.Assembly, assemblyMs, []));
+            }
+
+            foreach (var (className, run) in classes)
+            {
+                if (Slowest(run.Carriers) is { } classMs)
+                {
+                    scopes.Add((className, classMs, run.Tests));
+                }
+            }
+
+            return [.. SetUpAllowance.Lines(scopes)];
+        }
+    }
+
+    // Caller holds the gate.
+    private double? Slowest(IEnumerable<string> carriers)
+    {
+        double? slowest = null;
+        foreach (var uid in carriers)
+        {
+            if (carrierMs.TryGetValue(uid, out var ms))
+            {
+                slowest = Math.Max(slowest ?? 0, ms);
+            }
+        }
+
+        return slowest;
     }
 }

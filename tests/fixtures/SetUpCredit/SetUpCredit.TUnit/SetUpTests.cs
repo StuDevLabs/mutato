@@ -35,3 +35,24 @@ public class ClassTests
     [Test, NotInParallel(Order = 3)]
     public async Task C_checks_assembly() => await Assert.That(AssemblyHooks.Value).IsEqualTo("asm_ref");
 }
+
+// Slow class set-up, when the engine test asks for it: it runs inside whichever of the class's tests runs first, and
+// must not read as that test overstaying its budget.
+public class SlowSetUpTests
+{
+    [Before(Class)]
+    public static void StartSlowly()
+    {
+        if (Environment.GetEnvironmentVariable("SETUP_CREDIT_SLOW") == "1")
+        {
+            Thread.Sleep(3000);
+        }
+    }
+
+    [Test]
+    public async Task First() => await Assert.That(2 + 2).IsEqualTo(4);
+
+    // Passes under every mutant of Twice: what survives must read Survived.
+    [Test]
+    public async Task TwiceZero() => await Assert.That(Calc.Twice(0)).IsEqualTo(0);
+}

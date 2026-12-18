@@ -49,6 +49,7 @@ internal sealed class SweepBudget
 
     private readonly IReadOnlyDictionary<string, double> caseMs;
     private readonly IReadOnlyDictionary<string, double> caseEnvelope;
+    private readonly SetUpAllowance setUp;
     private readonly int ceilingMs;
 
     /// <param name="caseMs">Per-case baseline durations (ms), from the coverage pass's .time
@@ -59,11 +60,16 @@ internal sealed class SweepBudget
     /// <param name="suiteWallMs">Measured wall time of the coverage pass — one whole suite run,
     /// unmutated. What it holds over the summed case durations is the per-test dispatch this
     /// class needs; see <see cref="PerTestMs"/>.</param>
+    /// <param name="setUp">Class and assembly set-up the framework runs inside a test, as the coverage pass timed it:
+    /// added to the budgets of the tests that may carry it, since the worker's clocks can't tell it from the test.
+    /// </param>
     public SweepBudget(IReadOnlyDictionary<string, double> caseMs,
-        IReadOnlyDictionary<string, double> caseEnvelope, int timeoutSec, double suiteWallMs = 0)
+        IReadOnlyDictionary<string, double> caseEnvelope, int timeoutSec, double suiteWallMs = 0,
+        SetUpAllowance? setUp = null)
     {
         this.caseMs = caseMs;
         this.caseEnvelope = caseEnvelope;
+        this.setUp = setUp ?? SetUpAllowance.None;
         ceilingMs = timeoutSec * 1000;
         PerTestMs = caseMs.Count == 0 ? 0 : Math.Max(0, (suiteWallMs - caseMs.Values.Sum()) / caseMs.Count);
         SetupMs = ColdBudget.For(suiteWallMs).DeadlineMs;
@@ -182,8 +188,11 @@ internal sealed class SweepBudget
     public int AdaptiveMs(IReadOnlyList<string> coveringTests)
     {
         var predicted = PredictedMs(coveringTests);
-        return (int)Math.Clamp(BaselineHeadroom * predicted, MutantBudgetFloorMs, CeilingFor(predicted));
+        return Saturate(Math.Clamp(BaselineHeadroom * predicted, MutantBudgetFloorMs, CeilingFor(predicted))
+            + setUp.RunMs(coveringTests));
     }
+
+    private static int Saturate(double ms) => (int)Math.Min(ms, int.MaxValue);
 
     /// <summary>The ceiling a budget for this much predicted cost may be cut to: --timeout, raised
     /// where it would leave less than <see cref="MinHeadroom"/>× the prediction. So the ceiling
@@ -206,8 +215,10 @@ internal sealed class SweepBudget
     public int InactivityMs(IReadOnlyList<string> coveringTests)
     {
         double max = coveringTests.Select(u => caseMs.GetValueOrDefault(u)).DefaultIfEmpty(0).Max();
-        return (int)Math.Clamp(BaselineHeadroom * max + PipelineSlackMs, MutantBudgetFloorMs,
-            CeilingFor(max) + PipelineSlackMs);
+        // A test that carries set-up reports nothing until the set-up and the test are both done.
+        double setUpMs = coveringTests.Select(setUp.TestMs).DefaultIfEmpty(0).Max();
+        return Saturate(Math.Clamp(BaselineHeadroom * max + PipelineSlackMs, MutantBudgetFloorMs,
+            CeilingFor(max) + PipelineSlackMs) + setUpMs);
     }
 
     /// <summary>Per-mutant budget ceiling from the cooperative envelope guard. 0 when no
@@ -227,9 +238,10 @@ internal sealed class SweepBudget
     public (string Uid, int BudgetMs)[] PerTestBudgets(IReadOnlyList<string> coveringTests, int mutantBudgetMs) =>
         coveringTests.Select(u => (Uid: u, BudgetMs: TestBudgetMs(u, mutantBudgetMs))).ToArray();
 
+    // Plus the set-up the test carries when it runs first of its class or of the run.
     private int TestBudgetMs(string uid, int mutantBudgetMs) =>
-        (int)Math.Clamp(BaselineHeadroom * caseMs.GetValueOrDefault(uid) + PipelineSlackMs, TestBudgetFloorMs,
-            mutantBudgetMs);
+        (int)Math.Min(Math.Clamp(BaselineHeadroom * caseMs.GetValueOrDefault(uid) + PipelineSlackMs, TestBudgetFloorMs,
+            mutantBudgetMs) + setUp.TestMs(uid), mutantBudgetMs);
 
     /// <summary>The whole multiple of its own baseline that <paramref name="uid"/>'s <see cref="PerTestBudgets"/> budget
     /// allows: what a busy machine must slow that one test by before the worker's watchdog ends the run on it, when the

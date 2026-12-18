@@ -33,3 +33,25 @@ public class ClassTests
     [TestMethod]
     public void C_checks_assembly() => Assert.AreEqual("asm_ref", AssemblyHooks.Value);
 }
+
+// Slow class set-up, when the engine test asks for it: it runs inside whichever of the class's tests runs first, and
+// must not read as that test overstaying its budget.
+[TestClass]
+public class SlowSetUpTests
+{
+    [ClassInitialize]
+    public static void StartSlowly(TestContext _)
+    {
+        if (Environment.GetEnvironmentVariable("SETUP_CREDIT_SLOW") == "1")
+        {
+            Thread.Sleep(3000);
+        }
+    }
+
+    [TestMethod]
+    public void First() => Assert.AreEqual(4, 2 + 2);
+
+    // Passes under every mutant of Twice: what survives must read Survived.
+    [TestMethod]
+    public void TwiceZero() => Assert.AreEqual(0, Calc.Twice(0));
+}

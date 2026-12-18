@@ -53,6 +53,13 @@ internal sealed record CoverageData(
         get; init;
     } = new Dictionary<string, string>();
 
+    /// <summary>The class and assembly set-up the coverage pass timed inside the tests that carried it, from the
+    /// <c>.setup</c> sidecar.</summary>
+    public SetUpAllowance SetUp
+    {
+        get; init;
+    } = SetUpAllowance.None;
+
     /// <summary>The tests that ran in the coverage pass but never passed, from the <c>.skip</c> sidecar: they
     /// skip themselves at run time, so a mutant run can't count them as passed either.</summary>
     public IReadOnlySet<string> Skipped
@@ -197,6 +204,7 @@ internal static class CoverageMap
         {
             OffFlow = offFlow,
             TypeInit = typeInit,
+            SetUp = SetUpAllowance.Read(covFile + ".setup"),
             Names = new TestNames(names),
             Classes = classes,
             Skipped = skipped,
