@@ -116,6 +116,9 @@ anything: the config, the targets and test projects (from the config, or
 discovered), whether the tests reference `Mutato.Testing`, what a detached run
 with no scope would mutate, and any run in progress.
 
+`setup` prints plain text by default. Scripts can pass `--plain` without
+changing the output. With both `--plain` and `--json`, the output is still JSON.
+
 ## Look closer, then recheck
 
 ```bash
