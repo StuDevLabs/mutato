@@ -88,7 +88,7 @@ public class HostGateTests : IDisposable
         await Assert.That(HostGate.Evaluate(dir, null)).IsEqualTo("tunit");
     }
 
-    [Test]
+    [Test, NotInParallel("setup-log")]
     [Arguments("TUnit.Engine.dll", null, "tunit")]
     [Arguments("TUnit.Engine.dll", "tunit", "tunit")]
     [Arguments("TUnit.Engine.dll", "mtp", "mtp")]
@@ -98,19 +98,21 @@ public class HostGateTests : IDisposable
     {
         var dir = marker is null ? TempDirWith() : TempDirWith(marker);
         WriteAssembly(dir, "Microsoft.Testing.Platform", new Version(2, 0, 0, 0));
+        SetupLog.Configure(plain: true);
 
         HostGate.Evaluate(dir, requested);
 
         await Assert.That(TestContext.Current!.GetStandardOutput()).Contains($"host: {expected}");
     }
 
-    [Test]
+    [Test, NotInParallel("setup-log")]
     [Arguments(null)]
     [Arguments("xunit")]
     public async Task An_xunit_v3_suite_prints_the_selected_host(string? requested)
     {
         var dir = TempDirWith("xunit.v3.runner.common.dll");
         WriteAssembly(dir, "xunit.v3.core", new Version(3, 2, 2, 0));
+        SetupLog.Configure(plain: true);
 
         HostGate.Evaluate(dir, requested);
 

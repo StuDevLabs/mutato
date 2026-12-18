@@ -130,14 +130,14 @@ public class ExitCodeTests
         await Assert.That(HangLine(0, 5)).Contains("envelope guard armed but under its ceiling");
     }
 
-    [Test]
+    [Test, NotInParallel("setup-log")]
     public async Task A_break_outside_0_to_100_from_the_flag_is_refused_with_exit_1()
     {
         await Assert.That(await CliApp.RunAsync(["--threshold-break", "150", "--config", WriteConfig("{}")]))
             .IsEqualTo(1);
     }
 
-    [Test]
+    [Test, NotInParallel("setup-log")]
     public async Task A_break_outside_0_to_100_from_the_config_is_refused_with_exit_1()
     {
         await Assert.That(await CliApp.RunAsync(["--config", WriteConfig("""{ "thresholds": { "break": -1 } }""")]))
