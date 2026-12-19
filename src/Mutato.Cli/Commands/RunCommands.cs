@@ -196,11 +196,12 @@ internal static class RunCommands
     public static Command BuildSetupCommand(TimeProvider time)
     {
         var json = new Option<bool>("--json") { Description = "print the setup as JSON" };
+        var plain = new Option<bool>("--plain") { Description = "plain text (the default unless --json is set)" };
         var cmd = new Command("setup",
             "Show what a run here would use, without building anything: the config, the targets and test projects "
           + "(from the config, or discovered), whether the tests reference Mutato.Testing, what a detached run with no "
           + "scope would mutate, and any run in progress.")
-        { json };
+        { json, plain };
         cmd.SetAction(pr =>
         {
             var setup = RunQueries.DescribeSetup(Directory.GetCurrentDirectory(), time);
