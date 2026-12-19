@@ -673,28 +673,31 @@ public class MemoryAdmissionTests
         await Assert.That(wait.Memory).IsEqualTo(2 * Pause);
     }
 
+    private const long OwnBytes = 500 * Mb;
+    private const long WorkerBytes = 4000 * Mb;
+    private const long WarmFloor = 3400 * Mb;
+    private const long ColdBytes = 4800 * Mb;
+
+    private static ProcessCpuMeter MeterWithFixedMemory() =>
+        new(TimeProvider.System, ownWorkingSet: () => OwnBytes, readWorkingSet: (_, _) => (WorkerBytes, WorkerBytes));
+
     [Test]
     public async Task An_admitted_try_counts_at_a_lane_s_size_until_its_worker_is_tracked()
     {
         // A try's control and its run are two workers, one after the other: between them, and before the first, it
         // holds no process, and a cold run or another try read then would take its room.
-        var meter = new ProcessCpuMeter(TimeProvider.System);
-        var admitted = 0;
+        var meter = MeterWithFixedMemory();
 
-        long Projected() => meter.ProjectedBytes(3400 * Mb, 3400 * Mb, admittedFresh: () => admitted);
+        long Projected(int admitted) => meter.ProjectedBytes(WarmFloor, ColdBytes, admittedFresh: () => admitted);
 
-        var none = Projected();
-        admitted = 2;
-        // This process's own working set moves between readings.
-        await Assert.That(Math.Abs(Projected() - none - 2 * 3400 * Mb)).IsLessThan(64 * Mb);
+        await Assert.That(Projected(0)).IsEqualTo(OwnBytes + ColdBytes);
+        await Assert.That(Projected(2)).IsEqualTo(OwnBytes + ColdBytes + 2 * WarmFloor);
 
         // Once its worker is up, the worker is what counts, at what it holds or the floor: not both.
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         meter.Track(self, freshTry: true);
-        admitted = 1;
-        var tracked = Projected();
-        admitted = 0;
-        await Assert.That(Math.Abs(tracked - Projected())).IsLessThan(64 * Mb);
+        await Assert.That(Projected(1)).IsEqualTo(OwnBytes + ColdBytes + WorkerBytes);
+        await Assert.That(Projected(0)).IsEqualTo(OwnBytes + ColdBytes + WorkerBytes);
     }
 
     [Test]
@@ -702,18 +705,17 @@ public class MemoryAdmissionTests
     {
         // A kill doesn't wait for the exit: the finished try's worker is still readable when the next try is
         // admitted, and must not cancel that try's room.
-        var meter = new ProcessCpuMeter(TimeProvider.System);
-        var admitted = 1;
+        var meter = MeterWithFixedMemory();
 
-        long Projected() => meter.ProjectedBytes(3400 * Mb, 3400 * Mb, admittedFresh: () => admitted);
+        long Projected() => meter.ProjectedBytes(WarmFloor, ColdBytes, admittedFresh: () => 1);
 
         using var self = System.Diagnostics.Process.GetCurrentProcess();
         meter.Track(self, freshTry: true);
-        var tracked = Projected();
+        await Assert.That(Projected()).IsEqualTo(OwnBytes + ColdBytes + WorkerBytes);
 
         // The first try ends and the next is admitted before the worker has gone.
         meter.Retire(self);
-        await Assert.That(Math.Abs(Projected() - tracked - 3400 * Mb)).IsLessThan(64 * Mb);
+        await Assert.That(Projected()).IsEqualTo(OwnBytes + ColdBytes + WorkerBytes + WarmFloor);
     }
 
     [Test]
