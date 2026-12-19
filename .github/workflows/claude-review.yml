@@ -1,0 +1,68 @@
+# On-demand Claude code review: comment "@claude review" on a pull request.
+# Runs the official code-review plugin and posts inline comments, or one
+# summary comment when it finds nothing. The job filter admits only owners,
+# members and collaborators; claude-code-action then checks the commenter has
+# write access. A newer accepted request cancels a running review of that PR.
+# Needs the CLAUDE_CODE_OAUTH_TOKEN secret, made with `claude setup-token`.
+name: Claude review
+
+on:
+  issue_comment:
+    types: [created]
+
+jobs:
+  review:
+    if: >-
+      github.event.issue.pull_request != null &&
+      startsWith(github.event.comment.body, '@claude review') &&
+      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    # On the job, not the workflow: a workflow-level group would let every
+    # comment on the PR cancel a running review before the filter applies.
+    concurrency:
+      group: claude-review-${{ github.event.issue.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+    steps:
+      - name: Acknowledge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api -X POST
+          repos/${{ github.repository }}/issues/comments/${{ github.event.comment.id }}/reactions
+          -f content=eyes
+
+      # The head ref always exists; the merge ref is missing on conflicted PRs.
+      # The review reads the diff through gh, not the checkout.
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/pull/${{ github.event.issue.number }}/head
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
+          # Contributors work from forks. Claude only gets read-only gh and
+          # comment tools, and the trigger needs a writer's comment.
+          allow_fork_prs: "true"
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "code-review@claude-plugins-official"
+          prompt: >-
+            /code-review:code-review --comment
+            ${{ github.repository }}/pull/${{ github.event.issue.number }}
+            This review was requested explicitly, so review the PR even if it is
+            a draft or Claude has commented on it before; skip only closed PRs.
+            Besides CLAUDE.md, treat CODING_STANDARDS.md and ARCHITECTURE.md at
+            the repo root as review guidelines.
+          # The repo's Claude hooks run scripts/ from the PR checkout; keep them off.
+          # The action defaults to auto mode, where a safety check can approve
+          # tools outside the list; default mode denies them.
+          claude_args: >-
+            --permission-mode default
+            --settings '{"disableAllHooks":true}'
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr list:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh search:*)"
