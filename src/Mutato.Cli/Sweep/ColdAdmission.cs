@@ -322,6 +322,8 @@ internal readonly record struct AdmissionWait(TimeSpan Turn, TimeSpan Cpu, TimeS
 /// </summary>
 internal sealed class ProcessCpuMeter
 {
+    private readonly Func<long> ownWorkingSet;
+    private readonly Func<Process, bool, (long Current, long Peak)?> readWorkingSet;
     private readonly ConcurrentDictionary<Process, TimeSpan> seen = new();
     private readonly ConcurrentDictionary<Process, bool> cold = new();
     private readonly ConcurrentDictionary<Process, bool> freshTry = new();
@@ -332,9 +334,12 @@ internal sealed class ProcessCpuMeter
     private long lastSampleAt;
     private long largestColdBytes;
 
-    public ProcessCpuMeter(TimeProvider time)
+    public ProcessCpuMeter(TimeProvider time, Func<long>? ownWorkingSet = null,
+        Func<Process, bool, (long Current, long Peak)?>? readWorkingSet = null)
     {
         Time = time;
+        this.ownWorkingSet = ownWorkingSet ?? (() => Environment.WorkingSet);
+        this.readWorkingSet = readWorkingSet ?? TryWorkingSet;
         lastSampleAt = time.GetTimestamp();
     }
 
@@ -390,7 +395,7 @@ internal sealed class ProcessCpuMeter
     /// the process exits misses only what it grew in its last interval.</summary>
     private async Task WatchColdPeakAsync(Process process)
     {
-        while (TryWorkingSet(process, peak: true) is { } bytes)
+        while (readWorkingSet(process, true) is { } bytes)
         {
             RaiseLargestCold(bytes.Peak);
             await Task.Delay(ColdPeakInterval, Time);
@@ -467,7 +472,7 @@ internal sealed class ProcessCpuMeter
 
         foreach (var (process, isCold, isFresh) in tagged)
         {
-            if (TryWorkingSet(process, peak: isCold) is { } bytes)
+            if (readWorkingSet(process, isCold) is { } bytes)
             {
                 readings.Add((isCold, bytes.Current, bytes.Peak));
                 if (isCold)
@@ -493,7 +498,7 @@ internal sealed class ProcessCpuMeter
             readings.Add((false, 0, 0));
         }
 
-        return MemoryProjection.Project(Environment.WorkingSet, readings, warmFloor,
+        return MemoryProjection.Project(ownWorkingSet(), readings, warmFloor,
             Math.Max(coldBytes, LargestColdBytes), Math.Max(lanesBefore, unstartedLanes?.Invoke() ?? 0), laneBytes,
             nextWarm);
     }
@@ -519,7 +524,7 @@ internal sealed class ProcessCpuMeter
         return largest * (alive + 1);
     }
 
-    private static long? TryWorkingSet(Process process) => TryWorkingSet(process, peak: false)?.Current;
+    private long? TryWorkingSet(Process process) => readWorkingSet(process, false)?.Current;
 
     /// <summary>
     /// What <paramref name="process"/> holds now, and the most it has held. Every read of a tracked process goes
