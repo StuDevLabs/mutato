@@ -101,6 +101,31 @@ public class SeveralTargetsTests : IDisposable
         await Assert.That(RunPlan.SeveralTargetsProblem("tests.dll", [tests])).Contains("--test-assembly");
     }
 
+    /// <summary>A reference can name its projects with a wildcard, as MSBuild expands it: <c>**</c> reaches every
+    /// folder below, <c>*</c> only its own, <c>;</c> lists several and <c>Exclude</c> takes some out.</summary>
+    [Test]
+    public async Task A_wildcard_reference_reaches_each_project_it_matches()
+    {
+        var alpha = Project("libs/Alpha/Alpha.csproj");
+        var beta = Project("libs/Beta/Beta.csproj");
+        var deep = Project("libs/nested/Deep/Deep.csproj");
+        var stray = Project("Stray/Stray.csproj");
+        var tests = Project("tests/Tests/Tests.csproj", @"..\..\libs\**\*.csproj");
+
+        await Assert.That(ReachProblem([alpha, beta, deep], tests)).IsNull();
+        await Assert.That(ReachProblem([alpha, stray], tests)).Contains("doesn't reference Stray.csproj");
+
+        var oneLevel = Project("tests/One/One.csproj", "../../libs/*/*.csproj;../../Stray/Stray.csproj");
+        await Assert.That(ReachProblem([alpha, beta, stray], oneLevel)).IsNull();
+        await Assert.That(ReachProblem([deep], oneLevel)).Contains("doesn't reference Deep.csproj");
+
+        var excluding = Write("tests/Ex/Ex.csproj", "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup>"
+            + "<ProjectReference Include=\"../../libs/**/*.csproj\" Exclude=\"../../libs/Beta/**\" />"
+            + "</ItemGroup></Project>");
+        await Assert.That(ReachProblem([alpha, deep], excluding)).IsNull();
+        await Assert.That(ReachProblem([beta], excluding)).Contains("doesn't reference Beta.csproj");
+    }
+
     /// <summary>Two projects named alike can build assemblies named apart, so the name only matters where it names a
     /// file: an explicit --history, which each target's file is named after. Same-named outputs are refused once the build
     /// has evaluated them.</summary>

@@ -1083,26 +1083,9 @@ internal static class ProjectDiscovery
     // up-to-date, and the target's Csc is skipped -> "no mutant catalog".
     public static string? PinnedTargetTf(string testsProject, string targetProject)
     {
-        XDocument doc;
-        try
-        {
-            doc = XDocument.Load(testsProject);
-        }
-        catch
-        {
-            return null;
-        }
-
-        var dir = Path.GetDirectoryName(testsProject)!;
         var wanted = Path.GetFullPath(targetProject);
-        foreach (var e in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
+        foreach (var (e, refPath) in ProjectReferenceItems(testsProject))
         {
-            if ((string?)e.Attribute("Include") is not { } inc)
-            {
-                continue;
-            }
-
-            var refPath = Path.GetFullPath(Path.Combine(dir, inc.Replace('\\', Path.DirectorySeparatorChar)));
             if (!string.Equals(refPath, wanted, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
@@ -1133,7 +1116,28 @@ internal static class ProjectDiscovery
 
     // The projects <paramref name="csproj"/> references as analyzers (OutputItemType="Analyzer"): a source generator,
     // whatever else the reference takes.
-    static IEnumerable<string> AnalyzerRefs(string csproj)
+    static IEnumerable<string> AnalyzerRefs(string csproj) =>
+        ProjectReferenceItems(csproj)
+            .Where(r => ((string?)r.Item.Attribute("OutputItemType")
+                    ?? (string?)r.Item.Elements().FirstOrDefault(c => c.Name.LocalName == "OutputItemType"))?.Trim()
+                    .Equals("Analyzer", StringComparison.OrdinalIgnoreCase) == true)
+            .Select(r => r.Path);
+
+    // The projects <paramref name="csproj"/> references, less those whose output it doesn't take
+    // (ReferenceOutputAssembly="false", as an attribute or a metadata element) unless <paramref name="all"/>.
+    internal static IEnumerable<string> ProjectRefs(string csproj, bool all = false) =>
+        ProjectReferenceItems(csproj).Where(r => all || TakesOutput(r.Item)).Select(r => r.Path);
+
+    static bool TakesOutput(XElement reference) =>
+        ((string?)reference.Attribute("ReferenceOutputAssembly")
+            ?? (string?)reference.Elements().FirstOrDefault(c => c.Name.LocalName == "ReferenceOutputAssembly"))?.Trim()
+            .Equals("false", StringComparison.OrdinalIgnoreCase) != true;
+
+    /// <summary>Each project a <c>ProjectReference</c> item of <paramref name="csproj"/> names, with the item: an
+    /// <c>Include</c> lists paths with <c>;</c>, a wildcard in one is expanded against the disk, and <c>Exclude</c> takes
+    /// paths out, as MSBuild does. Read from the project file alone: an import, a condition or an <c>Update</c> isn't
+    /// seen.</summary>
+    static IEnumerable<(XElement Item, string Path)> ProjectReferenceItems(string csproj)
     {
         XDocument doc;
         try
@@ -1147,42 +1151,73 @@ internal static class ProjectDiscovery
         var dir = Path.GetDirectoryName(csproj)!;
         foreach (var e in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
         {
-            var kind = (string?)e.Attribute("OutputItemType")
-                ?? (string?)e.Elements().FirstOrDefault(c => c.Name.LocalName == "OutputItemType");
-            if ((string?)e.Attribute("Include") is { } inc
-                && kind?.Trim().Equals("Analyzer", StringComparison.OrdinalIgnoreCase) == true)
+            if ((string?)e.Attribute("Include") is { } include)
             {
-                yield return Path.GetFullPath(Path.Combine(dir, inc.Replace('\\', Path.DirectorySeparatorChar)));
+                foreach (var path in ItemPaths(dir, include, (string?)e.Attribute("Exclude")))
+                {
+                    yield return (e, path);
+                }
             }
         }
     }
 
-    // The projects <paramref name="csproj"/> references, less those whose output it doesn't take
-    // (ReferenceOutputAssembly="false", as an attribute or a metadata element) unless <paramref name="all"/>.
-    internal static IEnumerable<string> ProjectRefs(string csproj, bool all = false)
+    /// <summary>The files an item's <paramref name="include"/> names, relative to <paramref name="dir"/>, less those
+    /// <paramref name="exclude"/> names: both are <c>;</c>-separated lists of paths, in which <c>*</c> matches within a
+    /// folder, <c>**</c> any number of folders and <c>?</c> one character. A path without a wildcard is taken as it is,
+    /// whether or not the file exists; one with a wildcard matches only files that do, in path order.</summary>
+    internal static IEnumerable<string> ItemPaths(string dir, string include, string? exclude = null)
     {
-        XDocument doc;
-        try
+        var excluded = Specs(exclude).Select(x => Pattern(dir, x)).ToList();
+        foreach (var spec in Specs(include))
         {
-            doc = XDocument.Load(csproj);
-        }
-        catch
-        {
-            yield break;
-        }
-        var dir = Path.GetDirectoryName(csproj)!;
-        foreach (var e in doc.Descendants().Where(e => e.Name.LocalName == "ProjectReference"))
-        {
-            if ((string?)e.Attribute("Include") is { } inc && (all || TakesOutput(e)))
+            var full = Path.GetFullPath(Path.Combine(dir, spec));
+            var matches = HasWildcard(spec) ? Expand(full) : [full];
+            foreach (var path in matches.Where(m => !excluded.Any(x => x.IsMatch(m.Replace('\\', '/')))))
             {
-                yield return Path.GetFullPath(Path.Combine(dir, inc.Replace('\\', Path.DirectorySeparatorChar)));
+                yield return path;
             }
         }
 
-        static bool TakesOutput(XElement reference) =>
-            ((string?)reference.Attribute("ReferenceOutputAssembly")
-                ?? (string?)reference.Elements().FirstOrDefault(c => c.Name.LocalName == "ReferenceOutputAssembly"))?.Trim()
-                .Equals("false", StringComparison.OrdinalIgnoreCase) != true;
+        static IEnumerable<string> Specs(string? list) =>
+            (list ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Select(s => s.Replace('\\', Path.DirectorySeparatorChar));
+
+        static bool HasWildcard(string spec) => spec.IndexOfAny(['*', '?']) >= 0;
+
+        // Every file under the pattern's fixed folders that the pattern matches: only as deep as its folders go, unless
+        // a ** lets it go further.
+        static IEnumerable<string> Expand(string full)
+        {
+            var parts = full.Replace('\\', '/').Split('/');
+            var fixedParts = parts.TakeWhile(p => !HasWildcard(p)).Count();
+            var root = string.Join('/', parts.Take(fixedParts));
+            if (root.Length == 0 || fixedParts == parts.Length || !Directory.Exists(root))
+            {
+                return [];
+            }
+            var options = new EnumerationOptions
+            {
+                IgnoreInaccessible = true,
+                RecurseSubdirectories = true,
+                MaxRecursionDepth = full.Contains("**", StringComparison.Ordinal)
+                    ? int.MaxValue
+                    : parts.Length - fixedParts - 1,
+            };
+            var pattern = new System.Text.RegularExpressions.Regex(Glob(full));
+            return Directory.EnumerateFiles(root, "*", options)
+                .Where(f => pattern.IsMatch(f.Replace('\\', '/')))
+                .Order(StringComparer.Ordinal);
+        }
+
+        static System.Text.RegularExpressions.Regex Pattern(string dir, string spec) =>
+            new(Glob(Path.GetFullPath(Path.Combine(dir, spec))));
+
+        // The whole path as a regex over '/'-separated paths: "**/" matches no folder too, as MSBuild's does.
+        static string Glob(string full) =>
+            (PathCanon.Comparer == StringComparer.OrdinalIgnoreCase ? "(?i)" : "") + "^"
+            + System.Text.RegularExpressions.Regex.Escape(full.Replace('\\', '/'))
+                .Replace(@"\*\*/", "(?:.*/)?").Replace(@"\*\*", ".*").Replace(@"\*", "[^/]*").Replace(@"\?", "[^/]")
+            + "$";
     }
 
     // Build output (and npm's tree, which can be vast) never holds a project the user means.
