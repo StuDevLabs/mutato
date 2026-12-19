@@ -1,8 +1,8 @@
 # On-demand Claude code review: comment "@claude review" on a pull request.
 # Runs the official code-review plugin and posts inline comments, or one
 # summary comment when it finds nothing. The job filter admits only owners,
-# members and collaborators, so outsiders can't cancel a running review;
-# claude-code-action then checks the commenter has write access.
+# members and collaborators; claude-code-action then checks the commenter has
+# write access. A newer accepted request cancels a running review of that PR.
 # Needs the CLAUDE_CODE_OAUTH_TOKEN secret, made with `claude setup-token`.
 name: Claude review
 
@@ -10,16 +10,17 @@ on:
   issue_comment:
     types: [created]
 
-concurrency:
-  group: claude-review-${{ github.event.issue.number }}
-  cancel-in-progress: true
-
 jobs:
   review:
     if: >-
       github.event.issue.pull_request != null &&
       startsWith(github.event.comment.body, '@claude review') &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association)
+    # On the job, not the workflow: a workflow-level group would let every
+    # comment on the PR cancel a running review before the filter applies.
+    concurrency:
+      group: claude-review-${{ github.event.issue.number }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -59,6 +60,9 @@ jobs:
             Besides CLAUDE.md, treat CODING_STANDARDS.md and ARCHITECTURE.md at
             the repo root as review guidelines.
           # The repo's Claude hooks run scripts/ from the PR checkout; keep them off.
+          # The action defaults to auto mode, where a safety check can approve
+          # tools outside the list; default mode denies them.
           claude_args: >-
+            --permission-mode default
             --settings '{"disableAllHooks":true}'
             --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh pr list:*),Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh search:*)"
