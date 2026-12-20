@@ -24,6 +24,7 @@ internal sealed record ReportContext(
     bool Aborted,
     IsolationAudit? Audit,
     FirstTouchScan FirstTouch,
+    IReadOnlyList<string> UnansweredRechecks,
     ColdPhaseOutcome Cold,
     InstrumentationRecovery? Recovery = null,
     BindRecurrence Binds = default,

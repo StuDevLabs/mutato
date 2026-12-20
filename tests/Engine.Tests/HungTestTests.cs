@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 
 namespace Engine.Tests;
 
@@ -7,7 +8,7 @@ namespace Engine.Tests;
 /// has to fire, the worker has to die, and the report has to say it was a hang and name the test.
 /// A hang in the first pass ends the run; a hang in the second loses only the recheck.
 ///
-/// Each case runs on its own copy of its fixture, not under a fixture lock, so the eight cases
+/// Each case runs on its own copy of its fixture, not under a fixture lock, so the cases
 /// don't form one long serial chain.
 /// </summary>
 public class HungTestTests
@@ -36,11 +37,12 @@ public class HungTestTests
                 ["MUTATO_INJECT_SILENCE_MS"] = silenceMs.ToString()
             },
             [
+                .. extra,
                 "--project", Path.Combine(fx, fixture, fixture + ".csproj"),
                 "--test-project", Path.Combine(fx, fixture + ".Tests", fixture + ".Tests.csproj"),
                 "--json", report,
-                "--workers", "2",
-                .. extra
+                "--html", Path.ChangeExtension(report, ".html"),
+                "--workers", "2"
             ]);
         return (r, report, pidFile);
     }
@@ -121,5 +123,40 @@ public class HungTestTests
         await Assert.That(r.Merged).Contains("the second unmutated pass did not complete");
         await Assert.That(Harness.ParseReport(report)).IsNotEmpty();
         await AssertWorkerGone(pidFile, r.Merged);
+
+        var note = UnansweredRecheckNote(report);
+        await Assert.That((bool?)note?["caution"]).IsTrue().Because("the HTML report must warn about the lost recheck");
+    }
+
+    [Test]
+    public async Task The_trust_note_names_only_the_suite_whose_recheck_hung()
+    {
+        // A clean first suite must not hide a later suite's unanswered recheck.
+        var fx = Harness.CopyFixture("TwoSuites", "hung-clean-suite");
+        var (r, report, pidFile) = Run("second-multi", hangOnRun: 2, ShortMs,
+            "--project", Path.Combine(fx, "Lib", "Lib.csproj"),
+            "--test-project", Path.Combine(fx, "Lib.Tests", "Lib.Tests.csproj"));
+
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
+        await AssertWorkerGone(pidFile, r.Merged);
+
+        var first = r.StdOut.IndexOf("1/2 Lib.Tests", StringComparison.Ordinal);
+        var second = r.StdOut.IndexOf("2/2 HungTest.Tests", StringComparison.Ordinal);
+        var hang = r.StdOut.IndexOf("second unmutated pass hung", StringComparison.Ordinal);
+        await Assert.That(first).IsGreaterThan(-1).Because(r.Merged);
+        await Assert.That(second).IsGreaterThan(first).Because(r.Merged);
+        await Assert.That(hang).IsGreaterThan(second).Because(r.Merged);
+
+        var note = UnansweredRecheckNote(report);
+        await Assert.That((bool?)note?["caution"]).IsTrue();
+        var suite = note!["facts"]!.AsArray().Single();
+        await Assert.That((string?)suite![1]).IsEqualTo("HungTest.Tests");
+    }
+
+    private static JsonNode? UnansweredRecheckNote(string report)
+    {
+        var html = File.ReadAllText(Path.ChangeExtension(report, ".html"));
+        return Harness.HtmlPayload(html)["trust"]?.AsArray().SingleOrDefault(n =>
+            (string?)n!["title"] == "Second unmutated pass did not complete");
     }
 }

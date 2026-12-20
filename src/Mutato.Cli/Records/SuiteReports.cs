@@ -76,6 +76,7 @@ internal static class SuiteReports
             times,
             Aborted: aborted, Audit: CombinedAudit(sweeps.Select(s => s.Audit).ToList()),
             FirstTouch: first.Coverage.FirstTouch,
+            UnansweredRechecks: scored.Where(s => s.Coverage.RecheckUnanswered).Select(s => s.Name).ToList(),
             Cold: coldOutcome, Recovery: recovery,
             Binds: scored.Select(s => s.Suite.Pool.Binds).Aggregate((a, b) => new BindRecurrence(a.Workers + b.Workers,
                 b.WorstCount > a.WorstCount ? b.WorstName : a.WorstName, Math.Max(a.WorstCount, b.WorstCount))),

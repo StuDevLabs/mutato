@@ -49,10 +49,7 @@ public class HtmlReportTests
 
         // The payload must survive inline-<script> embedding: no literal "</" outside
         // the shell's own tags, and the JSON must parse after extraction.
-        int start = doc.IndexOf("window.REPORT=", StringComparison.Ordinal) + "window.REPORT=".Length;
-        int end = doc.IndexOf(";</script>", start, StringComparison.Ordinal);
-        await Assert.That(end > start).IsTrue().Because("payload script block not found");
-        var payload = JsonNode.Parse(doc[start..end])!;
+        var payload = Harness.HtmlPayload(doc);
 
         var files = payload["files"]!.AsArray();
         await Assert.That(files.Count > 0).IsTrue().Because("payload has no files");

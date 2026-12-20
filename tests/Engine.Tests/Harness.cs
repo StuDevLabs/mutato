@@ -199,6 +199,18 @@ public static class Harness
         static string Safe(Task<string> t) => t.Wait(5000) ? t.Result : "<stream not drained>";
     }
 
+    public static JsonNode HtmlPayload(string html)
+    {
+        const string marker = "window.REPORT=";
+        var start = html.IndexOf(marker, StringComparison.Ordinal);
+        var end = start < 0 ? -1 : html.IndexOf(";</script>", start, StringComparison.Ordinal);
+        if (end <= start + marker.Length)
+        {
+            throw new InvalidDataException("HTML report payload script block not found");
+        }
+        return JsonNode.Parse(html[(start + marker.Length)..end])!;
+    }
+
     /// <summary>Flatten the Stryker JSON report to one row per mutant. File paths are
     /// reduced to file names (the report keys are absolute).</summary>
     public static List<ReportMutant> ParseReport(string jsonPath)

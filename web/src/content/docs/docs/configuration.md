@@ -574,6 +574,11 @@ the pass again. The run says when it took the answer, and so does the
 trust banner. `--recheck` always runs the pass, and `--no-reuse` takes nothing
 from the history.
 
+If the second pass hangs or its worker dies, mutato continues scoring. The HTML
+report and the survivors page name the affected suites. Without a first-touch
+scan, a mutant in code that runs only once per process may appear to survive
+without a "first touch" mark.
+
 Which mutants a pass finds first-touch only can change between runs of a suite
 that runs its tests in parallel: whichever test fills a cache first decides
 what the second pass sees. So the history also marks each mutant a pass found,
