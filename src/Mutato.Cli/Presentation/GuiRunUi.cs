@@ -209,9 +209,10 @@ internal sealed class GuiRunUi : RunUi
         Warm(lane, m.Id, "start");
     }
 
-    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
+        bool guardKill)
     {
-        inner.WarmFinished(lane, m, status, coopTimeout, hardKill);
+        inner.WarmFinished(lane, m, status, coopTimeout, hardKill, guardKill);
         Warm(lane, m.Id, "done", w =>
         {
             w.WriteString("status", Status(status, inferred: coopTimeout || hardKill));
@@ -482,7 +483,7 @@ internal sealed class GuiRunUi : RunUi
         }
         w.WriteNumber("killed", s.Killed);
         w.WriteNumber("survived", s.Survived);
-        w.WriteNumber("timeout", s.TimeoutCoop + s.TimeoutHard);
+        w.WriteNumber("timeout", s.Timeouts);
         w.WriteNumber("no_coverage", s.NoCoverage);
         w.WriteNumber("compile_error", 0);
         w.WriteNumber("unverified", s.Unverified);

@@ -123,10 +123,33 @@ public class MutantDecisionTests
         await Assert.That(s.HeldKill.KilledBy).IsEqualTo("T.Waits");
         await Assert.That(s.HeldKill.Overrun).IsEqualTo(0);
         await Assert.That(s.Margin).IsEqualTo(7);
+        // Counted when the alone pass reads it, not while held.
+        await Assert.That(s.CountsGuardKill).IsFalse();
         // On one lane it is a verdict, a deadline-ended kill.
         var one = Settle(Reading(guard, contended: false));
         await Assert.That(one.Kind).IsEqualTo(Settled.Scored);
         await Assert.That(one.Verdict.DeadlineEnded).IsTrue();
+    }
+
+    [Test]
+    public async Task A_scored_deadline_kill_is_counted_as_a_guard_kill_not_a_timeout()
+    {
+        var guard = new RunResult(1, 0, 1, Cancelled: false, KilledBy: "T.Waits", GuardKill: true);
+
+        var one = Settle(Reading(guard, contended: false));
+        await Assert.That(one.CountsGuardKill).IsTrue();
+        await Assert.That(one.CountsTimeout).IsFalse();
+        // Never requeued: it changes counts only.
+        await Assert.That(one.Requeue).IsFalse();
+        // Read alone, it is counted as it scores.
+        await Assert.That(Settle(Reading(guard, SweepKind.AloneRescore)).CountsGuardKill).IsTrue();
+        // A failure naming the mutation timeout is one too.
+        var named = Failed with { Detail = $"Mutato.{nameof(MutationTimeoutException)}: stopped" };
+        await Assert.That(Settle(Reading(named, contended: false)).CountsGuardKill).IsTrue();
+        // Not an ordinary kill, a timeout, or a deadline kill sent on to a cold run.
+        await Assert.That(Settle(Reading(Failed)).CountsGuardKill).IsFalse();
+        await Assert.That(Settle(Reading(TimedOut)).CountsGuardKill).IsFalse();
+        await Assert.That(Settle(Reading(guard, fresh: new FreshReads(ToCold: true))).CountsGuardKill).IsFalse();
     }
 
     [Test]

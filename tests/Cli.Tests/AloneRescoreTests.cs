@@ -60,15 +60,19 @@ public class AloneRescoreTests
     {
         // The alone pass sends no live updates, so a held kill counted as a timeout or hard kill would stay
         // on the tile whatever the reading alone decided. Held, it is only finished.
-        await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: true, hardKill: false)).IsEqualTo(
-            (false, false));
-        await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: false, hardKill: true)).IsEqualTo(
-            (false, false));
-        // A timeout that scored Killed counts as one, as before.
-        await Assert.That(RunUi.Tallied(MutantStatus.Killed, coopTimeout: true, hardKill: false)).IsEqualTo(
-            (true, false));
-        await Assert.That(RunUi.Tallied(MutantStatus.Killed, coopTimeout: false, hardKill: true)).IsEqualTo(
-            (false, true));
+        await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: true, hardKill: false, guardKill: false))
+            .IsEqualTo((false, false, false));
+        await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: false, hardKill: true, guardKill: false))
+            .IsEqualTo((false, false, false));
+        await Assert.That(RunUi.Tallied(MutantStatus.Pending, coopTimeout: false, hardKill: false, guardKill: true))
+            .IsEqualTo((false, false, false));
+        // A timeout that scored Killed counts as one, as before, and so does a deadline guard's kill.
+        await Assert.That(RunUi.Tallied(MutantStatus.Killed, coopTimeout: true, hardKill: false, guardKill: false))
+            .IsEqualTo((true, false, false));
+        await Assert.That(RunUi.Tallied(MutantStatus.Killed, coopTimeout: false, hardKill: true, guardKill: false))
+            .IsEqualTo((false, true, false));
+        await Assert.That(RunUi.Tallied(MutantStatus.Killed, coopTimeout: false, hardKill: false, guardKill: true))
+            .IsEqualTo((false, false, true));
     }
 
     [Test]

@@ -190,6 +190,12 @@ internal sealed record Settlement(Settled Kind, Verdict Verdict, string Trace)
         get; init;
     }
 
+    /// <summary>Counted as a deadline guard's kill: a timeout by another name, scored as a failing test.</summary>
+    public bool CountsGuardKill
+    {
+        get; init;
+    }
+
     /// <summary>The timeout is withdrawn and the mutant read again once at the tail of the sweep.</summary>
     public bool Requeue
     {
@@ -324,6 +330,8 @@ internal static class MutantDecision
             Hung = alone && (r.Cancelled || deadlineKill) && !noTestAlone,
             // A fresh read's timeout goes cold; a held one is counted when the alone pass reads it.
             CountsTimeout = r.Cancelled && !w.Fresh.ToCold && !noTestAlone && settled.Kind != Settled.Held,
+            // Only once scored: a held one is counted when the alone pass reads it, or when it is scored as first read.
+            CountsGuardKill = settled is { Kind: Settled.Scored, Verdict.DeadlineEnded: true },
             // Not a fresh read's timeout sent on to a cold run: that run decides it, and a warm rerun as well would
             // race it for the verdict. Nor one read alone, with nothing to move past, nor one held for that read.
             Requeue = !alone && !w.HeldBefore && settled.Kind != Settled.Held

@@ -13,6 +13,10 @@ internal struct WarmRunStats
     /// <summary>Mutants scored by a cooperative timeout, and by a hard kill.</summary>
     public int TimeoutKilled, CrashKilled;
 
+    /// <summary>Mutants scored by a deadline guard's kill: a failing test the guard caused by stopping a wait, so a
+    /// timeout by another name, though not one of <see cref="TimeoutKilled"/>.</summary>
+    public int GuardKilled;
+
     /// <summary>Warm runs that answered, runs hard-killed with no test running (in the suite's set-up or teardown),
     /// and runs hard-killed otherwise. Only the second: every warm run stuck in the suite's set-up or teardown, so its
     /// hard kills say nothing about the mutants, and the run gives no score.</summary>
@@ -57,6 +61,7 @@ internal struct WarmRunStats
         WarmMs = WarmMs + o.WarmMs,
         TimeoutKilled = TimeoutKilled + o.TimeoutKilled,
         CrashKilled = CrashKilled + o.CrashKilled,
+        GuardKilled = GuardKilled + o.GuardKilled,
         RunsAnswered = RunsAnswered + o.RunsAnswered,
         SetupHardKills = SetupHardKills + o.SetupHardKills,
         TestHardKills = TestHardKills + o.TestHardKills,

@@ -117,7 +117,7 @@ internal sealed class RunReporter : IDisposable
                 Survived = s.Survived,
                 NoCoverage = s.NoCoverage,
                 Unverified = s.Unverified,
-                Timeouts = s.TimeoutCoop + s.TimeoutHard,
+                Timeouts = s.Timeouts,
                 Pending = s.Scored - s.Killed - s.Survived - s.NoCoverage - s.Unverified,
                 Score = Math.Round(SummaryRenderer.MeasuredScore(s).Score, 1),
             },
@@ -267,10 +267,11 @@ internal sealed class ReportingRunUi(RunUi inner, RunReporter reporter) : RunUi
 
     public override void WarmStarted(int lane, Mutant m) => inner.WarmStarted(lane, m);
 
-    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
+        bool guardKill)
     {
         reporter.WarmFinished();
-        inner.WarmFinished(lane, m, status, coopTimeout, hardKill);
+        inner.WarmFinished(lane, m, status, coopTimeout, hardKill, guardKill);
     }
 
     public override void WarmRequeued(int lane, Mutant m)

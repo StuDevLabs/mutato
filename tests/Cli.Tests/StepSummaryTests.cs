@@ -62,6 +62,19 @@ public class StepSummaryTests
     }
 
     [Test]
+    public async Task Deadline_guard_kills_count_among_the_kills_by_timeout()
+    {
+        var o = Outcome(
+            (Sourced(1, "src/Calc.cs", 10), MutantStatus.Killed),
+            (Sourced(2, "src/Calc.cs", 11), MutantStatus.Killed),
+            (Sourced(3, "src/Calc.cs", 12), MutantStatus.Killed));
+        var md = StepSummary.Render(o, Summary(o, null) with { TimeoutCoop = 1, TimeoutGuard = 2 }, "Calc.dll", null,
+            Gh, null, SummaryTip.None, StepSummary.MaxBytes)!;
+
+        await Assert.That(md).Contains("**3** killed (3 by timeout)");
+    }
+
+    [Test]
     public async Task A_score_that_clears_a_lone_break_reads_as_a_pass()
     {
         var md = Render(Outcome(

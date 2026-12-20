@@ -36,6 +36,7 @@ internal static class SuiteReports
             run.SetTag("respawns", stats.Runs.Respawns);
             run.SetTag("hard_kills", stats.Runs.CrashKilled);
             run.SetTag("coop_timeouts", stats.Runs.TimeoutKilled);
+            run.SetTag("guard_kills", stats.Runs.GuardKilled);
             run.SetTag("requeues", stats.Runs.Recycles.Requeued);
             run.SetTag("drift_recycles", stats.Runs.Recycles.Drift);
             run.SetTag("burst_recycles", stats.Runs.Recycles.Burst);

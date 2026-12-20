@@ -35,8 +35,13 @@ internal sealed record RunSummary(
     // Warm runs hard-killed with no test running, when every warm run was: no score.
     int SystemicHardKills = 0,
     // Timeout kills held back as no verdict and re-scored alone.
-    AloneRescoreTally Alone = default)
+    AloneRescoreTally Alone = default,
+    // Kills a deadline guard made by stopping a wait: a failing test, but a timeout by another name.
+    int TimeoutGuard = 0)
 {
+    /// <summary>Kills by timeout of any kind: cooperative, hard and a deadline guard's.</summary>
+    public int Timeouts => TimeoutCoop + TimeoutHard + TimeoutGuard;
+
     /// <summary>What the score line says instead of a number when every warm run was hard-killed with no test running.
     /// </summary>
     internal string SystemicNote => SystemicNoteFor(SystemicHardKills);
@@ -318,7 +323,7 @@ internal static class SummaryRenderer
     }
 
     private static string TimeoutNote(RunSummary s) =>
-        s.TimeoutCoop + s.TimeoutHard > 0 ? $" ({s.TimeoutCoop + s.TimeoutHard} by timeout)" : "";
+        s.Timeouts > 0 ? $" ({s.Timeouts} by timeout)" : "";
 
     private static string Share(double v, double total, bool color) =>
         C(color, "dim", total <= 0 ? "" : $"{100.0 * v / total,3:F0}%");

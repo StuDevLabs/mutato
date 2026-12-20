@@ -584,13 +584,14 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
 
     public override void WarmStarted(int lane, Mutant m) => Post(() => SetLane(lane, m));
 
-    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
+        bool guardKill)
     {
         _eta?.WarmFinished(m.Id, lane, Since(_sweepBegan).TotalMilliseconds);
-        var (timeout, hard) = Tallied(status, coopTimeout, hardKill);
+        var (timeout, hard, guard) = Tallied(status, coopTimeout, hardKill, guardKill);
         Post(() =>
         {
-            CountOutcome(status, timeout || hard);
+            CountOutcome(status, timeout || hard || guard);
             SetLane(lane, null);
         });
     }
@@ -755,7 +756,7 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
 
         string Share(double v) => s.TotalS > 0 ? $"{100 * v / s.TotalS:F0}%" : "";
 
-        var timeouts = s.TimeoutCoop + s.TimeoutHard;
+        var timeouts = s.Timeouts;
         var charts = new VStack(
             Mk(Outcome("killed", Kill, s.Killed, timeouts > 0 ? $"{timeouts} by timeout" : "")),
             Mk(Outcome("survived", Surv, s.Survived, "")),

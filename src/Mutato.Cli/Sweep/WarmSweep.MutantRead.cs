@@ -1000,7 +1000,8 @@ internal sealed partial class WarmSweep
 
             if (!sweep.auditPass && unanswered.Kind != Settled.NoTestTwice)
             {
-                sweep.ui.WarmFinished(lane.Number, m, unanswered.Verdict.Status, coopTimeout: false, hardKill: true);
+                sweep.ui.WarmFinished(lane.Number, m, unanswered.Verdict.Status, coopTimeout: false, hardKill: true,
+                    guardKill: false);
             }
 
             return await lane.ReplaceWorkerAsync("hard-kill", midMutant: false)
@@ -1027,6 +1028,11 @@ internal sealed partial class WarmSweep
             if (settlement.CountsTimeout)
             {
                 Interlocked.Increment(ref sweep.Runs.TimeoutKilled);
+            }
+
+            if (settlement.CountsGuardKill)
+            {
+                Interlocked.Increment(ref sweep.Runs.GuardKilled);
             }
 
             var status = settlement.Verdict.Status;
@@ -1076,7 +1082,8 @@ internal sealed partial class WarmSweep
 
             if (!sweep.auditPass)
             {
-                sweep.ui.WarmFinished(lane.Number, m, status, r.Cancelled && !freshReadToCold, hardKill: false);
+                sweep.ui.WarmFinished(lane.Number, m, status, r.Cancelled && !freshReadToCold, hardKill: false,
+                    guardKill: settlement.CountsGuardKill);
             }
 
             // Alone, the read confirmed the kill unless it survived or stayed unscored.
