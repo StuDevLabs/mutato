@@ -20,6 +20,26 @@ public class TrustNotesTests
     }
 
     [Test]
+    public async Task A_missing_recheck_result_alone_does_not_raise_a_warning()
+    {
+        var scan = Scan(recheck: null);
+        await Assert.That(TrustNotes.For(audit: null, scan, unansweredRechecks: [])).IsEmpty();
+    }
+
+    [Test]
+    public async Task Unanswered_rechecks_warn_about_false_survivors_in_the_affected_suites()
+    {
+        var scan = Scan(recheck: null);
+        var note = TrustNotes.For(audit: null, scan, unansweredRechecks: ["Unit.Tests", "Integration.Tests"]).Single();
+
+        await Assert.That(note.Caution).IsTrue();
+        await Assert.That(note.Facts.Single()).IsEqualTo(new TrustFact("Suites", "Unit.Tests, Integration.Tests"));
+        await Assert.That(note.Effect).Contains("first-touch scan");
+        await Assert.That(note.Effect).Contains("false survivor");
+        await Assert.That(note.Text).Contains("Unit.Tests, Integration.Tests");
+    }
+
+    [Test]
     public async Task Non_idempotent_suite_is_called_out()
     {
         // The second unmutated pass failed tests: state accumulates between runs.

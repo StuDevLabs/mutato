@@ -323,7 +323,8 @@ internal static class RunReport
         IReadOnlyList<TrustNote> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Runs.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says.
-            leakSpreads: failing.Count > 1, systemicHardKills: sweep.Runs.SystemicHardKills, alone: sweep.Alone);
+            leakSpreads: failing.Count > 1, systemicHardKills: sweep.Runs.SystemicHardKills, alone: sweep.Alone,
+            unansweredRechecks: ctx.UnansweredRechecks);
     }
 
     /// <summary>The exit code for a run that reached the report. An abort wins over the gate:

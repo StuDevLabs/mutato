@@ -40,7 +40,8 @@ internal static class TrustNotes
     public static List<TrustNote> For(IsolationAudit? audit, FirstTouchScan firstTouch,
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
         BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
-        string? linked = null, bool leakSpreads = false, int systemicHardKills = 0, AloneRescoreTally alone = default)
+        string? linked = null, bool leakSpreads = false, int systemicHardKills = 0, AloneRescoreTally alone = default,
+        IReadOnlyList<string>? unansweredRechecks = null)
     {
         // The mutants the reports mark: the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
@@ -99,6 +100,16 @@ internal static class TrustNotes
             notes.Add(new($"{r.Lost:N0} of {r.Collected:N0} possible mutants dropped",
                 "They were dropped to keep the code compiling, so the score is about the rest.")
             { Facts = facts });
+        }
+
+        if (unansweredRechecks is { Count: > 0 } suites)
+        {
+            notes.Add(new("Second unmutated pass did not complete",
+                "The first-touch scan could not run. A mutant in code that runs only once per process may appear "
+                + "as a false survivor with no \"first touch\" mark.", Caution: true)
+            {
+                Facts = [new(suites.Count == 1 ? "Suite" : "Suites", string.Join(", ", suites))],
+            });
         }
 
         // Like a reused verdict, an answer this run didn't observe.
