@@ -80,7 +80,8 @@ internal static class RunReport
             Unverified: outcome.Unverified,
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
             SystemicHardKills: sweep.Runs.SystemicHardKills,
-            Alone: sweep.Alone);
+            Alone: sweep.Alone,
+            TimeoutGuard: sweep.Runs.GuardKilled);
         ui.Summary(summary);
         if (ctx.Audit is { Clean: false } bad)
         {
@@ -312,7 +313,7 @@ internal static class RunReport
             reporter.WriteResults(RunResults.From(outcome, ctx.KeyCatalog ?? outcome.Catalog,
                 Directory.GetCurrentDirectory(), reportedCoverage ??= ctx.ReportedCoverage(),
                 ctx.Baselines ?? new Dictionary<string, double>(), ctx.Tests ?? ReportTests.None,
-                [.. TrustNotesOf().Select(n => n.Text)], ctx.TargetOf, ctx.TargetFileName, sweep.Runs.TimeoutKilled + sweep.Runs.CrashKilled,
+                [.. TrustNotesOf().Select(n => n.Text)], ctx.TargetOf, ctx.TargetFileName, sweep.Runs.TimeoutKilled + sweep.Runs.CrashKilled + sweep.Runs.GuardKilled,
                 ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
         }
         // Every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.

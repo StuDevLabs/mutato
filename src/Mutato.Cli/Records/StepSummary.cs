@@ -296,7 +296,7 @@ internal static class StepSummary
     private static string Pct(double score) => score.ToString("F1", CultureInfo.InvariantCulture) + "%";
 
     private static string Timeouts(RunSummary s) =>
-        s.TimeoutCoop + s.TimeoutHard is > 0 and var n ? $" ({N(n)} by timeout)" : "";
+        s.Timeouts is > 0 and var n ? $" ({N(n)} by timeout)" : "";
 
     private static string N(int n) => n.ToString("N0", CultureInfo.InvariantCulture);
 

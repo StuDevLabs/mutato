@@ -130,13 +130,16 @@ internal abstract class RunUi : IAsyncDisposable
     public abstract void WarmStarted(int lane, Mutant m);
     /// <param name="status">The verdict the lane just recorded — passed in because the UI reads
     /// the ledger's answer, never the mutant (which carries no verdict state).</param>
-    public abstract void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill);
+    /// <param name="guardKill">Killed by a deadline guard stopping a wait: a timeout by another name.</param>
+    public abstract void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
+        bool guardKill);
 
-    /// <summary>What a finished warm run adds to the live timeout and hard-kill tallies: nothing when it was held for
+    /// <summary>What a finished warm run adds to the live timeout, hard-kill and guard-kill tallies: nothing when it was held for
     /// the alone re-score (<see cref="MutantStatus.Pending"/>), which sends no live updates, so a reading
     /// alone that survives can't leave it on the tile.</summary>
-    internal static (bool Timeout, bool HardKill) Tallied(MutantStatus status, bool coopTimeout, bool hardKill) =>
-        status == MutantStatus.Pending ? (false, false) : (coopTimeout, hardKill);
+    internal static (bool Timeout, bool HardKill, bool GuardKill) Tallied(MutantStatus status, bool coopTimeout,
+        bool hardKill, bool guardKill) =>
+        status == MutantStatus.Pending ? (false, false, false) : (coopTimeout, hardKill, guardKill);
     /// <summary>A timeout verdict is being WITHDRAWN: the lane recycled its worker on a burst of
     /// timeouts across distinct mutants, and this one goes back in the queue to be re-scored once
     /// in a fresh process. Undoes the <see cref="WarmFinished"/> that already counted it,
@@ -177,7 +180,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
     private long _sweepBegan = time.GetTimestamp();
     private CancellationTokenSource? _heartbeat;
     private Task? _heartbeatTask;
-    private int _warmTotal, _done, _coopTimeouts, _hardKills, _respawns;
+    private int _warmTotal, _done, _coopTimeouts, _hardKills, _guardKills, _respawns;
     private int _coldTotal, _coldDone, _coldHardKillMs;
     private volatile bool _warmDone;
     private SweepEta? _eta;
@@ -237,7 +240,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         _coldTotal = coldCount;
         _coldHardKillMs = coldHardKillMs;
         // From zero: a run with several suites sweeps each in turn (ADR 0002), and a heartbeat counts its own.
-        _done = _coopTimeouts = _hardKills = _respawns = _coldDone = 0;
+        _done = _coopTimeouts = _hardKills = _guardKills = _respawns = _coldDone = 0;
         _warmDone = false;
         _coldInFlight.Clear();
         _sweepBegan = time.GetTimestamp();
@@ -261,7 +264,7 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
     }
 
     private string WarmBeat() =>
-        $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({time.GetElapsedTime(_sweepBegan).TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_respawns} respawn)";
+        $"  … {Volatile.Read(ref _done)}/{_warmTotal} mutants  ({time.GetElapsedTime(_sweepBegan).TotalSeconds:F0}s{Left()}, {_coopTimeouts} coop-timeout, {_hardKills} hard-kill, {_guardKills} guard-kill, {_respawns} respawn)";
 
     /// <summary>", ~12m left", ", 4786 queued, ~7m by prediction" while the recent pace doesn't bear the estimate out,
     /// or nothing while there's no rate to read.</summary>
@@ -296,11 +299,12 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
     {
     }
 
-    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill)
+    public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
+        bool guardKill)
     {
         Interlocked.Increment(ref _done);
         _eta?.WarmFinished(m.Id, lane, time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
-        (coopTimeout, hardKill) = Tallied(status, coopTimeout, hardKill);
+        (coopTimeout, hardKill, guardKill) = Tallied(status, coopTimeout, hardKill, guardKill);
         if (coopTimeout)
         {
             Interlocked.Increment(ref _coopTimeouts);
@@ -309,6 +313,11 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         if (hardKill)
         {
             Interlocked.Increment(ref _hardKills);
+        }
+
+        if (guardKill)
+        {
+            Interlocked.Increment(ref _guardKills);
         }
     }
 

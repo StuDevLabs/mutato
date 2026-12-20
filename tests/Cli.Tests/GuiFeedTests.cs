@@ -97,7 +97,8 @@ public class GuiFeedTests
         public override void SweepStarted(int warmCovered, int noCoverage, int coldCount, int coldHardKillMs,
             SweepEta eta) => Calls.Add("sweep");
         public override void WarmStarted(int lane, Mutant m) => Calls.Add($"warm-start {lane} {m.Id}");
-        public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill) =>
+        public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
+            bool guardKill) =>
             Calls.Add($"warm-done {lane} {m.Id} {status}");
         public override void WarmRequeued(int lane, Mutant m) => Calls.Add($"requeue {lane} {m.Id}");
         public override void Respawn(int lane) => Calls.Add($"respawn {lane}");
@@ -352,10 +353,10 @@ public class GuiFeedTests
                 15000,
                 new SweepEta(new Dictionary<int, double> { [1] = 10 }, 1, 100, 1, TimeProvider.System));
             ui.WarmStarted(1, catalog[0]);
-            ui.WarmFinished(1, catalog[0], MutantStatus.Killed, coopTimeout: false, hardKill: false);
+            ui.WarmFinished(1, catalog[0], MutantStatus.Killed, coopTimeout: false, hardKill: false, guardKill: false);
             ui.WarmRequeued(1, catalog[0]);
             ui.WarmStarted(2, catalog[0]);
-            ui.WarmFinished(2, catalog[0], MutantStatus.Killed, coopTimeout: true, hardKill: false);
+            ui.WarmFinished(2, catalog[0], MutantStatus.Killed, coopTimeout: true, hardKill: false, guardKill: false);
             ui.Respawn(2);
             ui.ColdStarted(catalog[2]);
             ui.ColdSuiteStarted(catalog[2]);

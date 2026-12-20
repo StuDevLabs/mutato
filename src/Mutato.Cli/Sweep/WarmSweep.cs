@@ -280,8 +280,11 @@ internal sealed partial class WarmSweep
         }
         else if (k.Inferred)
         {
-            // A cooperative timeout; a deadline guard's kill is a failing test, as the sweep counts it.
             Interlocked.Increment(ref Runs.TimeoutKilled);
+        }
+        else if (k.DeadlineEnded)
+        {
+            Interlocked.Increment(ref Runs.GuardKilled);
         }
     }
 
@@ -295,6 +298,7 @@ internal sealed partial class WarmSweep
         }
         Interlocked.Add(ref Runs.CrashKilled, recheck.Runs.CrashKilled);
         Interlocked.Add(ref Runs.TimeoutKilled, recheck.Runs.TimeoutKilled);
+        Interlocked.Add(ref Runs.GuardKilled, recheck.Runs.GuardKilled);
         Interlocked.Add(ref Runs.RunsAnswered, recheck.Runs.RunsAnswered);
         Interlocked.Add(ref Runs.SetupHardKills, recheck.Runs.SetupHardKills);
         Interlocked.Add(ref Runs.TestHardKills, recheck.Runs.TestHardKills);
