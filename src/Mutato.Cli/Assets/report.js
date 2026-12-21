@@ -199,7 +199,9 @@
       .filter(r => !survOnly || r.c.s)
       .sort((a, b) => b.c.s - a.c.s || b.c.n - a.c.n || (a.f.path < b.f.path ? -1 : 1));
     const nf = new Set(survivors.map(x => x.fi)).size;
-    const hero = total.s === 0 && total.u === 0 && !R.totals.unconfirmed && total.k > 0
+    // The run's count, as in the header: one with no source to list has no row below, but is unconfirmed all the same.
+    const unconfirmed = R.totals.unconfirmed || 0;
+    const hero = total.s === 0 && total.u === 0 && !unconfirmed && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
         ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
@@ -208,8 +210,8 @@
     const uvHero = total.u
       ? `<div class="hero u">${icon("FirstTouch")}<span><b>${total.u} survivor${total.u > 1 ? "s" : ""} not verified</b>: first touch, over the reroute budget. They are left out of the score and the survivors above: on the suites checked by hand most of them were really killed. Scope the run (<code>--filter</code>/<code>--files</code>) to decide them in a fresh process.</span></div>`
       : "";
-    const ucHero = total.q
-      ? `<div class="hero u">${icon("Unconfirmed")}<span><b>${total.q} kill${total.q > 1 ? "s" : ""} not confirmed</b>: read beside other lanes, where a busy machine can end a run, and not read again alone before that pass stopped. They are left out of the score. Scope the run (<code>--filter</code>/<code>--files</code>) with <code>--workers 1</code> to decide them.</span></div>`
+    const ucHero = unconfirmed
+      ? `<div class="hero u">${icon("Unconfirmed")}<span><b>${unconfirmed} kill${unconfirmed > 1 ? "s" : ""} not confirmed</b>: read beside other lanes, where a busy machine can end a run, and not read again alone before that pass stopped. They are left out of the score. Scope the run (<code>--filter</code>/<code>--files</code>) with <code>--workers 1</code> to decide them.</span></div>`
       : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
