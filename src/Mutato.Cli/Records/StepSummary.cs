@@ -91,6 +91,10 @@ internal static class StepSummary
         {
             counts.Add($"{N(s.Unverified)} unverified (not in the score)");
         }
+        if (s.Unconfirmed > 0)
+        {
+            counts.Add($"{N(s.Unconfirmed)} unconfirmed kill{(s.Unconfirmed == 1 ? "" : "s")} (not in the score)");
+        }
         if (outcome.Disabled.Count > 0)
         {
             counts.Add($"{N(outcome.Disabled.Count)} ignored (not in the score)");

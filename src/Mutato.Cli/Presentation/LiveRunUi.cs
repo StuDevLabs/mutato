@@ -744,7 +744,7 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         // Side by side when the charts keep a bar of 8 beside the score; otherwise the charts go under it.
         var stacked = width - 4 - scoreWidth - 3 - 36 < 8;
         int barWidth = stacked ? Math.Clamp(width - 4 - 36, 6, 30) : Math.Clamp(width - 4 - scoreWidth - 3 - 36, 8, 30);
-        double omax = Math.Max(Math.Max(s.Killed, s.Unverified), Math.Max(s.Survived, s.NoCoverage));
+        double omax = SummaryRenderer.OutcomeMax(s);
         double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
 
         // A name past 9 columns takes them from the count's, so the bars still line up.
@@ -769,6 +769,11 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         {
             // Under survived, where the reader looks for it.
             charts.Children.Insert(2, Mk(Outcome("unverified", Gold, s.Unverified, "first touch, not in the score")));
+        }
+        if (s.Unconfirmed > 0)
+        {
+            // Under killed, after the insert above so that one's place holds.
+            charts.Children.Insert(1, Mk(Outcome("unconfirmed", Gold, s.Unconfirmed, "kills, not in the score")));
         }
         if (s.ColdS > 0)
         {

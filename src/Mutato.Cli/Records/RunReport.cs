@@ -78,6 +78,7 @@ internal static class RunReport
             FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
             RecheckSkippedS: ctx.RecheckSkippedS,
             Unverified: outcome.Unverified,
+            Unconfirmed: outcome.Unconfirmed,
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
             SystemicHardKills: sweep.Runs.SystemicHardKills,
             Alone: sweep.Alone,
@@ -275,6 +276,12 @@ internal static class RunReport
                 + "them):");
             ui.Report(MutantPresenter.RenderReport(outcome.UnverifiedSurvivors.ToList(), outcome));
         }
+        if (outcome.Unconfirmed > 0 && htmlPath is null)
+        {
+            ui.Report($"\n  {RunOutcome.UnconfirmedNote(outcome.Unconfirmed)} (not in the score; a scoped run "
+                + "with --workers 1 decides them):");
+            ui.Report(MutantPresenter.RenderReport(outcome.UnconfirmedKills.ToList(), outcome));
+        }
         if (plan.Json is { } jf)
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
@@ -333,7 +340,7 @@ internal static class RunReport
     public static int ExitCode(RunOutcome outcome, bool aborted, int? thresholdBreak) =>
         aborted ? ExitCodes.Aborted
             : ExitCodes.IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak,
-                outcome.Unverified) ? ExitCodes.BelowBreak
+                outcome.LeftOut) ? ExitCodes.BelowBreak
                 : ExitCodes.Completed;
 
     /// <summary>The survivors as annotations on their lines; the HTML report as an artifact of the workflow run, when

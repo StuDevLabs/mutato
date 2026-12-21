@@ -175,13 +175,13 @@ public class AloneRescoreTests
     }
 
     [Test]
-    public async Task Held_kills_not_read_keep_their_kill_only_after_the_streak_stop()
+    public async Task Held_kills_not_read_are_unconfirmed_only_after_the_streak_stop()
     {
-        await Assert.That(AloneRescore.KeepsUnread(stoppedOnHangs: true, aborted: false)).IsTrue();
-        // No worker started for the re-score, or a replacement didn't: nothing confirmed those kills.
-        await Assert.That(AloneRescore.KeepsUnread(stoppedOnHangs: false, aborted: false)).IsFalse();
+        await Assert.That(AloneRescore.LeavesUnconfirmed(stoppedOnHangs: true, aborted: false)).IsTrue();
+        // No worker started for the re-score, or a replacement didn't: the run never got to those kills.
+        await Assert.That(AloneRescore.LeavesUnconfirmed(stoppedOnHangs: false, aborted: false)).IsFalse();
         // Stopped by the user: unscored, as any mutant the run didn't get to.
-        await Assert.That(AloneRescore.KeepsUnread(stoppedOnHangs: true, aborted: true)).IsFalse();
+        await Assert.That(AloneRescore.LeavesUnconfirmed(stoppedOnHangs: true, aborted: true)).IsFalse();
     }
 
     [Test]
@@ -223,7 +223,7 @@ public class AloneRescoreTests
         await Assert.That(sum).IsEqualTo(new AloneRescoreTally(35, 2, 11, 16, 5, 1, 2));
         await Assert.That(a.Outcome).IsEqualTo("11 survived, 15 killed by a failing test, 0 hung again");
         await Assert.That(b.Outcome).Contains("1 left unscored");
-        await Assert.That(b.Outcome).Contains($"2 not re-scored, after {AloneRescore.StreakToStop} in a row");
+        await Assert.That(b.Outcome).Contains($"2 left unconfirmed, after {AloneRescore.StreakToStop} in a row");
 
         // Timeouts and kills beside a spin add up too, and the lead says how many flipped.
         var c = new AloneRescoreTally(4, 0, 3, 0, 1, 0, 0, TimedOut: 3, Spun: 2);
@@ -262,7 +262,7 @@ public class AloneRescoreTests
     [Test]
     public async Task Only_kills_that_ran_again_are_said_to_have()
     {
-        // Seven held, five in a row killed again alone, two kept their first reading.
+        // Seven held, five in a row killed again alone, two left unconfirmed.
         var stopped = new AloneRescoreTally(7, 0, 0, 0, 5, 0, 2);
         await Assert.That(stopped.Read).IsEqualTo(5);
         await Assert.That(stopped.Lead).IsEqualTo("7 kill(s) held, 5 re-scored alone, 0 flipped to survived");
@@ -273,13 +273,12 @@ public class AloneRescoreTests
         await Assert.That(note.Facts.Skip(1)).IsEquivalentTo(new TrustFact[]
         {
             new("Re-run alone", "5: 0 survived, 5 killed again"),
-            new("Kept as killed", $"2, after {AloneRescore.StreakToStop} in a row were killed again"),
+            new("Not confirmed",
+                $"2, left out of the score: the re-runs stopped after {AloneRescore.StreakToStop} in a row were killed again"),
         });
-        // None of those read alone flipped, so the two kept are no more in doubt than the five.
-        await Assert.That(note.Caution).IsFalse();
-        var doubtful = TrustNotes.Alone(new AloneRescoreTally(8, 0, 1, 0, 5, 0, 2));
-        await Assert.That(doubtful.Caution).IsTrue();
-        await Assert.That(doubtful.Effect).Contains("a few of the 2 kept as killed may be survivors too");
+        await Assert.That(note.Effect).Contains("out of the score");
+        // No caution even when a re-run survived: the doubtful ones are already out of the score.
+        await Assert.That(TrustNotes.Alone(new AloneRescoreTally(8, 0, 1, 0, 5, 0, 2)).Caution).IsFalse();
         // All read: the wording stays.
         var all = new AloneRescoreTally(26, 0, 11, 15, 0, 0, 0);
         await Assert.That(all.Lead).IsEqualTo("26 kill(s) re-scored alone, 11 flipped to survived");

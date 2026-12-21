@@ -155,19 +155,10 @@ internal static class Rechecks
         };
         await rescore.RunAsync(1);
         sweep.TakeTimeouts(rescore);
-        // Left once the re-score stopped on a run of real hangs: scored as first read. Not on an abort, nor when no
-        // worker started to read them: nothing confirmed those kills, so they stay unscored, as any mutant the run
-        // didn't get to.
         var untaken = rescore.Untaken.Select(m => m.Id).ToHashSet();
-        var kept = 0;
-        if (AloneRescore.KeepsUnread(rescore.StoppedOnHangs, abort.IsCancellationRequested))
-        {
-            foreach (var h in held.Where(h => untaken.Contains(h.M.Id)))
-            {
-                sweep.ScoreHeld(h, ledger);
-                kept++;
-            }
-        }
+        var unconfirmed = AloneRescore.LeavesUnconfirmed(rescore.StoppedOnHangs, abort.IsCancellationRequested)
+            ? LeaveUnconfirmed(held, untaken, ledger)
+            : 0;
 
         // Read: run alone. Not a mutant taken from the queue whose fresh worker didn't start, which never ran.
         var read = held.Where(h => !untaken.Contains(h.M.Id) && !rescore.AloneNotStarted.ContainsKey(h.M.Id)).ToList();
@@ -180,14 +171,28 @@ internal static class Rechecks
             TestKilled: killed - rescore.Runs.AloneHung - rescore.Runs.AloneCrashed - rescore.Runs.AloneUnderRan,
             HungAgain: rescore.Runs.AloneHung,
             Unscored: status.Count(x => x == MutantStatus.Pending),
-            Kept: kept,
-            NotRead: held.Count - read.Count - kept,
+            Unconfirmed: unconfirmed,
+            NotRead: held.Count - read.Count - unconfirmed,
             Crashed: rescore.Runs.AloneCrashed,
             UnderRan: rescore.Runs.AloneUnderRan,
             TimedOut: timedOut,
             Spun: spun);
         ui.Note(
             $"  alone     : {sweep.AloneTally.Lead} in {plan.Time.GetElapsedTime(began).TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
+    }
+
+    /// <summary>Records the held kills the alone pass stopped before reading (<paramref name="untaken"/>) as unconfirmed,
+    /// and returns how many. They count in none of the sweep's timeout totals, which break down the kills in the score.
+    /// </summary>
+    internal static int LeaveUnconfirmed(IReadOnlyList<HeldKill> held, IReadOnlySet<int> untaken, VerdictLedger ledger)
+    {
+        var left = held.Where(h => untaken.Contains(h.M.Id)).ToList();
+        foreach (var h in left)
+        {
+            ledger.Record(h.M.Id, h.Killed with { Unconfirmed = true });
+        }
+
+        return left.Count;
     }
 
     /// <summary>

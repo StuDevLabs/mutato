@@ -130,10 +130,10 @@ whole point of mutation testing in one method.
 By default, every run also writes a self-contained **`.mutato/reports/mutation-report.html`**
 (gitignored automatically) showing each survivor as an exact source diff. Reports follow the
 standard [Stryker schema](https://stryker-mutator.io/), so `--json` output drops straight into any
-Stryker viewer or dashboard. Mutants Mutato leaves out of its score, unverified first-touch survivors
-and data-table mutants, are `Ignored` there, with a `statusReason` that starts with the verdict they
-had (`unverified: Survived`, `data-coverage: Killed`), so a viewer scores the run as the console
-does. Passing `--no-html` prints survivor diffs to the terminal instead, as
+Stryker viewer or dashboard. Mutants Mutato leaves out of its score, unverified first-touch survivors,
+unconfirmed kills and data-table mutants, are `Ignored` there, with a `statusReason` that starts with
+the verdict they had (`unverified: Survived`, `unconfirmed: Killed`, `data-coverage: Killed`), so a
+viewer scores the run as the console does. Passing `--no-html` prints survivor diffs to the terminal instead, as
 above. Pressing `Ctrl-C` aborts gracefully: in-flight mutants finish and the partial report is
 still written.
 
@@ -440,6 +440,10 @@ Five checks measure warm-lane isolation instead of assuming it away:
   mutant. This catches xUnit's MTP teardown message (`"Waiting 10 seconds for foreground threads to
   exit."`) leaking into the next run's captured console. Stops checking new failures after 40
   consecutive unoverturned checks.
+- **Alone re-score** *(always on)* — A kill by timeout or hard kill beside other lanes may be a busy
+  machine's doing, so it is read again with nothing else running, once the sweep is over. The pass
+  stops after 5 in a row are killed again. Any it didn't reach are reported as unconfirmed kills, out
+  of the score; scope a run to them with `--workers 1` to decide them.
 - **Order audit** *(opt-in: `--audit-percent <percent>`)* — Re-decides a deterministic slice of warm
   mutants in a second pass with different lane assignments and reports any whose verdict changed
   from execution order alone.

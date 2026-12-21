@@ -223,7 +223,7 @@ internal static class TrustNotes
     }
 
     /// <summary>The kills a timeout or forced stop decided, held and read again alone: how they ended, what the
-    /// re-runs found, and how many kept their first reading.</summary>
+    /// re-runs found, and how many were left unconfirmed.</summary>
     internal static TrustNote Alone(AloneRescoreTally t)
     {
         var hard = t.Held - t.TimedOut;
@@ -246,21 +246,22 @@ internal static class TrustNotes
             facts.Add(new("Re-run alone", $"{t.Read}: {t.Survived} survived, {killed} killed again"
                 + (t.Unscored > 0 ? $", {t.Unscored} no verdict (none of their tests ran)" : "")));
         }
-        if (t.Kept > 0)
+        if (t.Unconfirmed > 0)
         {
-            facts.Add(new("Kept as killed", $"{t.Kept}, after {AloneRescore.StreakToStop} in a row were killed again"));
+            facts.Add(new("Not confirmed",
+                $"{t.Unconfirmed}, left out of the score: the re-runs stopped after {AloneRescore.StreakToStop} in a row were killed again"));
         }
         if (t.NotRead > 0)
         {
             facts.Add(new("Not re-run", $"{t.NotRead}, the run stopped or no worker started for them: no verdict"));
         }
-        var doubtful = t.Kept > 0 && t.Survived > 0;
         var title = t.Read == t.Held ? $"{Count(t.Held, "kill")} checked again on their own"
             : $"{Count(t.Held, "kill")} held, {t.Read:N0} checked again on their own";
         return new(title,
             "A busy machine can stop or time out a test run too, so such kills are run again with nothing else running."
-            + (doubtful ? $" Some re-runs survived, so a few of the {t.Kept} kept as killed may be survivors too." : ""),
-            doubtful)
+            + (t.Unconfirmed > 0
+                ? " The ones not run again are out of the score: a few may be survivors."
+                : ""))
         {
             Facts = facts,
         };

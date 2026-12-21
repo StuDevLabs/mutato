@@ -159,6 +159,12 @@ internal sealed record ResultTotals
     {
         get; init;
     }
+    /// <summary>Kills the alone pass stopped before reading again. Not in <see cref="Killed"/> or the score, and listed
+    /// in the untrusted group.</summary>
+    public int Unconfirmed
+    {
+        get; init;
+    }
     /// <summary>Mutants a disable comment took out of the run (ADR 0004): never run, in no other count or the score,
     /// and listed with status <see cref="RunResults.Ignored"/>.</summary>
     public int Ignored
@@ -351,6 +357,7 @@ internal sealed record RunResults
                 Survived = outcome.Survived,
                 NoCoverage = outcome.NoCoverage,
                 Unverified = outcome.Unverified,
+                Unconfirmed = outcome.Unconfirmed,
                 Ignored = ignored,
                 Timeouts = timeouts,
                 Pending = outcome.Pending,
@@ -364,8 +371,8 @@ internal sealed record RunResults
         };
     }
 
-    /// <summary>Why mutato wouldn't stand behind <paramref name="v"/>: a mutant never scored, a verdict inferred from a
-    /// budget rather than watched (a cooperative or hard timeout), one the isolation audit got another verdict for, or
+    /// <summary>Why mutato wouldn't stand behind <paramref name="v"/>: a mutant never scored, a kill left
+    /// unconfirmed, a verdict inferred from a budget rather than watched (a cooperative or hard timeout), one the isolation audit got another verdict for, or
     /// one decided where an earlier mutant could have filled the cache it reads. Null for a verdict it does stand behind.</summary>
     internal static string? TrustNoteOf(
         Verdict v,
@@ -376,15 +383,17 @@ internal sealed record RunResults
             ? aborted
                 ? "never scored: the run was cancelled before it got here"
                 : "never scored: mutato reached no verdict"
-            : v.Status == MutantStatus.Timeout || v.Inferred
-                ? $"timed out rather than failed a test ({v.InferredReason ?? "past its budget"}); a busy machine can cause that"
-                : v.DeadlineEnded
-                    ? "killed when a deadline guard stopped a wait, not by a failing assertion; a busy machine can cause that"
-                    : auditDivergent
-                        ? "the isolation audit re-decided it in another order and got another verdict: treat it as unknown"
-                        : firstTouchLeftWarm
-                            ? RunOutcome.FirstTouchLeftWarmReason
-                            : null;
+            : v.Unconfirmed
+                ? RunOutcome.UnconfirmedReason
+                : v.Status == MutantStatus.Timeout || v.Inferred
+                    ? $"timed out rather than failed a test ({v.InferredReason ?? "past its budget"}); a busy machine can cause that"
+                    : v.DeadlineEnded
+                        ? "killed when a deadline guard stopped a wait, not by a failing assertion; a busy machine can cause that"
+                        : auditDivergent
+                            ? "the isolation audit re-decided it in another order and got another verdict: treat it as unknown"
+                            : firstTouchLeftWarm
+                                ? RunOutcome.FirstTouchLeftWarmReason
+                                : null;
 
     /// <summary>A short hash of source lines, for telling later whether they are the same.</summary>
     internal static string LinesHash(string lines) => ShortHash.Of(lines, 16);

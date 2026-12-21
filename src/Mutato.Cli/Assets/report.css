@@ -45,7 +45,7 @@
 .Killed, .Timeout { --ic: var(--ic-check) }
 .Survived { --ic: var(--ic-warn) }
 .NoCoverage { --ic: var(--ic-circle) }
-.Unverified, .ic.FirstTouch { --ic: var(--ic-warn) }
+.Unverified, .Unconfirmed, .ic.FirstTouch { --ic: var(--ic-warn) }
 .Pending, .Data, .Ignored { --ic: var(--ic-dot) }
 * { box-sizing: border-box }
 html, body { height: 100% }
@@ -222,7 +222,7 @@ h2 { margin: 0; font: 650 18px var(--mono) }
   color: var(--survived);
 }
 
-/* Survivors not verified, shown apart from the ones that count. */
+/* Survivors not verified and kills not confirmed, shown apart from the ones that count. */
 .hero.u {
   border-color: color-mix(in srgb, var(--suspect) 35%, var(--line));
   background: color-mix(in srgb, var(--suspect) 6%, var(--panel));
@@ -295,7 +295,7 @@ td .meter i { transition: none }
   border-bottom-width: 2px; border-color: var(--survived);
   background: color-mix(in srgb, var(--survived) 14%, transparent);
 }
-.mut.Unverified {
+.mut.Unverified, .mut.Unconfirmed {
   border-bottom: 2px dashed var(--suspect);
   background: color-mix(in srgb, var(--suspect) 10%, transparent);
 }
@@ -345,7 +345,7 @@ td .meter i { transition: none }
 .mrow button.Killed .ic, .mrow button.Timeout .ic { color: var(--killed) }
 .mrow button.Survived .ic { color: var(--survived) }
 .mrow button.NoCoverage .ic { color: var(--nocov) }
-.mrow button.Unverified .ic { color: var(--suspect) }
+.mrow button.Unverified .ic, .mrow button.Unconfirmed .ic { color: var(--suspect) }
 .mrow button.Pending .ic, .mrow button.Data .ic, .mrow button.Ignored .ic { color: var(--pending) }
 /* No margin-left:auto here — .mrow is width:fit-content, so an auto margin has
    no free space to eat and instead forces the button onto a second row. */
@@ -365,7 +365,7 @@ td .meter i { transition: none }
 .badge.Killed, .badge.Timeout { background: #103524; color: var(--killed) }
 .badge.Survived { background: #421520; color: var(--survived) }
 .badge.NoCoverage { background: #232b38; color: var(--nocov) }
-.badge.Unverified { background: color-mix(in srgb, var(--suspect) 16%, transparent); color: var(--suspect) }
+.badge.Unverified, .badge.Unconfirmed { background: color-mix(in srgb, var(--suspect) 16%, transparent); color: var(--suspect) }
 .badge.Pending { background: #1b2230; color: var(--pending) }
 .badge.Data, .badge.Ignored { background: #171d28; color: var(--data) }
 /* A qualifier beside the status badge, not a status of its own. */

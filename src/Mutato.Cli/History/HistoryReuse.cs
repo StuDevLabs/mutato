@@ -256,6 +256,12 @@ internal static class HistoryReuse
             var before = history.File.Entries.GetValueOrDefault(key);
 
             var v = outcome.Of(m);
+            if (v.Unconfirmed)
+            {
+                // Nothing says it isn't a busy machine's kill, so a later run reads it rather than building on it.
+                continue;
+            }
+
             var (route, covering) = RunHistory.ObservedAs(routeOf.GetValueOrDefault(m.Id), coveringOf(m),
                 wentCold.Contains(m.Id), coldCoveringOf(m));
             HistoryEntry now;

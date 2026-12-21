@@ -263,7 +263,7 @@ internal static class RunQueries
         {
             Survived => "covering tests ran and all passed with the mutant active: a gap a test could close",
             Untrusted =>
-                "mutato reached no verdict it stands behind (never scored, timed out, or order-dependent): don't write tests for these",
+                "mutato reached no verdict it stands behind (never scored, timed out, not confirmed, or order-dependent): don't write tests for these",
             Ignored => "a disable comment took it out of the run, so it never ran and isn't in the score: leave these alone",
             _ => "no test runs this code at all",
         };
@@ -482,12 +482,13 @@ internal static class RunQueries
     {
         var t = page.Totals;
         yield return $"run {page.RunId} ({page.Phase}{(page.Aborted ? ", cancelled: partial results" : "")}): "
-            + (ExitCodes.UnverifiedOnly(t.Killed, t.Survived, t.NoCoverage, t.Unverified)
-                ? RunOutcome.NoVerifiedScore(t.Unverified)
+            + (ExitCodes.LeftOutOnly(t.Killed, t.Survived, t.NoCoverage, t.Unverified + t.Unconfirmed)
+                ? RunOutcome.NoVerifiedScore(t.Unverified, t.Unconfirmed)
                 : $"score {t.Score:0.#}%")
             + $" — {t.Killed} killed, {t.Survived} survived, {t.NoCoverage} with no "
             + $"coverage{(t.Pending > 0 ? $", {t.Pending} never scored" : "")}"
             + (t.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(t.Unverified)}, listed as untrusted" : "")
+            + (t.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedNote(t.Unconfirmed)}, listed as untrusted" : "")
             + (t.Ignored > 0 ? $"; {t.Ignored} ignored by disable comments, not in the score" : "");
         foreach (var note in page.Trust)
         {

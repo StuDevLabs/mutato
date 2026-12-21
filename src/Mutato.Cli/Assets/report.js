@@ -8,9 +8,10 @@
   const R = window.REPORT;
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const KILLED = s => s === "Killed" || s === "Timeout";
-  const cls = m => m.ignored != null ? "Ignored" : m.data ? "Data"
+  const cls = m => m.ignored != null ? "Ignored" : m.data ? "Data" : m.unconfirmed ? "Unconfirmed"
     : m.firstTouch && m.status === "Survived" ? "Unverified" : m.status;
   const label = m => m.ignored != null ? "ignored" : m.data ? "data" : m.status === "NoCoverage" ? "no cover"
+    : m.unconfirmed ? "unconfirmed"
     : m.firstTouch && m.status === "Survived" ? "unverified" : m.status.toLowerCase();
   // Icons are CSS masks keyed off a status class (see .ic in report.css) — text
   // glyphs like "⚠" get emoji-substituted by the platform font at random sizes.
@@ -41,13 +42,19 @@
     + "survivors: on the suites checked by hand most of them were really killed. Scope the run (--filter/--files) "
     + "to decide them in a fresh process.";
 
+  // A kill the alone pass stopped before reading again: out of the score and the kills, counted on its own.
+  const UC_TITLE = "kills not confirmed: read beside other lanes, where a busy machine can end a run, and not read "
+    + "again alone before that pass stopped. Left out of the score. Scope the run (--filter/--files) with --workers 1 "
+    + "to decide them.";
+
   function counts(ms) {
-    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, u = 0, i = 0;
+    let k = 0, s = 0, n = 0, p = 0, d = 0, f = 0, u = 0, i = 0, q = 0;
     for (const m of ms) {
       if (m.firstTouch && !m.data) f++;
       // Taken out by a disable comment: never run, in no count but its own.
       if (m.ignored != null) i++;
       else if (m.data) d++;
+      else if (m.unconfirmed) q++;
       else if (KILLED(m.status)) k++;
       else if (UNVERIFIED(m)) u++;
       else if (m.status === "Survived") s++;
@@ -55,7 +62,7 @@
       else p++;
     }
     const denom = k + s + n;
-    return { k, s, n, p, d, f, u, i, score: denom ? 100 * k / denom : 0 };
+    return { k, s, n, p, d, f, u, i, q, score: denom ? 100 * k / denom : 0 };
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
@@ -91,22 +98,23 @@
     ? `<span style="color:var(--${{ good: "killed", warn: "suspect", bad: "survived" }[scoreCls(c.score)]})">${scoreTxt(c, dp)}</span>`
     : scoreTxt(c, dp);
   const meter = (c, h, anim) => {
-    const t = Math.max(c.k + c.s + c.u + c.n + c.p, 1);
+    const t = Math.max(c.k + c.q + c.s + c.u + c.n + c.p, 1);
     const seg = (w, k) => {
       const pct = `${(100 * w / t).toFixed(2)}%`;
       return anim ? `<i class="${k}" style="width:0" data-w="${pct}"></i>` : `<i class="${k}" style="width:${pct}"></i>`;
     };
-    return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.s, "ms")}${seg(c.u, "mu")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
+    return `<div class="meter"${h ? ` style="height:${h}px"` : ""}>${seg(c.k, "mk")}${seg(c.q, "mu")}${seg(c.s, "ms")}${seg(c.u, "mu")}${seg(c.n, "mn")}${seg(c.p, "mp")}</div>`;
   };
 
   function headerScore() {
     // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
     // which the per-file counts don't.
-    const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage, u: R.totals.unverified || 0 };
+    const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage, u: R.totals.unverified || 0, q: R.totals.unconfirmed || 0 };
     const all = R.noScore ? 0 : t.k + t.s + t.n;
     const allPct = all ? 100 * t.k / all : 0;
     const uv = t.u ? `<div class="allscore uv" title="${esc(UV_TITLE)}"><b>${t.u}</b> unverified survivor${t.u > 1 ? "s" : ""} left out</div>` : "";
-    return `<div class="score${all ? " " + scoreCls(allPct) : R.noScore ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + uv;
+    const uc = t.q ? `<div class="allscore uv" title="${esc(UC_TITLE)}"><b>${t.q}</b> unconfirmed kill${t.q > 1 ? "s" : ""} left out</div>` : "";
+    return `<div class="score${all ? " " + scoreCls(allPct) : R.noScore ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + uv + uc;
   }
 
   // ── skeleton ──
@@ -118,6 +126,7 @@
         <div id="totmeter">${meter(total, 0, true)}</div>
         <div class="chips">
           <span class="chip k"><b>${total.k}</b> killed</span>
+          ${total.q ? `<span class="chip u" title="${esc(UC_TITLE)}"><b>${total.q}</b> unconfirmed</span>` : ""}
           <span class="chip s"><b>${total.s}</b> survived</span>
           ${total.u ? `<span class="chip u" title="${esc(UV_TITLE)}"><b>${total.u}</b> unverified</span>` : ""}
           <span class="chip n"><b>${total.n}</b> no cover</span>
@@ -190,7 +199,7 @@
       .filter(r => !survOnly || r.c.s)
       .sort((a, b) => b.c.s - a.c.s || b.c.n - a.c.n || (a.f.path < b.f.path ? -1 : 1));
     const nf = new Set(survivors.map(x => x.fi)).size;
-    const hero = total.s === 0 && total.u === 0 && total.k > 0
+    const hero = total.s === 0 && total.u === 0 && total.q === 0 && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
       : total.s > 0
         ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
@@ -199,15 +208,18 @@
     const uvHero = total.u
       ? `<div class="hero u">${icon("FirstTouch")}<span><b>${total.u} survivor${total.u > 1 ? "s" : ""} not verified</b>: first touch, over the reroute budget. They are left out of the score and the survivors above: on the suites checked by hand most of them were really killed. Scope the run (<code>--filter</code>/<code>--files</code>) to decide them in a fresh process.</span></div>`
       : "";
+    const ucHero = total.q
+      ? `<div class="hero u">${icon("Unconfirmed")}<span><b>${total.q} kill${total.q > 1 ? "s" : ""} not confirmed</b>: read beside other lanes, where a busy machine can end a run, and not read again alone before that pass stopped. They are left out of the score. Scope the run (<code>--filter</code>/<code>--files</code>) with <code>--workers 1</code> to decide them.</span></div>`
+      : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
-      ${hero}${uvHero}
-      <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th><th class="r">Survived</th>${total.u ? `<th class="r" title="${esc(UV_TITLE)}">Unverified</th>` : ""}<th class="r">No cover</th><th class="r">Mutants</th></tr>
+      ${hero}${uvHero}${ucHero}
+      <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th>${total.q ? `<th class="r" title="${esc(UC_TITLE)}">Unconfirmed</th>` : ""}<th class="r">Survived</th>${total.u ? `<th class="r" title="${esc(UV_TITLE)}">Unverified</th>` : ""}<th class="r">No cover</th><th class="r">Mutants</th></tr>
       ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">
         <td><span class="fp">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</span></td>
         <td>${meter(c, 5)}</td>
         <td class="r">${gradedScore(c)}</td>
-        <td class="r">${c.k}</td><td class="r${c.s ? " s" : ""}">${c.s}</td>${total.u ? `<td class="r${c.u ? " u" : ""}">${c.u}</td>` : ""}
+        <td class="r">${c.k}</td>${total.q ? `<td class="r${c.q ? " u" : ""}">${c.q}</td>` : ""}<td class="r${c.s ? " s" : ""}">${c.s}</td>${total.u ? `<td class="r${c.u ? " u" : ""}">${c.u}</td>` : ""}
         <td class="r">${c.n}</td><td class="r">${f.mutants.length}</td></tr>`).join("")}
       </table></div>`;
   }
@@ -273,6 +285,7 @@
         <span class="stat">
           ${gradedScore(c)}
           <span class="k Killed">${icon()}${c.k}</span>
+          ${c.q ? `<span class="u" title="${esc(UC_TITLE)}">${icon("Unconfirmed")}${c.q} unconfirmed</span>` : ""}
           ${c.s ? `<span class="s Survived">${icon()}${c.s}</span>` : ""}
           ${c.u ? `<span class="u" title="${esc(UV_TITLE)}">${icon("FirstTouch")}${c.u} unverified</span>` : ""}
           ${c.n ? `<span class="NoCoverage">${icon()}${c.n}</span>` : ""}</span>
