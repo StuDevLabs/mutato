@@ -78,9 +78,13 @@ internal static class TrustNotes
                 Facts =
                 [
                     new("Reused", $"{ru.Survivors:N0} survived, {ru.Kills:N0} killed, {ru.Hangs:N0} hung"),
-                    new("Spot-checked", ru.Rechecked == 0 ? "none run again this time"
+                    new("Spot-checked", ru.Rechecked == 0
+                        ? ru.Undecided == 0
+                            ? "none run again this time"
+                            : $"{ru.Undecided:N0} run again: no verdict to compare"
                         : $"{ru.Rechecked:N0} run again: "
-                        + (ru.Disagreed == 0 ? "all agreed" : $"{ru.Disagreed:N0} disagreed (no longer reused)")),
+                        + (ru.Disagreed == 0 ? "all agreed" : $"{ru.Disagreed:N0} disagreed (no longer reused)")
+                        + (ru.Undecided == 0 ? "" : $"; {ru.Undecided:N0} more had no verdict to compare")),
                 ],
                 Fix = "Run without `--reuse` to score them all afresh.",
             });
@@ -249,7 +253,7 @@ internal static class TrustNotes
         if (t.Unconfirmed > 0)
         {
             facts.Add(new("Not confirmed",
-                $"{t.Unconfirmed}, left out of the score: the re-runs stopped after {AloneRescore.StreakToStop} in a row were killed again"));
+                $"{t.Unconfirmed}: the re-runs stopped after {AloneRescore.StreakToStop} in a row were killed again"));
         }
         if (t.NotRead > 0)
         {
@@ -260,7 +264,7 @@ internal static class TrustNotes
         return new(title,
             "A busy machine can stop or time out a test run too, so such kills are run again with nothing else running."
             + (t.Unconfirmed > 0
-                ? " The ones not run again are out of the score: a few may be survivors."
+                ? " A few of the ones not run again may be survivors, so they are out of the score unless another suite killed them."
                 : ""))
         {
             Facts = facts,

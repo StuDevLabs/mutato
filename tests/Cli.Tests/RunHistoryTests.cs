@@ -864,6 +864,10 @@ public class RunHistoryTests
         // A run whose reused keys were all off their re-run turn claims no agreement.
         var noRecheck = TrustNotes.For(null, scan, reuse: new ReuseSummary(1, 0, 0, 0, 0)).Single();
         await Assert.That(noRecheck.Facts).Contains(new TrustFact("Spot-checked", "none run again this time"));
+        // One run again that came to no verdict is not called agreement either.
+        var undecided = TrustNotes.For(null, scan, reuse: new ReuseSummary(1, 0, 0, 0, 0, Undecided: 2)).Single();
+        await Assert.That(undecided.Facts)
+            .Contains(new TrustFact("Spot-checked", "2 run again: no verdict to compare"));
     }
 }
 

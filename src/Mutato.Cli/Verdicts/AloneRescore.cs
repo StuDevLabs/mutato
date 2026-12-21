@@ -139,7 +139,7 @@ internal readonly record struct AloneRescoreTally(int Held, int NoTest, int Surv
         + (Unscored > 0 ? $", {Unscored} left unscored (no test of theirs ran alone either)" : "")
         + (NotRead > 0 ? $"; {NotRead} not read alone (the run stopped, or no worker started), left unscored" : "")
         + (Unconfirmed > 0
-            ? $"; {Unconfirmed} left unconfirmed, after {AloneRescore.StreakToStop} in a row were killed again alone, out of the score"
+            ? $"; {Unconfirmed} left unconfirmed, after {AloneRescore.StreakToStop} in a row were killed again alone"
             + (Spun > 0 ? " (none of them beside a spin)" : "")
             : "");
 

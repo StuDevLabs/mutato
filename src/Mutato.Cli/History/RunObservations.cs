@@ -32,12 +32,16 @@ internal static class RunObservations
         {
             // A survivor reused by one suite is reused by every suite that runs it: counted once.
             var rechecked = reuses.SelectMany(r => r.Rechecked).DistinctBy(kv => kv.Key).ToList();
-            // A kill left unconfirmed disagrees with nothing: it is no reading to hold the history to.
-            var disagreed = rechecked.Count(kv => outcome.Verdicts.GetValueOrDefault(kv.Key) is
+            // One with no verdict, or a kill left unconfirmed, neither agrees nor disagrees with the history.
+            var compared = rechecked
+                .Where(kv => outcome.Verdicts.GetValueOrDefault(kv.Key) is
                 {
-                    Unconfirmed: false, Status: not MutantStatus.Pending and var s
-                }
-                && (s == MutantStatus.Survived) != (kv.Value == HistoryVerdict.Survived));
+                    Unconfirmed: false, Status: not MutantStatus.Pending
+                })
+                .ToList();
+            var undecided = rechecked.Count - compared.Count;
+            var disagreed = compared.Count(kv =>
+                (outcome.Verdicts[kv.Key].Status == MutantStatus.Survived) != (kv.Value == HistoryVerdict.Survived));
             var reused = reuses.SelectMany(r => r.Reused).ToHashSet();
             reuseSummary = several
                 ? new ReuseSummary(
@@ -46,15 +50,20 @@ internal static class RunObservations
                         id => outcome.Verdicts.GetValueOrDefault(id) is { Status: MutantStatus.Killed, Inferred: false }),
                     reused.Count(
                         id => outcome.Verdicts.GetValueOrDefault(id) is { Status: MutantStatus.Killed, Inferred: true }),
-                    rechecked.Count,
-                    disagreed)
-                : new ReuseSummary(reuses[0].Survivors, reuses[0].Kills, reuses[0].Hangs, rechecked.Count, disagreed);
+                    compared.Count,
+                    disagreed,
+                    undecided)
+                : new ReuseSummary(
+                    reuses[0].Survivors,
+                    reuses[0].Kills,
+                    reuses[0].Hangs,
+                    compared.Count,
+                    disagreed,
+                    undecided);
             if (rechecked.Count > 0)
             {
                 ui.Note($"  history   : re-checked {rechecked.Count} reusable verdict(s) this run: "
-                    + (disagreed == 0
-                        ? "all agreed with the history"
-                        : $"{disagreed} disagreed, and won't be reused again"));
+                    + reuseSummary.RecheckOutcome);
             }
             run?.SetTag("reuse_rechecked", rechecked.Count);
             run?.SetTag("reuse_disagreed", disagreed);

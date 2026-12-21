@@ -152,6 +152,16 @@ public class UnconfirmedKillTests : IDisposable
     }
 
     [Test]
+    public async Task The_console_listing_tags_it_unconfirmed()
+    {
+        var (o, _) = StoppedRun();
+        var listing = MutantPresenter.RenderReport(o.UnconfirmedKills.ToList(), o);
+
+        await Assert.That(listing).Contains("[unconfirmed kill]");
+        await Assert.That(listing).DoesNotContain("[killed]");
+    }
+
+    [Test]
     public async Task The_run_history_keeps_nothing_of_it()
     {
         var (o, catalog) = StoppedRun();
@@ -167,6 +177,26 @@ public class UnconfirmedKillTests : IDisposable
 
         // Six would otherwise be a hang a later run could reuse.
         await Assert.That(observed.Keys.Order()).IsEquivalentTo([1UL, 2UL, 3UL, 4UL, 5UL, 8UL]);
+
+        // An earlier flip outlives it: forgetting one would let a later run reuse an unsteady verdict.
+        var source = new HistorySource("c", "e", "h", 1);
+        var before = new RunHistory().Next(new Dictionary<ulong, HistoryEntry>
+        {
+            [6] = new(HistoryVerdict.Survived, Flips: 1),
+        }, source, 20_000);
+        var next = before.Next(observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), source, 20_001);
+        await Assert.That(next.Entries[6]).IsEqualTo(before.Entries[6]);
+    }
+
+    [Test]
+    public async Task A_recheck_left_unconfirmed_is_not_said_to_agree()
+    {
+        await Assert.That(new ReuseSummary(9, 0, 0, 3, 0).RecheckOutcome).IsEqualTo("all agreed with the history");
+        await Assert.That(new ReuseSummary(9, 0, 0, 2, 0, Undecided: 1).RecheckOutcome)
+            .IsEqualTo("2 agreed with the history; 1 reached no verdict to compare");
+        await Assert.That(new ReuseSummary(9, 0, 0, 0, 0, Undecided: 1).RecheckOutcome)
+            .IsEqualTo("none reached a verdict to compare");
+        await Assert.That(new ReuseSummary(9, 0, 0, 2, 1, Undecided: 1).RecheckOutcome).DoesNotContain("agreed with");
     }
 
     [Test]

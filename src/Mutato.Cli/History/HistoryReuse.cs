@@ -258,7 +258,8 @@ internal static class HistoryReuse
             var v = outcome.Of(m);
             if (v.Unconfirmed)
             {
-                // Nothing says it isn't a busy machine's kill, so a later run reads it rather than building on it.
+                // No reading either way: what earlier runs confirmed still stands, its flips included, and a mutant they
+                // never read stays unread.
                 continue;
             }
 

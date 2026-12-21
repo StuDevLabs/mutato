@@ -274,7 +274,7 @@ public class AloneRescoreTests
         {
             new("Re-run alone", "5: 0 survived, 5 killed again"),
             new("Not confirmed",
-                $"2, left out of the score: the re-runs stopped after {AloneRescore.StreakToStop} in a row were killed again"),
+                $"2: the re-runs stopped after {AloneRescore.StreakToStop} in a row were killed again"),
         });
         await Assert.That(note.Effect).Contains("out of the score");
         // No caution even when a re-run survived: the doubtful ones are already out of the score.
