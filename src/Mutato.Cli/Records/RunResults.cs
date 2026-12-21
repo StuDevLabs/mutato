@@ -100,7 +100,7 @@ internal sealed record ResultMutant
     {
         get; init;
     }
-    /// <summary><see cref="RunResults.Status"/>.</summary>
+    /// <summary><see cref="RunResults.Status"/>, or <see cref="RunResults.Ignored"/> for a mutant never run.</summary>
     public required string Status
     {
         get; init;
@@ -159,6 +159,12 @@ internal sealed record ResultTotals
     {
         get; init;
     }
+    /// <summary>Mutants a disable comment took out of the run (ADR 0004): never run, in no other count or the score,
+    /// and listed with status <see cref="RunResults.Ignored"/>.</summary>
+    public int Ignored
+    {
+        get; init;
+    }
     public int Timeouts
     {
         get; init;
@@ -191,6 +197,10 @@ internal sealed record RunResults
     public const string FileName = "results.json";
     public const int MaxText = 2000;
     public const int MaxTestsPerMutant = 100;
+
+    /// <summary>The status of a mutant taken out of the run before it started (<see cref="RunOutcome.Disabled"/>):
+    /// its <see cref="ResultMutant.Reason"/> says what took it out.</summary>
+    public const string Ignored = "ignored";
 
     public required ResultTotals Totals
     {
@@ -270,16 +280,15 @@ internal sealed record RunResults
 
         var sources = new SourceLines();
         var mutants = new List<ResultMutant>();
-        foreach (var m in outcome.Catalog)
+
+        ResultMutant? Listed(Mutant m, string[] covering)
         {
             if (m.IsData || m.Source is not { } s || !handles.TryGetValue(m.Id, out var handle))
             {
-                continue;
+                return null;
             }
 
-            var verdict = outcome.Of(m);
-            var covering = coveredBy.GetValueOrDefault(m.Id)?.Where(u => u != CoverageMap.Sentinel).ToArray() ?? [];
-            mutants.Add(new ResultMutant
+            return new ResultMutant
             {
                 Handle = handle,
                 File = Relative(repoDir, s.File),
@@ -297,15 +306,41 @@ internal sealed record RunResults
                 Replacement = m.Replacement is { } r ? Cap(r) : null,
                 Member = MemberSelector.Display(m.Owner) ?? m.DeclaringType,
                 Signature = MemberSelector.Signature(m.Owner),
+                Status = Ignored,
+                Tests = covering.Take(MaxTestsPerMutant).Select(IndexOf).ToList(),
+                TestCount = covering.Length,
+                Target = targetOf?.Invoke(m),
+            };
+        }
+
+        foreach (var m in outcome.Catalog)
+        {
+            var covering = coveredBy.GetValueOrDefault(m.Id)?.Where(u => u != CoverageMap.Sentinel).ToArray() ?? [];
+            if (Listed(m, covering) is not { } listed)
+            {
+                continue;
+            }
+
+            var verdict = outcome.Of(m);
+            mutants.Add(listed with
+            {
                 Status = Status(verdict.Status),
                 Reason = verdict.Reason ?? verdict.InferredReason,
                 TrustNote = TrustNoteOf(verdict, outcome.FirstTouchLeftWarm.Contains(m.Id), aborted,
                     auditDivergent.Contains(m.Id)),
                 KilledBy = verdict.KilledBy is { } k ? IndexOf(k) : null,
-                Tests = covering.Take(MaxTestsPerMutant).Select(IndexOf).ToList(),
-                TestCount = covering.Length,
-                Target = targetOf?.Invoke(m),
             });
+        }
+
+        // Never run, so no verdict and no tests: listed for what took them out, as the HTML report lists them.
+        var ignored = 0;
+        foreach (var m in outcome.Disabled)
+        {
+            if (Listed(m, []) is { } listed)
+            {
+                mutants.Add(listed with { Reason = m.Disabled });
+                ignored++;
+            }
         }
 
         return new RunResults
@@ -316,6 +351,7 @@ internal sealed record RunResults
                 Survived = outcome.Survived,
                 NoCoverage = outcome.NoCoverage,
                 Unverified = outcome.Unverified,
+                Ignored = ignored,
                 Timeouts = timeouts,
                 Pending = outcome.Pending,
                 Score = Math.Round(outcome.Score, 1),

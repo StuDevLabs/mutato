@@ -589,6 +589,7 @@ internal static class DetachedRun
               + $" ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
               + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
               + (c.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(c.Unverified)}" : "")
+              + (c.Ignored > 0 ? $"; {c.Ignored} ignored by disable comments" : "")
             : null;
         return exitCode switch
         {

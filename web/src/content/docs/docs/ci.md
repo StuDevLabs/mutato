@@ -135,6 +135,9 @@ the page a workflow run opens on. It has:
   the run took;
 - the surviving mutants, each linked to its line in the commit the job checked
   out, with the code before and after the change;
+- the mutants disable comments took out of the run, counted beside the others
+  and listed with each comment's reason, so a gated run shows what it left out
+  of the score;
 - a score for each file, lowest first, and for each target in a run with
   several.
 

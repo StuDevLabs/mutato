@@ -665,10 +665,10 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
     public static readonly McpTool ListSurvivors = new()
     {
         Name = "list_survivors",
-        Description = "A finished run's survivors, a page at a time, in three groups: survived (a gap a test could "
-            + "close), untrusted (never scored or timed out: don't write tests for these) and noCoverage (no test runs "
-            + "the code). Each entry has a handle that stays the same across runs, file:line, operator, the change, "
-            + "its member (and, for C#, the member's signature, which names one overload), both as start_run's filter "
+        Description = "A finished run's survivors, a page at a time, in four groups: survived (a gap a test could "
+            + "close), untrusted (never scored or timed out: don't write tests for these), noCoverage (no test runs "
+            + "the code) and ignored (a disable comment took it out of the run: leave these alone). Each entry has a "
+            + "handle that stays the same across runs, file:line, operator, the change, its member (and, for C#, the member's signature, which names one overload), both as start_run's filter "
             + "takes them, and the covering tests. Totals and the score come first.",
         InputSchema = new InputSchema
         {

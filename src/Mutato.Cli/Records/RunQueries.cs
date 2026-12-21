@@ -155,6 +155,11 @@ internal sealed record SurvivorItem
     {
         get; init;
     }
+    /// <summary>What took the mutant out of the run, in the ignored group.</summary>
+    public string? Reason
+    {
+        get; init;
+    }
 }
 
 internal sealed record SurvivorGroup
@@ -250,14 +255,16 @@ internal static class RunQueries
         public const string Survived = "survived";
         public const string Untrusted = "untrusted";
         public const string NoCoverage = "noCoverage";
+        public const string Ignored = RunResults.Ignored;
 
-        public static readonly string[] All = [Survived, Untrusted, NoCoverage];
+        public static readonly string[] All = [Survived, Untrusted, NoCoverage, Ignored];
 
         public static string Meaning(string group) => group switch
         {
             Survived => "covering tests ran and all passed with the mutant active: a gap a test could close",
             Untrusted =>
                 "mutato reached no verdict it stands behind (never scored, timed out, or order-dependent): don't write tests for these",
+            Ignored => "a disable comment took it out of the run, so it never ran and isn't in the score: leave these alone",
             _ => "no test runs this code at all",
         };
     }
@@ -439,7 +446,8 @@ internal static class RunQueries
         m.TrustNote is not null ? Groups.Untrusted
             : m.Status == "survived" ? Groups.Survived
                 : m.Status == "noCoverage" ? Groups.NoCoverage
-                    : null;
+                    : m.Status == RunResults.Ignored ? Groups.Ignored
+                        : null;
 
     private static SurvivorItem Item(ResultMutant m, RunResults results, string group) => new()
     {
@@ -456,6 +464,7 @@ internal static class RunQueries
         TestCount = m.TestCount,
         Status = group == Groups.Untrusted ? m.Status : null,
         TrustNote = m.TrustNote,
+        Reason = group == Groups.Ignored ? m.Reason : null,
     };
 
     /// <summary>The change on one line: "x &gt; 0 → x &gt;= 0", each side's whitespace folded and capped.</summary>
@@ -478,7 +487,8 @@ internal static class RunQueries
                 : $"score {t.Score:0.#}%")
             + $" — {t.Killed} killed, {t.Survived} survived, {t.NoCoverage} with no "
             + $"coverage{(t.Pending > 0 ? $", {t.Pending} never scored" : "")}"
-            + (t.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(t.Unverified)}, listed as untrusted" : "");
+            + (t.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(t.Unverified)}, listed as untrusted" : "")
+            + (t.Ignored > 0 ? $"; {t.Ignored} ignored by disable comments, not in the score" : "");
         foreach (var note in page.Trust)
         {
             yield return $"  ! {note}";
@@ -515,6 +525,10 @@ internal static class RunQueries
                 if (i.TrustNote is { } note)
                 {
                     yield return $"      {i.Status}: {note}";
+                }
+                if (i.Reason is { } reason)
+                {
+                    yield return $"      ignored: {reason}";
                 }
             }
             if (g.Offset + g.Items.Count < g.Total)

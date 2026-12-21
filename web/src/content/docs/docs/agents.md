@@ -25,7 +25,7 @@ On Windows, where `dnx` is a `.cmd` shim, start it through `cmd`:
 | `describe_setup` | What a run would use (targets, test projects, config), and any run in progress. Nothing is built. | `mutato setup --json` |
 | `start_run` | Starts a detached run and returns its id. Scope: `since`, `files` (globs, each optionally with a line range: `src/Parser.cs:120-180`), `filter`, or `scope: "all"`; with none, the working tree's changes against the default branch. With `files` or `filter` (its own or the config's) it waits up to 50 s for the build to check each entry, and returns one that names nothing as its error, with the nearest names; after a longer build, `run_status` reports the miss. `excludeFiles` leaves files out without changing the scope. | `mutato run --detach` |
 | `run_status` | Phase, progress, time left, and the outcome in words. `waitSeconds` (up to 50) waits for the run to end. | `mutato status --wait` |
-| `list_survivors` | The survivors, a page at a time, in three groups. | `mutato survivors --json` |
+| `list_survivors` | The survivors, a page at a time, in four groups. | `mutato survivors --json` |
 | `get_mutant` | One mutant in full: the diff with context, the verdict and why, the covering tests with their baselines. | `mutato mutant <handle> --json` |
 | `recheck` | After new tests, looks at the given handles again in a run over their files; its status gives each one's verdict before and now. | `mutato recheck <handle>...` |
 | `cancel_run` | Stops a run; the partial results stay readable. | `mutato cancel` |
@@ -90,7 +90,7 @@ mutato survivors --files "Parser*.cs" --json
 mutato setup                   # what a run here would use; nothing is built
 ```
 
-`survivors` lists the run's mutants in three groups, a page at a time (10 per
+`survivors` lists the run's mutants in four groups, a page at a time (10 per
 group by default, 100 at most):
 
 - **survived**: covering tests ran and all passed with the mutant active. These are
@@ -99,6 +99,8 @@ group by default, 100 at most):
   timed out instead of failing a test, and some were decided where an earlier
   mutant could have filled a cache first. Don't write tests for these.
 - **noCoverage**: mutants no test runs at all.
+- **ignored**: mutants a disable comment took out of the run, each with the
+  comment's reason. They never ran and aren't in the score; leave them alone.
 
 Each entry gives the mutant's **handle**, `file:line`, operator, the change on one
 line (`qty > 10 → qty >= 10`), the containing member, and the names of the

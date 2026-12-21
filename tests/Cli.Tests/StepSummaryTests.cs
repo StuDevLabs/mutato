@@ -18,9 +18,10 @@ public class StepSummaryTests
         Repository: "acme/calc", RunId: "42", Sha: "abc123", Workspace: Workspace);
 
     private static Mutant Sourced(int id, string file, int line, string span = "a + b", string replacement = "a - b",
-        string op = "Arithmetic") => new()
+        string op = "Arithmetic", string? disabled = null) => new()
     {
         Id = id,
+        Disabled = disabled,
         DeclaringType = "Calc",
         MethodName = "Add",
         Operator = op,
@@ -116,6 +117,27 @@ public class StepSummaryTests
             .ReplaceLineEndings());
         await Assert.That(md).Contains(
             "| [src/Calc.cs:12](https://github.com/acme/calc/blob/abc123/src/Calc.cs#L12) | <code>x &gt; 0</code> → <code>x &gt;= 0</code> | Relational |");
+    }
+
+    [Test]
+    public async Task Mutants_a_disable_comment_took_out_are_counted_and_listed_with_their_reason()
+    {
+        // A gated CI run shows what it left out of the score.
+        var o = Outcome((Sourced(1, "src/Calc.cs", 10), MutantStatus.Killed)) with
+        {
+            Disabled = [Sourced(2, "src/Calc.cs", 12, "x > 0", "x >= 0", "Relational", disabled: "a | b")],
+        };
+
+        var md = Render(o);
+
+        await Assert.That(md).Contains(
+            "**1** mutants in **1m 12s**: **1** killed · **0** survived · **0** no coverage · 1 ignored (not in the score)");
+        await Assert.That(md).StartsWith("### 🟢 Mutato: 100.0%");
+        await Assert.That(md).Contains(
+            "<details>\n<summary>1 ignored mutant: taken out by disable comments</summary>"
+                .ReplaceLineEndings());
+        await Assert.That(md).Contains(
+            "| [src/Calc.cs:12](https://github.com/acme/calc/blob/abc123/src/Calc.cs#L12) | <code>x &gt; 0</code> → <code>x &gt;= 0</code> | a &#124; b |");
     }
 
     [Test]
