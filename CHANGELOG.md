@@ -4,6 +4,43 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.9 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **MSTest and TUnit: class and assembly set-up is credited and budgeted properly.** These hosts run
+  `[ClassInitialize]`/`[AssemblyInitialize]` and `[Before(Class)]`/`[Before(Assembly)]` inside the
+  first test that needs them. Their code was credited to that one test, so a mutant in set-up came
+  back Survived; it now counts for every test of the class (or the whole suite) and is killed. A
+  slow set-up also ran on that test's clock and tripped the overstay watchdog, so passing mutants
+  scored Killed; the time the set-up takes in the coverage pass is now added to the budgets of the
+  tests that may carry it. NUnit and xUnit are unchanged. (#1069, #1066, #995)
+- **C#: `x?.M();` is removed like `x.M();`.** Statement removal now reads a `?.` chain through to
+  the call it ends in, with the same refusals and carve-outs (logging and `Dispose` stay). This
+  adds default mutants where such statements are reached. (#1071, #1050)
+- **New opt-in operator: `--null-handling`** (or `"operators": ["null-handling"]`). Mutates
+  `a ?? b` to `a` and to `b`, `x?.M()` to `x.M()`, `x?[i]` to `x[i]` and `x ??= y` to `x = y`,
+  skipping operands that nullable flow analysis proves non-null. C# only. About half of its
+  covered mutants survive on the measured libraries, so it stays off by default. (#1070, #413)
+- **Wildcard `ProjectReference`s are followed.** `*`, `**`, `?`, `;` lists and `Exclude` are
+  expanded the way MSBuild does, so a target referenced by a glob is found. (#1076, #1072)
+- **A target that rebuilds itself no longer stops the run.** When a later suite's build recompiles
+  a target with the same framework and mutant catalog, earlier suites are given the latest build
+  and the run says so, instead of refusing with "loads another build of ...". (#1076, #1073)
+- **Mutants a disable comment took out are listed.** `results.json`, `mutato survivors`, MCP
+  `list_survivors`/`run_status` and the GitHub job summary list them as `ignored` with the
+  comment's reason, outside the score. (#1083, #1033)
+- **Deadline-guard kills count as timeouts** in the progress line, the summary's
+  `(N by timeout)`, the step summary and the trace (`guard_kills`). Counts only; verdicts are
+  unchanged. (#1082, #1036)
+- **The report warns when a suite's second unmutated pass doesn't finish.** The HTML report,
+  `results.json`, `survivors` and MCP name the suites whose first-touch check didn't run, so an
+  unmarked survivor there isn't read as a test gap. Thanks to @davidjbclark. (#1081, #698)
+- **Every run prints the chosen host,** and `mutato setup` accepts `--plain`. Thanks to
+  @davidjbclark. (#1077, #1038)
+
 ## 0.9.8 (2026-12)
 
 ```bash
