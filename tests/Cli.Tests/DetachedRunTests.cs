@@ -531,6 +531,35 @@ public class DetachedRunTests
 
     // NotInParallel: a reporter is the process's one RunReporter.Current.
     [Test, NotInParallel("run-reporter")]
+    public async Task The_outcome_counts_the_mutants_a_disable_comment_took_out()
+    {
+        var runDir = RunStore.Create(dir, "20261101-000000-0000");
+        RunStore.Write(runDir, Status("20261101-000000-0000", RunPhase.Starting), time);
+        using (var reporter = RunReporter.Start(runDir, time))
+        {
+            reporter.Summary(new RunSummary(Scored: 2, Killed: 1, TimeoutCoop: 0, TimeoutHard: 0, Survived: 1,
+                NoCoverage: 0, Score: 50, ThresholdBreak: null, ThresholdHigh: null, Workers: 1, Respawns: 0,
+                WarmCovered: 2, MsPerMutant: 10, Cold: 0, BuildS: 1, CoverageS: 1, WarmS: 1, ColdS: 0, TotalS: 3,
+                HardUnguarded: 0, HardGuarded: 0, DataKilled: 0, DataDenom: 0, AuditS: 0, AuditSampled: 0,
+                AuditDiverged: 0, AuditFlaky: 0, SuiteIdempotent: true, FirstTouchFound: 0, FirstTouchRerouted: 0,
+                CandidatesCollected: 0, CandidatesKept: 0, CandidateFilesReverted: 0, HtmlPath: null));
+            // The summary never sees them: the results bring the count.
+            reporter.WriteResults(new RunResults
+            {
+                Totals = new ResultTotals { Killed = 1, Survived = 1, Ignored = 2, Score = 50 },
+            });
+        }
+
+        DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false, time);
+
+        var status = RunStore.Read(runDir)!;
+        await Assert.That(status.Totals!.Ignored).IsEqualTo(2);
+        await Assert.That(status.Outcome).IsEqualTo(
+            "completed: score 50% (1 killed, 1 survived, 0 with no coverage); 2 ignored by disable comments");
+    }
+
+    // NotInParallel: a reporter is the process's one RunReporter.Current.
+    [Test, NotInParallel("run-reporter")]
     public async Task A_suites_name_shows_only_with_its_own_sweeps_counts()
     {
         var runDir = RunStore.Create(dir, "20261101-000000-0000");

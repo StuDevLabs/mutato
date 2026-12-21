@@ -32,9 +32,10 @@ public class SurvivorsQueryTests
         """;
 
     static Mutant M(int id, string file, int line, string op, string method, string original, string replacement,
-        string lineText) => new()
+        string lineText, string? disabled = null) => new()
     {
         Id = id,
+        Disabled = disabled,
         DeclaringType = "Calc",
         MethodName = method,
         Owner = method == "Add" ? "M:Calc.Add(System.Int32,System.Int32)" : null,
@@ -290,6 +291,42 @@ public class SurvivorsQueryTests
         // A C# survivor's signature, to scope a rerun to its overload.
         await Assert.That(RunQueries.Describe(page!)).Contains(
             "      signature: M:Calc.Add(System.Int32,System.Int32)");
+    }
+
+    [Test]
+    public async Task Mutants_a_disable_comment_took_out_are_listed_and_counted_as_ignored_outside_the_score()
+    {
+        var file = Source(Calc);
+        var catalog = Catalog(file);
+        var big = catalog[2].Source!;
+        var disabled = M(3, file, big.StartLine, "Comparison", "Big", "x > 10", "x <= 10", big.LineText,
+            "comment: equivalent here");
+        var ledger = new VerdictLedger();
+        ledger.Record(1, MutantStatus.Survived);
+        ledger.Record(2, MutantStatus.Killed);
+        var outcome = ledger.Snapshot(catalog[..2]) with { Disabled = [disabled] };
+        var results = RunResults.From(outcome, catalog, dir, new Dictionary<int, string[]>(),
+            new Dictionary<string, double>(), ReportTests.None, [], null, "Calc.dll", 0, aborted: false);
+
+        await Assert.That(results.Totals.Ignored).IsEqualTo(1);
+        await Assert.That(results.Totals.Score).IsEqualTo(50);
+        var ignored = results.Mutants.Single(m => m.Status == RunResults.Ignored);
+        // Its handle is the one it has in a run that tests it.
+        await Assert.That(ignored.Handle).IsEqualTo(MutantHandles.For(catalog, dir, _ => "Calc.dll")[3]);
+        await Assert.That(ignored.Reason).IsEqualTo("comment: equivalent here");
+        await Assert.That(ignored.TrustNote).IsNull();
+        await Assert.That(RunQueries.GroupOf(ignored)).IsEqualTo(RunQueries.Groups.Ignored);
+
+        FinishedRun(results);
+        var (page, error) = RunQueries.Survivors(dir, null, TimeProvider.System);
+        await Assert.That(error).IsNull();
+        var group = page!.Groups.Single(g => g.Name == RunQueries.Groups.Ignored);
+        await Assert.That(group.Total).IsEqualTo(1);
+        await Assert.That(group.Items.Single().Reason).IsEqualTo("comment: equivalent here");
+        await Assert.That(page.Groups.Single(g => g.Name == RunQueries.Groups.Survived).Total).IsEqualTo(1);
+        var text = RunQueries.Describe(page).ToList();
+        await Assert.That(text.First()).Contains("; 1 ignored by disable comments, not in the score");
+        await Assert.That(text).Contains("      ignored: comment: equivalent here");
     }
 
     [Test]

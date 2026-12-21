@@ -184,6 +184,12 @@ internal sealed class RunReporter : IDisposable
     /// that can't be written must not change the run's exit code.</summary>
     public void WriteResults(RunResults results)
     {
+        // The summary that set the status totals never saw the mutants a disable comment took out: the results did.
+        if (results.Totals.Ignored > 0)
+        {
+            Update(st => st.Totals is { } t ? st with { Totals = t with { Ignored = results.Totals.Ignored } } : st,
+                force: true);
+        }
         try
         {
             results.Write(runDir);

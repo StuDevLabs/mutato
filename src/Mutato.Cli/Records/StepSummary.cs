@@ -19,7 +19,8 @@ internal enum SummaryTip
 
 /// <summary>
 /// The run's section of a GitHub Actions job summary, in GitHub-flavoured Markdown: the score as the console grades
-/// it, the verdict counts, then the surviving mutants with links to their lines and a score per file, both folded.
+/// it, the verdict counts, then the surviving mutants with links to their lines, the ignored ones with their reasons,
+/// and a score per file, all folded.
 /// GitHub refuses a step's summary over 1 MiB, so a section that would push the file past it drops its tables, then
 /// everything but the headline. The same section is the summary published to a pull request's Artifacts tab.
 /// </summary>
@@ -90,6 +91,10 @@ internal static class StepSummary
         {
             counts.Add($"{N(s.Unverified)} unverified (not in the score)");
         }
+        if (outcome.Disabled.Count > 0)
+        {
+            counts.Add($"{N(outcome.Disabled.Count)} ignored (not in the score)");
+        }
         md.Append($"**{N(outcome.Scored)}** mutants in **{Duration(s.TotalS)}**: {string.Join(" · ", counts)}")
             .AppendLine();
         if (s.Aborted)
@@ -114,6 +119,7 @@ internal static class StepSummary
                 AppendTargets(md, outcome, targetOf, scored: s.SystemicHardKills == 0);
             }
             AppendSurvivors(md, outcome, gh, detail == Detail.Full ? SurvivorRows : FewSurvivorRows, reportUrl);
+            AppendIgnored(md, outcome, gh, detail == Detail.Full ? SurvivorRows : FewSurvivorRows, reportUrl);
             if (detail == Detail.Full)
             {
                 AppendFiles(md, outcome, gh, scored: s.SystemicHardKills == 0);
@@ -182,6 +188,45 @@ internal static class StepSummary
             var report = reportUrl is null ? "the HTML report" : $"[the report]({reportUrl})";
             md.AppendLine()
                 .Append($"…and {N(survivors.Count - rows)} more in {report}.")
+                .AppendLine();
+        }
+        md.AppendLine()
+            .AppendLine("</details>");
+    }
+
+    /// <summary>The mutants disable comments took out of the run, folded: a gated run shows what it left out of the
+    /// score, and why.</summary>
+    private static void AppendIgnored(StringBuilder md, RunOutcome outcome, GitHubActionsRun gh, int rows,
+        string? reportUrl)
+    {
+        var ignored = outcome.Disabled
+            .OrderBy(m => m.Source?.File ?? m.DeclaringType, StringComparer.Ordinal)
+            .ThenBy(m => m.Source?.StartLine ?? 0)
+            .ThenBy(m => m.Id)
+            .ToList();
+        if (ignored.Count == 0)
+        {
+            return;
+        }
+
+        md.AppendLine()
+            .AppendLine("<details>")
+            .Append(
+                $"<summary>{N(ignored.Count)} ignored mutant{(ignored.Count == 1 ? "" : "s")}: taken out by disable comments</summary>")
+            .AppendLine()
+            .AppendLine()
+            .AppendLine("| Where | Change | Reason |")
+            .AppendLine("| --- | --- | --- |");
+        foreach (var m in ignored.Take(rows))
+        {
+            md.Append($"| {Where(m, gh)} | {Change(m)} | {Cell(m.Disabled ?? "")} |")
+                .AppendLine();
+        }
+        if (ignored.Count > rows)
+        {
+            var report = reportUrl is null ? "the HTML report" : $"[the report]({reportUrl})";
+            md.AppendLine()
+                .Append($"…and {N(ignored.Count - rows)} more in {report}.")
                 .AppendLine();
         }
         md.AppendLine()
