@@ -185,12 +185,13 @@ first-touch read can all change a verdict after its `warm done`.
 
 ```json
 {"ev":"summary","ms":90100,"score":81.4,"killed":442,"survived":96,"timeout":22,"no_coverage":44,"compile_error":0,
- "pending":0,"unverified":0,"aborted":false,"total_s":90.1,"html":".mutato/reports/mutation-report.html"}
+ "pending":0,"unverified":0,"unconfirmed":0,"aborted":false,"total_s":90.1,"html":".mutato/reports/mutation-report.html"}
 ```
 
 - `score` is a percentage, or `null` when nothing was scored.
 - `killed` counts timeouts in, as the score does. `timeout` is that part of it.
 - `unverified` counts mutants whose verdict the run couldn't verify, which the score leaves out.
+  `unconfirmed` counts kills read beside other lanes and not read again alone, which it leaves out too.
   `aborted` is true when the run was cut short.
 - `total_s` is the run's wall time, and `html` the report's path, if one was written.
 

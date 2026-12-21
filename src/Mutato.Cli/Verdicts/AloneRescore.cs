@@ -29,20 +29,21 @@ namespace Mutato.Cli.Verdicts;
 /// <para>
 /// A suite of genuine hangs would pay a run alone for each, so the re-score goes most doubtful first
 /// (no test started, then the least margin over its tests' own time) and stops once <see cref="StreakToStop"/> in a row
-/// confirm their kill alone (<see cref="AloneStreak"/>). The rest keep the kill they were read with, and are counted.
+/// confirm their kill alone (<see cref="AloneStreak"/>). The rest are left unconfirmed (<see cref="Verdict.Unconfirmed"/>): reported as killed,
+/// counted, and out of the score, since some of them are a busy machine's doing and nothing says which.
 /// </para>
 /// </summary>
 internal static class AloneRescore
 {
-    /// <summary>Held kills in a row that are killed again alone before the re-score stops: the suite's kills are real,
-    /// and those left, each with more margin than the last, keep their reading.</summary>
+    /// <summary>Held kills in a row that are killed again alone before the re-score stops: most of the suite's kills are
+    /// real, and reading the rest would cost more than it finds.</summary>
     public const int StreakToStop = 5;
 
     /// <summary>What came of a requeued timeout's second reading, for the notes that count requeues: kept, or
     /// held for a reading alone (<see cref="HoldsTimeout"/>).</summary>
     public const string AfterRequeue = "any that timed out again kept its Killed on that second reading, unless other "
         + "lanes ran beside it and a test of its own had started: then a reading alone decided it, or, if the alone pass "
-        + "stopped on a run of confirmed kills before reading it, it kept that Killed, and if the run ended before the "
+        + "stopped on a run of confirmed kills before reading it, it is left unconfirmed, and if the run ended before the "
         + "alone pass read it (cancelled, or no worker to read it on), it stays unscored";
 
     /// <summary>Whether a warm hard kill is held for a reading alone. <paramref name="started"/>: a test of the run
@@ -94,12 +95,12 @@ internal static class AloneRescore
     public static bool IsHang(int? exitCode) => exitCode is not { } code
         || code == WorkerExit.Overstay || HardKill.KilledFromOutside(code);
 
-    /// <summary>Whether held kills the re-score never read keep the kill they were first read with: only once
-    /// <see cref="StreakToStop"/> in a row were killed again alone, which says the suite's kills are real. Not when the
-    /// re-score had no worker to run them in, nor on an abort: nothing confirmed those kills, so they stay unscored.
+    /// <summary>Whether held kills the re-score never read are reported as unconfirmed kills: only once
+    /// <see cref="StreakToStop"/> in a row were killed again alone. Not when the re-score had no worker to run them in,
+    /// nor on an abort: the run didn't get to those, so they stay unscored.
     /// Held kills beside another lane's spin are read whatever the streak, so they are never among them.
     /// </summary>
-    public static bool KeepsUnread(bool stoppedOnHangs, bool aborted) => stoppedOnHangs && !aborted;
+    public static bool LeavesUnconfirmed(bool stoppedOnHangs, bool aborted) => stoppedOnHangs && !aborted;
 
     /// <summary>The order held kills are read alone in: beside another lane's spin first, then no test started,
     /// then the least <paramref name="margin"/> (how many times its tests' own time the limit that ended it allowed, 0
@@ -114,20 +115,20 @@ internal static class AloneRescore
 /// <paramref name="NoTest"/> of those with no test of their own started; <paramref name="Spun"/> of all of them while
 /// another lane's worker spun the CPU (<see cref="SpinWatch"/>). Read alone: <paramref name="Survived"/> (flipped),
 /// <paramref name="TestKilled"/> (a test failed), <paramref name="HungAgain"/> (hard-killed, timed out or ended by a
-/// deadline guard again), <paramref name="Unscored"/> (no test of theirs ran there either). <paramref name="Kept"/>:
-/// not read alone, once <see cref="AloneRescore.StreakToStop"/> in a row were killed again, so scored as first read.
+/// deadline guard again), <paramref name="Unscored"/> (no test of theirs ran there either). <paramref name="Unconfirmed"/>:
+/// not read alone, once <see cref="AloneRescore.StreakToStop"/> in a row were killed again, so left out of the score.
 /// <paramref name="NotRead"/>: not read alone because the run stopped or no worker started for them, so left unscored.
 /// Killed alone otherwise: <paramref name="Crashed"/> (the worker crashed on its own), <paramref name="UnderRan"/> (some
 /// of its tests didn't run, the conservative kill).</summary>
 internal readonly record struct AloneRescoreTally(int Held, int NoTest, int Survived, int TestKilled, int HungAgain,
-    int Unscored, int Kept, int NotRead = 0, int Crashed = 0, int UnderRan = 0, int TimedOut = 0, int Spun = 0)
+    int Unscored, int Unconfirmed, int NotRead = 0, int Crashed = 0, int UnderRan = 0, int TimedOut = 0, int Spun = 0)
 {
     public AloneRescoreTally Plus(AloneRescoreTally o) => new(Held + o.Held, NoTest + o.NoTest, Survived + o.Survived,
-        TestKilled + o.TestKilled, HungAgain + o.HungAgain, Unscored + o.Unscored, Kept + o.Kept, NotRead + o.NotRead,
+        TestKilled + o.TestKilled, HungAgain + o.HungAgain, Unscored + o.Unscored, Unconfirmed + o.Unconfirmed, NotRead + o.NotRead,
         Crashed + o.Crashed, UnderRan + o.UnderRan, TimedOut + o.TimedOut, Spun + o.Spun);
 
     /// <summary>The held kills that ran again alone.</summary>
-    public int Read => Held - Kept - NotRead;
+    public int Read => Held - Unconfirmed - NotRead;
 
     private bool AllRead => Read == Held;
 
@@ -137,8 +138,8 @@ internal readonly record struct AloneRescoreTally(int Held, int NoTest, int Surv
         + (UnderRan > 0 ? $", {UnderRan} killed as some of its tests didn't run" : "")
         + (Unscored > 0 ? $", {Unscored} left unscored (no test of theirs ran alone either)" : "")
         + (NotRead > 0 ? $"; {NotRead} not read alone (the run stopped, or no worker started), left unscored" : "")
-        + (Kept > 0
-            ? $"; {Kept} not re-scored, after {AloneRescore.StreakToStop} in a row were killed again alone, kept their kill"
+        + (Unconfirmed > 0
+            ? $"; {Unconfirmed} left unconfirmed, after {AloneRescore.StreakToStop} in a row were killed again alone"
             + (Spun > 0 ? " (none of them beside a spin)" : "")
             : "");
 

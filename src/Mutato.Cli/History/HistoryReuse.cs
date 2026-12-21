@@ -256,6 +256,13 @@ internal static class HistoryReuse
             var before = history.File.Entries.GetValueOrDefault(key);
 
             var v = outcome.Of(m);
+            if (v.Unconfirmed)
+            {
+                // No reading either way: what earlier runs confirmed still stands, its flips included, and a mutant they
+                // never read stays unread.
+                continue;
+            }
+
             var (route, covering) = RunHistory.ObservedAs(routeOf.GetValueOrDefault(m.Id), coveringOf(m),
                 wentCold.Contains(m.Id), coldCoveringOf(m));
             HistoryEntry now;

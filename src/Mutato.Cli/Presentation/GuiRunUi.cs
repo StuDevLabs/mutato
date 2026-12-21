@@ -487,7 +487,8 @@ internal sealed class GuiRunUi : RunUi
         w.WriteNumber("no_coverage", s.NoCoverage);
         w.WriteNumber("compile_error", 0);
         w.WriteNumber("unverified", s.Unverified);
-        w.WriteNumber("pending", Math.Max(0, s.Scored - s.Killed - s.Survived - s.NoCoverage - s.Unverified));
+        w.WriteNumber("unconfirmed", s.Unconfirmed);
+        w.WriteNumber("pending", Math.Max(0, s.Scored - s.Killed - s.Survived - s.NoCoverage - s.LeftOut));
         w.WriteBoolean("aborted", s.Aborted);
         w.WriteNumber("total_s", Math.Round(s.TotalS, 1));
         if (s.HtmlPath is { } html)

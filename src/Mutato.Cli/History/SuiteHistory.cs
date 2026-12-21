@@ -299,9 +299,9 @@ internal sealed class SuiteHistory(Suite suite)
             var status = outcome.StatusOf(m);
             if (SuiteVerdicts.IsKill(status))
             {
-                // The first suite to kill it is the only one: no later suite ran it.
+                // The first suite whose kill stands is the only one: no later suite ran it.
                 var k = Enumerable.Range(0, suites.Count).FirstOrDefault(
-                    i => suites[i].Suite.Considers(m) && SuiteVerdicts.IsKill(suites[i].Suite.Ledger.StatusOf(m.Id)), -1);
+                    i => suites[i].Suite.Considers(m) && SuiteVerdicts.IsStandingKill(suites[i].Suite.Ledger[m.Id]), -1);
                 if (k < 0 || !observed[k].TryGetValue(key, out var kill))
                 {
                     continue;

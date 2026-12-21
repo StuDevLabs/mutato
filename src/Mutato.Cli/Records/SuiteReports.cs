@@ -133,6 +133,7 @@ internal static class SuiteReports
             ui.Report($"  target    {targets[k].TargetFileName.PadRight(width)}  {o.Scored} mutants · {o.Killed} killed · "
                 + $"{o.Survived} survived · {o.NoCoverage} no-cover"
                 + (o.Unverified > 0 ? $" · {o.Unverified} unverified" : "")
+                + (o.Unconfirmed > 0 ? $" · {o.Unconfirmed} unconfirmed" : "")
                 + (o.Pending > 0 ? $" · {o.Pending} pending" : "")
                 // A run that gives no score gives none per target either.
                 + (scored && o.Killed + o.Survived + o.NoCoverage > 0 ? $" · {o.Score:F1}%" : ""));
@@ -159,11 +160,15 @@ internal static class SuiteReports
                 continue;
             }
 
-            int killed = 0, survived = 0, pending = 0;
+            int killed = 0, survived = 0, unconfirmed = 0, pending = 0;
             foreach (var m in catalog.Where(m => !m.IsData && s.Suite.Considers(m) && s.Coverage.Runs.Contains(m.Id)))
             {
-                switch (s.Suite.Ledger.StatusOf(m.Id))
+                var verdict = s.Suite.Ledger[m.Id];
+                switch (verdict.Status)
                 {
+                    case MutantStatus.Killed when verdict.Unconfirmed:
+                        unconfirmed++;
+                        break;
                     case MutantStatus.Killed or MutantStatus.Timeout:
                         killed++;
                         break;
@@ -175,7 +180,8 @@ internal static class SuiteReports
                         break;
                 }
             }
-            ui.Report(head + $"{killed + survived + pending} mutants decided · {killed} killed · {survived} not killed here"
+            ui.Report(head + $"{killed + survived + unconfirmed + pending} mutants decided · {killed} killed · {survived} not killed here"
+                + (unconfirmed > 0 ? $" · {unconfirmed} unconfirmed" : "")
                 + (pending > 0 ? $" · {pending} pending" : "")
                 + $" · {(s.CoverWall + sweep.SweepWall).TotalSeconds:F1}s");
         }

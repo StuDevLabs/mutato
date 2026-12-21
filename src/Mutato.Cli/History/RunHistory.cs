@@ -92,10 +92,25 @@ internal sealed record HistoryEntry(
 }
 
 /// <summary>What reuse did in one run, for the summary and the trust banner: verdicts taken from the history,
-/// and the re-checked slice with how many of it disagreed.</summary>
-internal sealed record ReuseSummary(int Survivors, int Kills, int Hangs, int Rechecked, int Disagreed)
+/// and the re-checked slice with how many of it disagreed. <paramref name="Undecided"/> were re-checked too but ended
+/// with no verdict to compare, so they are in neither count.</summary>
+internal sealed record ReuseSummary(
+    int Survivors,
+    int Kills,
+    int Hangs,
+    int Rechecked,
+    int Disagreed,
+    int Undecided = 0)
 {
     public int Total => Survivors + Kills + Hangs;
+
+    /// <summary>What the re-checked slice said of the history, for the console.</summary>
+    public string RecheckOutcome =>
+        (Disagreed > 0 ? $"{Disagreed} disagreed, and won't be reused again"
+            : Rechecked == 0 ? "none reached a verdict to compare"
+                : Undecided > 0 ? $"{Rechecked} agreed with the history"
+                    : "all agreed with the history")
+        + (Undecided > 0 && Rechecked > 0 ? $"; {Undecided} reached no verdict to compare" : "");
 }
 
 /// <summary>

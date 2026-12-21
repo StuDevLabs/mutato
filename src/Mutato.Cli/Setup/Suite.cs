@@ -146,7 +146,7 @@ internal sealed class Suite : IDisposable
 
     /// <summary>The mutants this suite killed, which no later suite runs.</summary>
     public IEnumerable<int> Kills(IReadOnlyList<Mutant> catalog) =>
-        catalog.Where(m => Considers(m) && SuiteVerdicts.IsKill(Ledger.StatusOf(m.Id))).Select(m => m.Id);
+        catalog.Where(m => Considers(m) && SuiteVerdicts.IsStandingKill(Ledger[m.Id])).Select(m => m.Id);
 
     /// <summary>The lanes memory holds this suite to.</summary>
     public void HoldLanes(int lanes) => Plan = Plan with { Workers = lanes };

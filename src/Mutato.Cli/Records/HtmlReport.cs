@@ -73,6 +73,8 @@ internal static class HtmlReport
             w.WriteNumber("noCoverage", outcome.NoCoverage);
             // Survivors not verified: first touch, over the reroute budget. Not in "survived" or the score.
             w.WriteNumber("unverified", outcome.Unverified);
+            // Kills the alone pass stopped before reading again. Not in "killed" or the score.
+            w.WriteNumber("unconfirmed", outcome.Unconfirmed);
             w.WriteEndObject();
             // The grades scores are coloured by, the run's own as the console and the job summary read them.
             var (gradeHigh, gradeLow) = ReportSchema.Thresholds(high, thresholdBreak);
@@ -184,7 +186,7 @@ internal static class HtmlReport
                 Pos(lineStarts, text, m.Source!.StartLine, m.Source.StartColumn),
                 Math.Max(Pos(lineStarts, text, m.Source.EndLine, m.Source.EndColumn),
                          Pos(lineStarts, text, m.Source.StartLine, m.Source.StartColumn) + 1),
-                m, m.Source.StartLine, outcome.StatusOf(m), Unverified(outcome, m)))
+                m, m.Source.StartLine, outcome.StatusOf(m), LeftOut(outcome, m)))
             .OrderBy(x => x.Start).ToList();
 
         w.WriteStartObject();
@@ -223,6 +225,10 @@ internal static class HtmlReport
             {
                 w.WriteBoolean("firstTouch", true);
             }
+            if (outcome.IsUnconfirmed(m))
+            {
+                w.WriteBoolean("unconfirmed", true);
+            }
             if (m.Idiom is { } idiom)
             {
                 w.WriteString("idiom", idiom);
@@ -244,7 +250,7 @@ internal static class HtmlReport
                 }
                 w.WriteEndArray();
             }
-            if (MutatedLines(text, lineStarts, hl, m, outcome.StatusOf(m), Unverified(outcome, m)) is { } ml)
+            if (MutatedLines(text, lineStarts, hl, m, outcome.StatusOf(m), LeftOut(outcome, m)) is { } ml)
             {
                 w.WriteNumber("endLine", ml.EndLine);
                 w.WriteStartArray("ml");
@@ -260,24 +266,24 @@ internal static class HtmlReport
         w.WriteEndObject();
     }
 
-    /// <param name="Unverified">A survivor left out of the score (<see cref="RunOutcome.Unverified"/>): marked
-    /// apart from the survivors that count.</param>
+    /// <param name="LeftOut">The class of a mutant left out of the score (<see cref="RunOutcome.LeftOut"/>), marked
+    /// apart from the ones that count; null for those.</param>
     private readonly record struct MutSpan(
         int Start,
         int End,
         Mutant M,
         int Line,
         MutantStatus Status,
-        bool Unverified = false);
+        string? LeftOut = null);
 
-    private static bool Unverified(RunOutcome outcome, Mutant m) =>
-        !m.IsData && outcome.StatusOf(m) == MutantStatus.Survived && outcome.FirstTouchLeftWarm.Contains(m.Id);
+    private static string? LeftOut(RunOutcome outcome, Mutant m) =>
+        outcome.IsUnverified(m) ? "Unverified" : outcome.IsUnconfirmed(m) ? "Unconfirmed" : null;
 
-    /// <summary>A span's status class: the status, or Ignored / Data / Unverified for the kinds left out of the
-    /// score.</summary>
+    /// <summary>A span's status class: the status, or Ignored / Data / Unverified / Unconfirmed for the kinds left out
+    /// of the score.</summary>
     private static string Css(MutSpan x) =>
         x.M.Disabled is not null ? "Ignored"
-            : x.M.IsData ? "Data" : x.Unverified ? "Unverified" : ReportSchema.Status(x.Status);
+            : x.M.IsData ? "Data" : x.LeftOut ?? ReportSchema.Status(x.Status);
 
     /// <summary>
     /// Splice the mutant's replacement into the source and return the affected
@@ -288,7 +294,7 @@ internal static class HtmlReport
     /// the snippet would mis-lex, so that (rare) case re-lexes the full file.
     /// </summary>
     private static (int EndLine, List<string> Lines)? MutatedLines(
-        string text, List<int> lineStarts, List<HlSpan> hl, Mutant m, MutantStatus status, bool unverified)
+        string text, List<int> lineStarts, List<HlSpan> hl, Mutant m, MutantStatus status, string? leftOut)
     {
         if (m.Replacement is null)
         {
@@ -316,7 +322,7 @@ internal static class HtmlReport
 
         var pseudo = new MutSpan(s - (crossesToken ? 0 : snipStart),
             s - (crossesToken ? 0 : snipStart) + Math.Max(m.Replacement.Length, 1),
-            m, src.StartLine, status, unverified);
+            m, src.StartLine, status, leftOut);
         List<string> lines;
         if (crossesToken)
         {
@@ -471,7 +477,8 @@ internal static class HtmlReport
 
     private static int Rank(MutSpan x) => x.M.Disabled is not null ? 6 : x.M.IsData ? 5 : x.Status switch
     {
-        MutantStatus.Survived => x.Unverified ? 1 : 0,
+        _ when x.LeftOut is not null => 1,
+        MutantStatus.Survived => 0,
         MutantStatus.NoCoverage => 2,
         MutantStatus.Pending => 3,
         _ => 4,

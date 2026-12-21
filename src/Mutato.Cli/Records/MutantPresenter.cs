@@ -23,11 +23,12 @@ internal static class MutantPresenter
     };
 
     /// <summary>Render one mutant as a small annotated code block.</summary>
-    public static string Render(Mutant m, MutantStatus status, bool color = false)
+    public static string Render(Mutant m, MutantStatus status, bool color = false, bool unconfirmed = false)
     {
         var sb = new StringBuilder();
         var loc = m.Source?.Where ?? m.Location;
-        sb.AppendLine($"#{m.Id,-3} {loc,-34} {m.Operator,-11} [{StatusTag(status)}]");
+        sb.AppendLine(
+            $"#{m.Id,-3} {loc,-34} {m.Operator,-11} [{(unconfirmed ? "unconfirmed kill" : StatusTag(status))}]");
 
         if (m.Source is not { } src || src.LineText.Length == 0)
         {
@@ -79,7 +80,7 @@ internal static class MutantPresenter
                     }
                     continue;
                 }
-                sb.Append(Render(m, outcome.StatusOf(m)));
+                sb.Append(Render(m, outcome.StatusOf(m), unconfirmed: outcome.IsUnconfirmed(m)));
             }
         }
         return sb.ToString();

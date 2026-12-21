@@ -357,7 +357,9 @@ any of these while another lane's mutant spun (**spin**). Never a coop-timeout b
 test of the mutant's own started: alone that is no verdict, so it keeps its Killed. The reading alone decides the
 verdict. It goes most doubtful first and stops after 5 in a row are killed again (hung,
 failed a test, crashed), except for kills beside a spin, which it always reads and which
-don't count. `trust` counts the held and the flipped.
+don't count. `trust` counts the held and the flipped. A held kill it stops before reading is
+an **unconfirmed kill**: some are a busy machine's doing and nothing cheap says which, so it is
+out of the score, `Ignored` in the JSON report, and not kept in the run history (#1024).
 _Avoid_: retry, second chance (requeue-once is the in-sweep retry)
 
 **Spin**:

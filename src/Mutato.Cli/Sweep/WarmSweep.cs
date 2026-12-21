@@ -239,7 +239,7 @@ internal sealed partial class WarmSweep
     private int spinWarned;
 
     // The alone re-score's run of reads that confirmed their kill, and whether it reached AloneRescore.StreakToStop:
-    // the lane then takes no more mutants, and those left keep the kill they were first read with.
+    // the lane then takes no more mutants, and those left are unconfirmed.
     private readonly AloneStreak aloneStreak = new();
 
     /// <summary>The mutants the alone re-score took from its queue but never ran, for want of a fresh worker.

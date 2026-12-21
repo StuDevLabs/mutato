@@ -96,8 +96,9 @@ group by default, 100 at most):
 - **survived**: covering tests ran and all passed with the mutant active. These are
   the gaps a test could close.
 - **untrusted**: verdicts Mutato doesn't stand behind. Some were never scored, some
-  timed out instead of failing a test, and some were decided where an earlier
-  mutant could have filled a cache first. Don't write tests for these.
+  timed out instead of failing a test, some were killed beside other lanes and not
+  confirmed alone, and some were decided where an earlier mutant could have filled a
+  cache first. Don't write tests for these.
 - **noCoverage**: mutants no test runs at all.
 - **ignored**: mutants a disable comment took out of the run, each with the
   comment's reason. They never ran and aren't in the score; leave them alone.

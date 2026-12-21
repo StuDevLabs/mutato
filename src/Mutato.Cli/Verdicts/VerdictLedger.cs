@@ -13,8 +13,12 @@ namespace Mutato.Cli.Verdicts;
 /// The default value reads as an unscored <see cref="MutantStatus.Pending"/>, which is exactly
 /// what an unrecorded mutant is.</summary>
 internal readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
-    string? KilledBy = null, string? Reason = null, int Overrun = 0, bool DeadlineEnded = false)
+    string? KilledBy = null, string? Reason = null, int Overrun = 0, bool DeadlineEnded = false,
+    bool Unconfirmed = false)
 {
+    // Unconfirmed: a kill held for a reading alone (AloneRescore) that the alone pass stopped before reading. A busy
+    // machine or a neighbour's mutant could have made it, so it counts in no score and the run history doesn't keep it.
+
     // DeadlineEnded: a warm kill whose failure came from a deadline guard stopping a wait (a guard kill, or a failure
     // naming MutationTimeoutException), not from an assertion. Read only by the reports that say how far a verdict can
     // be trusted: unlike InferredReason it moves nothing in the run history or the isolation audit.
@@ -84,12 +88,17 @@ internal sealed record RunOutcome(
     {
         // A copy: the outcome is a frozen answer, and its counts must keep agreeing with the set it reports.
         firstTouchLeftWarm = firstTouchLeftWarm?.ToHashSet() ?? new HashSet<int>();
-        int scored = 0, killed = 0, survived = 0, unverified = 0, nocov = 0, pending = 0, dataKilled = 0, dataDenom = 0;
+        int scored = 0, killed = 0, survived = 0, unverified = 0, nocov = 0, pending = 0, dataKilled = 0, dataDenom = 0, unconfirmed = 0;
         foreach (var m in catalog)
         {
-            var s = verdicts.GetValueOrDefault(m.Id).Status;
+            var v = verdicts.GetValueOrDefault(m.Id);
+            var s = v.Status;
             if (m.IsData)
             {
+                if (v.Unconfirmed)
+                {
+                    continue;
+                }
                 if (s is MutantStatus.Killed)
                 {
                     dataKilled++;
@@ -104,6 +113,9 @@ internal sealed record RunOutcome(
             scored++;
             switch (s)
             {
+                case MutantStatus.Killed when v.Unconfirmed:
+                    unconfirmed++;
+                    break;
                 case MutantStatus.Killed:
                     killed++;
                     break;
@@ -130,6 +142,7 @@ internal sealed record RunOutcome(
         {
             FirstTouchLeftWarm = firstTouchLeftWarm,
             Unverified = unverified,
+            Unconfirmed = unconfirmed,
         };
     }
 
@@ -163,6 +176,23 @@ internal sealed record RunOutcome(
         get; private init;
     }
 
+    /// <summary>Kills held for a reading alone that the alone pass stopped before reading (<see cref="AloneRescore"/>):
+    /// left out of <see cref="Killed"/> and the score, and shown apart. Some are a busy machine's doing, and nothing
+    /// says which.</summary>
+    public int Unconfirmed
+    {
+        get; private init;
+    }
+
+    /// <summary>The covered mutants the score leaves out: <see cref="Unverified"/> and <see cref="Unconfirmed"/>.
+    /// </summary>
+    public int LeftOut => Unverified + Unconfirmed;
+
+    /// <summary>The <c>statusReason</c> lead for a kill in <see cref="Unconfirmed"/>.</summary>
+    public const string UnconfirmedReason =
+        "killed beside other lanes, where a busy machine or a neighbour's mutant can end a run, and not read again: the "
+        + "alone pass stopped first, after confirming other kills in a row";
+
     /// <summary>The files holding the most NoCoverage mutants, most first: where a test would reach the most
     /// untested mutants. Keyed by source path, or by declaring type for a mutant without one.</summary>
     public IReadOnlyList<(string File, int Count)> UntestedByFile() =>
@@ -181,17 +211,36 @@ internal sealed record RunOutcome(
     public IEnumerable<Mutant> Survivors =>
         Catalog.Where(m => !m.IsData && StatusOf(m) == MutantStatus.Survived && !FirstTouchLeftWarm.Contains(m.Id));
 
+    /// <summary>Whether <paramref name="m"/> is counted in <see cref="Unverified"/>.</summary>
+    public bool IsUnverified(Mutant m) =>
+        !m.IsData && StatusOf(m) == MutantStatus.Survived && FirstTouchLeftWarm.Contains(m.Id);
+
+    /// <summary>Whether <paramref name="m"/> is counted in <see cref="Unconfirmed"/>.</summary>
+    public bool IsUnconfirmed(Mutant m) => !m.IsData && Of(m).Unconfirmed;
+
     /// <summary>The survivors counted in <see cref="Unverified"/>: first touch only, left warm past the reroute
     /// budget.</summary>
-    public IEnumerable<Mutant> UnverifiedSurvivors =>
-        Catalog.Where(m => !m.IsData && StatusOf(m) == MutantStatus.Survived && FirstTouchLeftWarm.Contains(m.Id));
+    public IEnumerable<Mutant> UnverifiedSurvivors => Catalog.Where(IsUnverified);
 
-    /// <summary>What stands in for the score when unverified survivors are all that is left to score: a 0% there
-    /// would read as measured.</summary>
-    public static string NoVerifiedScore(int n) =>
-        $"no verified score: all {n:N0} survivor{(n == 1 ? " is" : "s are")} unverified";
+    /// <summary>The kills counted in <see cref="Unconfirmed"/>.</summary>
+    public IEnumerable<Mutant> UnconfirmedKills => Catalog.Where(IsUnconfirmed);
+
+    /// <summary>What stands in for the score when unverified survivors and unconfirmed kills are all that is left to
+    /// score: a 0% there would read as measured.</summary>
+    public static string NoVerifiedScore(int unverified, int unconfirmed) => (unverified, unconfirmed) switch
+    {
+        (var n, 0) => $"no verified score: all {n:N0} survivor{(n == 1 ? " is" : "s are")} unverified",
+        (0, var n) => $"no verified score: all {n:N0} kill{(n == 1 ? " is" : "s are")} unconfirmed",
+        _ => $"no verified score: {unverified:N0} unverified survivor{(unverified == 1 ? "" : "s")} and "
+            + $"{unconfirmed:N0} unconfirmed kill{(unconfirmed == 1 ? "" : "s")} are all there is",
+    };
 
     /// <summary>The one line that names <see cref="Unverified"/> wherever the survivors are counted.</summary>
     public static string UnverifiedNote(int n) =>
         $"{n:N0} survivor{(n == 1 ? "" : "s")} not verified: first touch, over the reroute budget";
+
+    /// <summary>The one line that names <see cref="Unconfirmed"/> wherever the kills are counted.</summary>
+    public static string UnconfirmedNote(int n) =>
+        $"{n:N0} kill{(n == 1 ? "" : "s")} left unconfirmed by the alone pass (stopped after "
+        + $"{AloneRescore.StreakToStop} confirmed)";
 }

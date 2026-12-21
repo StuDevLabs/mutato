@@ -10,7 +10,8 @@ namespace Mutato.Cli.Verdicts;
 internal static class SuiteVerdicts
 {
     /// <summary>
-    /// <see cref="MutantStatus.Killed"/> if any suite killed it (a timeout is a kill, as the score counts it), else
+    /// <see cref="MutantStatus.Killed"/> if any suite killed it (a timeout is a kill, as the score counts it), a kill
+    /// the alone pass left unconfirmed (<see cref="Verdict.Unconfirmed"/>) only when no other suite's kill stands, else
     /// Pending if any suite left it unanswered, else Survived if any suite ran it, else NoCoverage. Pending beats
     /// Survived: a survivor in one suite with no answer from another is not a proven survivor. <paramref name="said"/>
     /// is each suite's verdict, in the run's order, for the suites that had a say (a suite that never ran the mutant,
@@ -20,7 +21,7 @@ internal static class SuiteVerdicts
     /// </summary>
     public static Verdict Merge(IReadOnlyList<(string Suite, Verdict Verdict)> said, bool named)
     {
-        foreach (var (suite, v) in said)
+        foreach (var (suite, v) in said.OrderBy(s => s.Verdict.Unconfirmed))
         {
             if (IsKill(v.Status))
             {
@@ -49,8 +50,6 @@ internal static class SuiteVerdicts
         return said.Count > 0 ? said[0].Verdict : default;
     }
 
-    /// <summary>Whether a suite's verdict ends the mutant's run: a later suite doesn't run a mutant an earlier one
-    /// killed.</summary>
     /// <summary>The run's first-touch-left-warm mutants from each suite's: a mutant some suite left in a warm lane,
     /// unless another suite that saw it survive decided it outside a warm lane. A cold read that verified the survival
     /// verifies the run's survivor. That override is for survivors only: a suite that left the mutant warm and killed it
@@ -68,6 +67,10 @@ internal static class SuiteVerdicts
     }
 
     public static bool IsKill(MutantStatus status) => status is MutantStatus.Killed or MutantStatus.Timeout;
+
+    /// <summary>A kill the score counts, which ends the mutant's run: a later suite doesn't run it. One the alone pass
+    /// left unconfirmed doesn't, so a later suite can still settle it.</summary>
+    public static bool IsStandingKill(Verdict v) => IsKill(v.Status) && !v.Unconfirmed;
 
     /// <summary>A test as a run with several suites names it in its reports: prefixed by its suite.</summary>
     public static string Named(string suite, string test) => $"{suite}: {test}";

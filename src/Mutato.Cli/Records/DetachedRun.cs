@@ -583,12 +583,13 @@ internal static class DetachedRun
     internal static string Outcome(RunStatus last, int exitCode, bool cancelRequested)
     {
         var counts = last.Totals is { } c
-            ? (ExitCodes.UnverifiedOnly(c.Killed, c.Survived, c.NoCoverage, c.Unverified)
-                ? RunOutcome.NoVerifiedScore(c.Unverified)
+            ? (ExitCodes.LeftOutOnly(c.Killed, c.Survived, c.NoCoverage, c.Unverified + c.Unconfirmed)
+                ? RunOutcome.NoVerifiedScore(c.Unverified, c.Unconfirmed)
                 : $"score {c.Score:0.#}%")
               + $" ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
               + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
               + (c.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(c.Unverified)}" : "")
+              + (c.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedNote(c.Unconfirmed)}" : "")
               + (c.Ignored > 0 ? $"; {c.Ignored} ignored by disable comments" : "")
             : null;
         return exitCode switch

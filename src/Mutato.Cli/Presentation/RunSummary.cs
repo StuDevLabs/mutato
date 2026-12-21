@@ -37,8 +37,13 @@ internal sealed record RunSummary(
     // Timeout kills held back as no verdict and re-scored alone.
     AloneRescoreTally Alone = default,
     // Kills a deadline guard made by stopping a wait: a failing test, but a timeout by another name.
-    int TimeoutGuard = 0)
+    int TimeoutGuard = 0,
+    // Kills the alone pass stopped before reading again; not in Killed or the score.
+    int Unconfirmed = 0)
 {
+    /// <summary>The covered mutants the score leaves out.</summary>
+    public int LeftOut => Unverified + Unconfirmed;
+
     /// <summary>Kills by timeout of any kind: cooperative, hard and a deadline guard's.</summary>
     public int Timeouts => TimeoutCoop + TimeoutHard + TimeoutGuard;
 
@@ -78,8 +83,12 @@ internal static class SummaryRenderer
             yield return Row(color, label, body);
         }
         yield return "";
-        double omax = Math.Max(Math.Max(s.Killed, s.Unverified), Math.Max(s.Survived, s.NoCoverage));
+        double omax = OutcomeMax(s);
         yield return $"  {Label(color, "mutants")}   {C(color, Green, "✓ killed")}    {s.Killed,5}  {Scaled(color, Green, s.Killed, omax, 24, pad: true)}{C(color, "dim", TimeoutNote(s))}";
+        if (s.Unconfirmed > 0)
+        {
+            yield return $"            {C(color, Gold, "◌ unconfirmed")} {s.Unconfirmed,3}  {Scaled(color, Gold, s.Unconfirmed, omax, 24, pad: true)}{C(color, "dim", " kills not read again alone, not in the score")}";
+        }
         yield return $"            {C(color, Red, "✗ survived")}  {s.Survived,5}  {Scaled(color, Red, s.Survived, omax, 24)}";
         if (s.Unverified > 0)
         {
@@ -107,6 +116,10 @@ internal static class SummaryRenderer
         }
     }
 
+    /// <summary>The longest outcome bar's count.</summary>
+    internal static double OutcomeMax(RunSummary s) =>
+        new[] { s.Killed, s.Unconfirmed, s.Survived, s.Unverified, s.NoCoverage }.Max();
+
     /// <summary>One ledger row: the label dimmed in a 10-column field, then its body.</summary>
     private static string Row(bool color, string label, string body) =>
         $"  {Label(color, label)}{new string(' ', 10 - label.Length)}{body}";
@@ -120,7 +133,7 @@ internal static class SummaryRenderer
         // that reaches those files is the next step.
         if (UntestedPercent(s) is >= UntestedShare and var pct)
         {
-            int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
+            int all = s.Killed + s.Survived + s.LeftOut + s.NoCoverage;
             var top = (s.Untested ?? []).Take(3).Select(f => $"{Path.GetFileName(f.File)} {f.Count:N0}").ToList();
             int more = (s.Untested?.Count ?? 0) - top.Count;
             string where = top.Count == 0 ? ""
@@ -152,6 +165,15 @@ internal static class SummaryRenderer
                            color,
                            "dim",
                            " — left out of the score and the survivors; scope the run (--filter/--files) to decide them in a fresh process"));
+        }
+        // Kills the alone pass stopped before reading. A few are a busy machine's, so none is in the score.
+        if (s.Unconfirmed > 0)
+        {
+            yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnconfirmedNote(s.Unconfirmed))}"
+                       + C(
+                           color,
+                           "dim",
+                           " — left out of the score, since a busy machine can end a run too; scope the run (--filter/--files) with --workers 1 to decide them"));
         }
         // On a slow suite the default skips the second pass, and with it the first-touch scan, which is where
         // false survivors come from. It sits by the score it qualifies, with the flag that answers it. Only when
@@ -247,8 +269,8 @@ internal static class SummaryRenderer
 
     internal static double UntestedPercent(RunSummary s)
     {
-        // Unverified survivors are out of the score, but they are mutants the tests reach.
-        int all = s.Killed + s.Survived + s.Unverified + s.NoCoverage;
+        // The mutants left out of the score are still mutants the tests reach.
+        int all = s.Killed + s.Survived + s.LeftOut + s.NoCoverage;
         return all == 0 ? 0 : 100.0 * s.NoCoverage / all;
     }
 
@@ -271,7 +293,7 @@ internal static class SummaryRenderer
         var (score, measured) = MeasuredScore(s);
         // The same test the exit code applies (exit 2), so the colour and the code agree. An
         // abort exits 130 whatever the partial score, so its line names that code instead.
-        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.Unverified);
+        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.LeftOut);
         string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
@@ -280,10 +302,10 @@ internal static class SummaryRenderer
             {
                 return (Red, s.Aborted ? $"{s.SystemicNote} · partial, exit 130" : $"{s.SystemicNote} · exit 1");
             }
-            // Nothing left to score but unverified survivors is no pass, and the line says why.
-            if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified))
+            // Nothing to score but mutants left out of it is no pass, and the line says why.
+            if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut))
             {
-                string why = RunOutcome.NoVerifiedScore(s.Unverified);
+                string why = RunOutcome.NoVerifiedScore(s.Unverified, s.Unconfirmed);
                 return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
             }
             return ("dim", "no mutants");
@@ -313,7 +335,7 @@ internal static class SummaryRenderer
     {
         var (scol, verdict) = ScoreStyle(s);
         // No verified score is no number at all; a 0.0% would read as measured (the results card shows none).
-        if (ExitCodes.UnverifiedOnly(s.Killed, s.Survived, s.NoCoverage, s.Unverified) || s.SystemicHardKills > 0)
+        if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut) || s.SystemicHardKills > 0)
         {
             return C(color, scol, verdict);
         }

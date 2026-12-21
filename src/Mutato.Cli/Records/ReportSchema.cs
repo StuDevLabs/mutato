@@ -96,7 +96,8 @@ internal static class ReportSchema
 
                 var verdict = outcome.Of(m);
                 bool firstTouch = outcome.FirstTouchLeftWarm.Contains(m.Id);
-                bool unverified = !m.IsData && firstTouch && verdict.Status == MutantStatus.Survived;
+                bool unverified = outcome.IsUnverified(m);
+                bool unconfirmed = outcome.IsUnconfirmed(m);
                 var node = new JsonObject
                 {
                     ["id"] = m.Id.ToString(),
@@ -105,10 +106,11 @@ internal static class ReportSchema
                     // A linked file's rows say which target each is in where a viewer shows them; the schema has no
                     // field for it.
                     ["description"] = linked ? $"{m.Symbol} (in {targetOf!(m)})" : m.Symbol,
-                    // Static-data-table entries (--data-detail) and unverified first-touch survivors are
-                    // reported as Ignored so the Stryker viewer/dashboard leaves them out of the score, exactly as we
+                    // Static-data-table entries (--data-detail), unverified first-touch survivors and unconfirmed
+                    // kills are reported as Ignored so the Stryker viewer/dashboard leaves them out of the score, exactly as we
                     // do; the real Killed/Survived outcome is preserved in statusReason.
-                    ["status"] = m.IsData || unverified || m.Disabled is not null ? "Ignored" : Status(verdict.Status),
+                    ["status"] = m.IsData || unverified || unconfirmed || m.Disabled is not null
+                        ? "Ignored" : Status(verdict.Status),
                     ["location"] = location,
                 };
                 // Beside the schema's own fields, which it allows: the target, for a reader of a run with several.
@@ -123,13 +125,15 @@ internal static class ReportSchema
                     node["killedBy"] = new JsonArray(killer);
                 }
                 // Most specific first: why an Ignored mutant is ignored (the disable comment's reason, or its data or
-                // unverified marker with the verdict it would have had), then a caveat on the verdict, then the path
+                // unverified or unconfirmed marker with the verdict it would have had), then a caveat on the verdict, then the path
                 // that decided it.
                 string?[] reasons =
                 [
                     m.Disabled,
                     m.IsData ? $"data-coverage: {Status(verdict.Status)}" : null,
                     unverified ? "unverified: Survived" : null,
+                    unconfirmed ? $"unconfirmed: {Status(verdict.Status)}" : null,
+                    verdict.Unconfirmed ? RunOutcome.UnconfirmedReason : null,
                     firstTouch ? RunOutcome.FirstTouchLeftWarmReason : null,
                     verdict.Reason ?? verdict.InferredReason,
                 ];
