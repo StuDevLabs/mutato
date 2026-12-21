@@ -32,8 +32,11 @@ internal static class RunObservations
         {
             // A survivor reused by one suite is reused by every suite that runs it: counted once.
             var rechecked = reuses.SelectMany(r => r.Rechecked).DistinctBy(kv => kv.Key).ToList();
-            var disagreed = rechecked.Count(kv => outcome.Verdicts.GetValueOrDefault(kv.Key).Status is var s
-                && s != MutantStatus.Pending
+            // A kill left unconfirmed disagrees with nothing: it is no reading to hold the history to.
+            var disagreed = rechecked.Count(kv => outcome.Verdicts.GetValueOrDefault(kv.Key) is
+                {
+                    Unconfirmed: false, Status: not MutantStatus.Pending and var s
+                }
                 && (s == MutantStatus.Survived) != (kv.Value == HistoryVerdict.Survived));
             var reused = reuses.SelectMany(r => r.Reused).ToHashSet();
             reuseSummary = several
