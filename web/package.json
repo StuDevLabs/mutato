@@ -15,7 +15,7 @@
     "test": "node --test \"integrations/*.test.mjs\" \"src/*.test.mjs\" \"src/lib/*.test.mjs\" \"worker/*.test.js\""
   },
   "dependencies": {
-    "@astrojs/markdown-satteri": "^0.4.10",
+    "@astrojs/markdown-satteri": "^0.5.0",
     "@astrojs/starlight": "^0.43.0",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/language": "^6.13.1",
