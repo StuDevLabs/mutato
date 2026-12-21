@@ -1,6 +1,7 @@
 // One baku round: build the mascot in an empty scene, light it, frame it, save, render a still.
 //   ba --session potato script --root "$PWD" --module_paths "$PWD" --params '{"out":"/abs/front.png"}' build-mascot.js
 import { buildMascot } from './mascot.js';
+import { buildProps } from './props.js';
 import { cameraOnlyWorld } from './potato.js';
 import { Vector } from 'mathutils';
 
@@ -9,8 +10,9 @@ const scene = C.scene;
 scene.render.engine = 'BLENDER_EEVEE';
 scene.view_settings.view_transform = 'Standard';
 const built = buildMascot({});
-// The mutant eye only shows when a mutation grows it.
-for (const n of ['MutantEye', 'MutantRim', 'MutantPupil', 'MutantGlint']) D.objects.get(n).hide_render = true;
+const props = buildProps(built);
+// The mutant eye and the props only show when a mutation brings them on.
+for (const n of ['MutantEye', 'MutantRim', 'MutantPupil', 'MutantGlint', ...props]) D.objects.get(n).hide_render = true;
 
 cameraOnlyWorld('#fef4dc');
 

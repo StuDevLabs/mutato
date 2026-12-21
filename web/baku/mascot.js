@@ -15,6 +15,7 @@
 //     <empty>_Boxy, <empty>_Spiky beside EyeMount, MutantEyeMount, StalkPivot
 //       and each LeafPivot: where that empty goes at the key's full strength
 //     Ring, Dot0..3
+//     the props' empties, which props.js adds
 //
 // Eyes are spheres sunk into the body. Each pupil and glint is a patch of its eyeball's surface
 // with its origin at the eyeball's centre, so turning it about its origin moves it over the eye.
@@ -40,7 +41,7 @@ import {
   capData,
 } from './potato.js';
 
-const BODY_CENTER = svg(125, 114);
+export const BODY_CENTER = svg(125, 114);
 // How far the body reaches toward and away from the camera, from its centre.
 const BODY_DEPTH = 0.64;
 // The flat mascot's body outline (src/components/Mascot.astro), in SVG units.
@@ -59,7 +60,7 @@ const roleOf = (ob) => ob.name.replace(/\.\d+$/, '');
 
 export const BODY_KEYS = ['Boxy', 'Spiky'];
 
-function empty(name, location, parent, collection, roles) {
+export function empty(name, location, parent, collection, roles) {
   const ob = bpy.data.objects.new(name, null);
   if (roles) roles[name] = ob.name;
   ob.empty_display_size = 0.15;
@@ -70,7 +71,7 @@ function empty(name, location, parent, collection, roles) {
   return ob;
 }
 
-function parentKeep(child, parent) {
+export function parentKeep(child, parent) {
   // Re-parent without moving: the child's local transform becomes relative to the parent.
   bpy.context.view_layer.update();
   const world = child.matrix_world.copy();
@@ -128,6 +129,10 @@ function bodyRadius(lumps) {
 // Point on the body's front surface at SVG (x, y): march a ray in from the camera side, then
 // bisect the crossing against the body's radius function. The normal is taken from neighbours.
 let surfaceRadius = null;
+/** The skin in a direction from the body's centre, relative to it. After buildMascot. */
+export const skinAt = (dir) => surfaceRadius(dir);
+/** The point on the front of the skin at SVG (x, y), `lift` proud of it. After buildMascot. */
+export const faceAt = (x, y, lift = 0) => frontSurface(null, x, y, lift).point.toArray();
 function inside(local) {
   const len = local.length;
   if (len === 0) return true;
@@ -159,6 +164,14 @@ function frontSurface(_body, x, y, lift = 0) {
   const world = c.add(Vector(BODY_CENTER));
   return { point: world.add(n.mul(lift)), normal: n };
 }
+
+/** The leafy sprouts, as SVG points: each stem a curve from the body to its leaf's base. */
+export const SPROUTS = [
+  { from: [96, 44], c1: [88, 20], c2: [74, 12], to: [60, 16], depth: [0.05, 0.18], tip: [34, 24] },
+  { from: [150, 50], c1: [160, 30], c2: [178, 26], to: [190, 32], depth: [0.05, 0.1], tip: [214, 40] },
+  { from: [62, 96], c1: [40, 90], c2: [28, 96], to: [24, 108], depth: [0.05, 0.12], tip: [8, 122] },
+  { from: [196, 118], c1: [214, 112], c2: [222, 122], to: [220, 134], depth: [0.05, 0.08], tip: [228, 150] },
+];
 
 export function buildMascot({ collectionName = 'Mascot', outline = true } = {}) {
   const scene = bpy.context.scene;
@@ -490,13 +503,7 @@ export function buildMascot({ collectionName = 'Mascot', outline = true } = {}) 
   eyeball('Stalk', up.tip, STALK_R, stalkLook, { pupil: 0.48, glint: 0.16, parent: stalkTip });
 
   // ---- leafy sprouts
-  const sprouts = [
-    { from: [96, 44], c1: [88, 20], c2: [74, 12], to: [60, 16], depth: [0.05, 0.18], tip: [34, 24] },
-    { from: [150, 50], c1: [160, 30], c2: [178, 26], to: [190, 32], depth: [0.05, 0.1], tip: [214, 40] },
-    { from: [62, 96], c1: [40, 90], c2: [28, 96], to: [24, 108], depth: [0.05, 0.12], tip: [8, 122] },
-    { from: [196, 118], c1: [214, 112], c2: [222, 122], to: [220, 134], depth: [0.05, 0.08], tip: [228, 150] },
-  ];
-  sprouts.forEach((s, i) => {
+  SPROUTS.forEach((s, i) => {
     const start = Vector(svg(...s.from, s.depth[0]));
     const pivot = empty(`LeafPivot${i}`, start.toArray(), root, col, roles);
     const pts = [start.toArray(), svg(...s.c1, s.depth[1]), svg(...s.c2, s.depth[1]), svg(...s.to, s.depth[1])];
