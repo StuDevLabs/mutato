@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
+import { findChrome } from './find-chrome.mjs';
 
 const web = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const pub = join(web, 'public');
@@ -96,17 +97,6 @@ ${mascotSvg()}
   <div class="url">mutato.dev</div>
 </div>
 </body></html>`;
-
-function findChrome() {
-  if (process.env.CHROME) return process.env.CHROME;
-  for (const c of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
-    try {
-      execFileSync('which', [c], { stdio: 'ignore' });
-      return c;
-    } catch {}
-  }
-  throw new Error('No Chrome/Chromium on PATH; set CHROME=/path/to/chrome');
-}
 
 async function renderCard() {
   const dir = mkdtempSync(join(tmpdir(), 'mutato-og-'));

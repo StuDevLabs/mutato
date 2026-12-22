@@ -12,6 +12,7 @@
     "astro": "astro",
     "deploy": "npm run build:wasm && astro build && wrangler deploy",
     "brand-images": "node scripts/render-brand-images.mjs",
+    "mascot-shot": "node scripts/mascot-shot.mjs",
     "test": "node --test \"integrations/*.test.mjs\" \"src/*.test.mjs\" \"src/lib/*.test.mjs\" \"worker/*.test.js\""
   },
   "dependencies": {

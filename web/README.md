@@ -52,6 +52,9 @@ The Mutato marketing site + docs. Built with [Astro](https://astro.build) and
   `public/favicon.svg`. The CLI's HTML report carries a copy of `public/favicon.svg`
   at `src/Mutato.Cli/Assets/logo.svg` (its header mark and tab icon) — change one,
   copy it across.
+- **Mascot playground** — `src/dev-pages/mascot-playground.astro`, for giving and acting on feedback
+  about the 3D mascot; see "Mascot playground" below. `integrations/dev-pages.mjs` serves it at
+  `/mascot-playground/` under `npm run dev` only, so it is never built or published.
 - **Share card and raster icons** — `public/og-card.png` (1200×630, `og:image`),
   `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` and `favicon.ico`, all rendered by
   `npm run brand-images` (`scripts/render-brand-images.mjs`): the card is an HTML template
@@ -76,8 +79,29 @@ npm run build      # static build -> ./dist
 npm run preview    # serve the built ./dist locally
 npm run deploy     # build:wasm + build + wrangler deploy (needs Cloudflare creds)
 npm test           # unit tests for integrations, playground state, worker/index.js
+npm run mascot-shot -- '<link>' # render a mascot playground view to a PNG (needs npm run dev)
 npx wrangler dev   # serve ./dist the way Cloudflare does, Worker included (build first)
 ```
+
+## Mascot playground
+
+With `npm run dev` running, `/mascot-playground/` shows the homepage's mascot in any look, from any
+side, at any moment. It draws through the same `src/lib/mascot-hero/figure.ts` as the homepage, so
+what is wrong there is wrong here. To give feedback: set up the view, write a note, pin the spots
+meant, then **Copy picture** and **Copy notes** and paste both.
+
+The notes hold a link and JSON: the looks and how far in each is, the clock, the camera, and for
+each pin the part and material under it. The part is the Blender name to look for in `baku/`, and the
+material's colour is in `src/lib/mascot-hero/toon.ts`. The clock alone drives all motion, so the link
+brings back the very same frame. To see it, and again after a change:
+
+```bash
+npm run dev
+npm run mascot-shot -- '<link from the notes>' --out before.png   # --notes prints the notes too
+```
+
+Only the link's hash is used, on the local site, so a link copied anywhere works. An open page
+reloads into the same view when the code changes.
 
 ## Deployment
 

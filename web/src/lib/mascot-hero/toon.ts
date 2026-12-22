@@ -112,7 +112,7 @@ const materials = new Map<string, THREE.MeshToonMaterial>();
 export function toon(name: string): THREE.MeshToonMaterial {
   let m = materials.get(name);
   if (!m) {
-    m = new THREE.MeshToonMaterial({ color: PALETTE[name] ?? 0xff00ff, gradientMap: toonGradient() });
+    m = new THREE.MeshToonMaterial({ name, color: PALETTE[name] ?? 0xff00ff, gradientMap: toonGradient() });
     // three.js honours flatShading on every lit material, but only declares it on some.
     if (FACETED.has(name)) Object.assign(m, { flatShading: true });
     if (name in GLASS) glaze(m, GLASS[name]);

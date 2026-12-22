@@ -1,0 +1,212 @@
+---
+// A workbench for the homepage mascot: put it in any look, see it from any side at any moment, and
+// copy out a picture and notes that say exactly what was on screen. It is for whoever is changing
+// the mascot, so only `astro dev` serves it (integrations/dev-pages.mjs) and it is never published.
+import '../styles/landing.css';
+import '../styles/mascot-hero.css';
+import '../styles/mascot-playground.css';
+import { execFileSync } from 'node:child_process';
+import SiteNav from '../components/SiteNav.astro';
+import PageHead from '../components/PageHead.astro';
+import { MUTATIONS, type Mutation } from '../lib/mascot-hero/mutations';
+import { GAZE_MAX } from '../lib/mascot-playground/view';
+
+const title = 'Mascot playground — Mutato';
+const description = 'Turn the Mutato mascot around, try on its mutations and copy out notes on what to change.';
+
+const kinds: [Mutation['kind'], string][] = [
+  ['face', 'Face'],
+  ['head', 'Head'],
+  ['body', 'Body'],
+  ['outfit', 'Outfit'],
+  ['pose', 'Pose'],
+];
+/** secondEye -> Second eye */
+const words = (look: string) => {
+  const spaced = look.replace(/[A-Z]/g, (c) => ` ${c.toLowerCase()}`);
+  return spaced[0].toUpperCase() + spaced.slice(1);
+};
+const angles = [
+  ['home', 'Homepage'],
+  ['-90', 'Left'],
+  ['90', 'Right'],
+  ['180', 'Back'],
+  ['0,75', 'Above'],
+  ['0,-60', 'Below'],
+];
+
+// The commit the page was served from, so notes say which version of the mascot they are about.
+const build = (() => {
+  try {
+    return execFileSync('git', ['describe', '--always', '--dirty', '--exclude', '*', '--abbrev=8'], { encoding: 'utf8' }).trim();
+  } catch {
+    return 'unknown';
+  }
+})();
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <PageHead title={title} description={description} canonical={false}>
+      {/* A shared view brings its theme along, for this visit only. Before first paint. */}
+      <script is:inline>
+        {
+          const theme = new URLSearchParams(location.hash.slice(1)).get('theme');
+          if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+        }
+      </script>
+    </PageHead>
+  </head>
+  <body>
+    <SiteNav />
+    <main id="main" tabindex="-1" class="mp" data-mp-root data-build={build}>
+      <h1 class="mp__title">Mascot playground</h1>
+
+      <div class="mp__view">
+        <div class="mp__frame">
+          <div class="mascot-hero__stage mp__stage" data-mp="stage">
+            <div class="mp__markers" data-mp="markers" aria-hidden="true"></div>
+          </div>
+        </div>
+        <p class="mp__message" data-mp="message" role="status"></p>
+      </div>
+
+      <div class="mp__panel">
+        <section class="mp__card" aria-labelledby="mp-looks">
+          <h2 id="mp-looks">Look</h2>
+          <div class="mp__buttons">
+            <button type="button" class="mp__button" data-mp="original" aria-pressed="true">Original</button>
+          </div>
+          {
+            kinds.map(([kind, label]) => (
+              <div class="mp__row" role="group" aria-label={label}>
+                <span class="mp__label">{label}</span>
+                <div class="mp__buttons">
+                  {MUTATIONS.filter((m) => m.kind === kind).map((m) => (
+                    <button type="button" class="mp__button" data-look={m.look} aria-pressed="false">
+                      {words(m.look)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ))
+          }
+          {
+            MUTATIONS.map((m) => (
+              <label class="mp__slider" data-amount={m.look} hidden>
+                <span>{words(m.look)}</span>
+                <input type="range" min="0" max="100" step="1" value="100" />
+                <output />
+              </label>
+            ))
+          }
+          <div class="mp__buttons">
+            <button type="button" class="mp__button" data-mp="replay" disabled>Replay the change</button>
+            <label class="mp__check"><input type="checkbox" data-mp="combine" /> Combine looks</label>
+          </div>
+        </section>
+
+        <section class="mp__card" aria-labelledby="mp-feedback">
+          <h2 id="mp-feedback">Feedback</h2>
+          <p class="mp__hint">Say what to change, and pin the spots you mean.</p>
+          <textarea class="mp__note" rows="3" data-mp="note" aria-label="What should change?" placeholder="The crown sits too far back…"></textarea>
+          <ol class="mp__pins" data-mp="pins"></ol>
+          <template data-mp="pin-row">
+            <li class="mp__pin">
+              <span class="mp-marker" data-number></span>
+              <code data-part></code>
+              <input type="text" placeholder="What about it?" />
+              <button type="button" class="mp__button">✕</button>
+            </li>
+          </template>
+          <div class="mp__buttons">
+            <button type="button" class="mp__button" data-mp="add-pin" aria-pressed="false">📍 Add a pin</button>
+          </div>
+          <div class="mp__buttons">
+            <button type="button" class="mp__button mp__button--main" data-mp="copy-picture">Copy picture</button>
+            <button type="button" class="mp__button mp__button--main" data-mp="copy-notes">Copy notes</button>
+            <button type="button" class="mp__button" data-mp="save-picture">Download picture</button>
+            <button type="button" class="mp__button" data-mp="start-over">Start over</button>
+          </div>
+          <p class="mp__hint" data-mp="copied" role="status"></p>
+          <details data-mp="preview-box">
+            <summary>What the notes say</summary>
+            <pre class="mp__preview" data-mp="preview" tabindex="0"></pre>
+          </details>
+        </section>
+
+        <section class="mp__card" aria-labelledby="mp-motion">
+          <h2 id="mp-motion">Motion</h2>
+          <div class="mp__buttons">
+            <button type="button" class="mp__button mp__button--play" data-mp="play">Pause</button>
+            <button type="button" class="mp__button" data-mp="back" aria-label="Step back">−0.05 s</button>
+            <button type="button" class="mp__button" data-mp="forward" aria-label="Step forward">+0.05 s</button>
+            <label class="mp__check">
+              Speed
+              <select data-mp="speed">
+                <option value="1">1×</option>
+                <option value="0.5">½×</option>
+                <option value="0.25">¼×</option>
+                <option value="0.1">⅒×</option>
+              </select>
+            </label>
+            <output class="mp__time" data-mp="time"></output>
+          </div>
+          <label class="mp__slider">
+            <span>Looks across</span>
+            <input type="range" min={-GAZE_MAX} max={GAZE_MAX} step="0.01" value="0" data-mp="gaze-across" />
+          </label>
+          <label class="mp__slider">
+            <span>Looks up</span>
+            <input type="range" min={-GAZE_MAX} max={GAZE_MAX} step="0.01" value="0" data-mp="gaze-up" />
+          </label>
+          <div class="mp__buttons">
+            <button type="button" class="mp__button" data-mp="gaze-ahead">Look ahead</button>
+          </div>
+        </section>
+
+        <section class="mp__card" aria-labelledby="mp-camera">
+          <h2 id="mp-camera">Camera</h2>
+          <p class="mp__hint">Drag to turn, scroll or pinch to zoom, right-drag or two fingers to slide.</p>
+          <div class="mp__buttons">
+            {
+              angles.map(([from, label]) => (
+                <button type="button" class="mp__button" data-from={from}>
+                  {label}
+                </button>
+              ))
+            }
+          </div>
+          <label class="mp__slider">
+            <span>Around</span>
+            <input type="range" min="-180" max="180" step="any" data-mp="around" />
+            <output data-mp="around-value"></output>
+          </label>
+          <label class="mp__slider">
+            <span>Height</span>
+            <input type="range" min="-89" max="89" step="any" data-mp="above" />
+            <output data-mp="above-value"></output>
+          </label>
+          <label class="mp__slider">
+            <span>Distance</span>
+            <input type="range" min="1.5" max="25" step="any" data-mp="distance" />
+            <output data-mp="distance-value"></output>
+          </label>
+          <p class="mp__hint">Seen <span data-mp="seen"></span>.</p>
+          <label class="mp__check"><input type="checkbox" data-mp="actual-size" /> At the homepage’s size</label>
+        </section>
+      </div>
+    </main>
+
+    <script>
+      import { mountPlayground } from '../lib/mascot-playground/playground';
+
+      const root = document.querySelector<HTMLElement>('[data-mp-root]')!;
+      mountPlayground(root).catch((e) => {
+        console.error('mascot playground', e);
+        root.querySelector('[data-mp="message"]')!.textContent = 'The mascot didn’t load. Reload to try again.';
+      });
+    </script>
+  </body>
+</html>

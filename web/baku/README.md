@@ -23,6 +23,9 @@ this folder. The `.blend` files are build products and stay out of git.
 3. If it needs a new model, build it in `props.js`, give any new material a colour in
    `src/lib/mascot-hero/toon.ts`, and rebuild.
 
+Under `npm run dev`, `/mascot-playground/` shows it from every side and part way in; see "Mascot playground" in
+[`../README.md`](../README.md) for that, and for feedback pasted from it.
+
 ## Rebuild
 
 Baku installs and updates with
