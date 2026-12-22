@@ -7,6 +7,7 @@ import { docsSidebar } from './src/docs-sidebar.mjs';
 import { fontsourcePackages } from './src/font-provider.mjs';
 import { sponsorUrl } from './src/sponsor.mjs';
 import cspHashes from './integrations/csp-hashes.mjs';
+import devPages from './integrations/dev-pages.mjs';
 
 // Starlight styles every markdown <table> as its own scroll box (display: block;
 // overflow: auto), so a wide one scrolls sideways on a phone, but nothing lets a
@@ -75,6 +76,8 @@ export default defineConfig({
   ],
   markdown: { processor: satteri({ hastPlugins: [focusableTables] }) },
   integrations: [
+    // The mascot playground, under `astro dev` only.
+    devPages(),
     starlight({
       title: 'Mutato',
       description:

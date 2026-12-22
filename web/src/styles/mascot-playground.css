@@ -1,0 +1,295 @@
+/* The mascot playground (dev-pages/mascot-playground.astro). The stage and its backdrop come from
+   mascot-hero.css; tokens from landing.css. */
+
+.mp {
+  display: grid;
+  gap: 16px 28px;
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 16px 16px 48px;
+}
+.mp__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  line-height: 1.2;
+}
+
+/* The mascot stays in sight while the controls scroll, over them on a phone and beside them on a
+   wide screen, so the nav makes way for it. */
+.nav {
+  position: static;
+}
+.mp__view {
+  container-type: inline-size;
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+  min-width: 0;
+  background: var(--bg);
+  border: 3px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.mp__frame {
+  display: grid;
+  place-items: center;
+}
+.mp .mp__stage {
+  --size: min(100cqw, 46dvh);
+  margin: 0;
+}
+.mp .mp__stage.is-actual-size {
+  --size: min(440px, 86vw);
+}
+@media (min-width: 1000px) {
+  .mp {
+    grid-template-columns: minmax(0, 1fr) 440px;
+    align-items: start;
+    padding-inline: 28px;
+  }
+  .mp__title {
+    grid-column: 1 / -1;
+  }
+  /* All of it shows with the page at the top too, below the nav and the title. */
+  .mp {
+    --room: calc(100dvh - 164px);
+  }
+  .mp .mp__stage {
+    --size: min(100cqw, var(--room));
+  }
+  .mp__frame {
+    min-height: var(--room);
+  }
+}
+
+.mp .mascot-hero__canvas {
+  opacity: 0;
+  /* Every drag on the stage turns the camera, so none may scroll the page. */
+  touch-action: none;
+}
+.mp.is-ready .mascot-hero__canvas {
+  opacity: 1;
+}
+/* The floor shadow is flat paint, right from the homepage's camera alone. */
+.mp:not(.is-home) .mp__stage::after {
+  opacity: 0;
+}
+
+.mp__message {
+  position: absolute;
+  inset: auto 0 10px;
+  z-index: 3;
+  margin: 0;
+  text-align: center;
+  font-weight: 700;
+  pointer-events: none;
+}
+.mp__markers {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+/* As picture.ts draws them. */
+.mp-marker {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: var(--red-fill);
+  color: #fff;
+  font: 700 13px/1 system-ui, sans-serif;
+}
+.mp__markers .mp-marker {
+  position: absolute;
+  translate: -50% -50%;
+}
+.mp__markers .mp-marker[hidden] {
+  display: none;
+}
+.mp__markers .mp-marker.is-behind {
+  opacity: 0.3;
+}
+
+.mp__panel {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.mp__card {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px 16px;
+  background: var(--panel);
+  border: 3px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.mp__card h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  line-height: 1.2;
+}
+.mp__hint {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+.mp__hint:empty {
+  display: none;
+}
+.mp__row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+.mp__label {
+  font-size: 14px;
+  color: var(--muted);
+}
+.mp__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mp__button {
+  min-height: 34px;
+  padding: 4px 11px;
+  background: var(--panel-tint);
+  color: var(--ink);
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.mp__button:hover {
+  background: var(--tint-strong);
+}
+.mp__button[aria-pressed='true'] {
+  background: var(--orange);
+  color: var(--ink-on-light);
+}
+.mp__button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.mp__button--main {
+  background: var(--green-fill);
+  color: #fff;
+}
+.mp__button--main:hover {
+  background: var(--green-fill);
+  filter: brightness(1.12);
+}
+/* As wide saying Play as saying Pause, so the buttons beside it stay put. */
+.mp__button--play {
+  min-width: 68px;
+}
+.mp__check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+}
+.mp__check select {
+  padding: 4px 6px;
+  background: var(--panel-tint);
+  color: var(--ink);
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+}
+.mp__time {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--muted-strong);
+}
+.mp__slider {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+}
+.mp__slider[hidden] {
+  display: none;
+}
+.mp__slider input {
+  width: 100%;
+  accent-color: var(--green);
+}
+.mp__slider output {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: right;
+}
+
+/* 16px text: iOS Safari zooms the page in on a smaller field. */
+.mp__note,
+.mp__pin input {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--panel-tint);
+  color: var(--ink);
+  border: 2px solid var(--line);
+  border-radius: 10px;
+  font: 600 16px/1.4 var(--font-body);
+}
+.mp__note {
+  resize: vertical;
+}
+.mp__pins {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.mp__pins:empty {
+  display: none;
+}
+.mp__pin {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+}
+.mp__pin code {
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+.mp summary {
+  font-size: 14px;
+  cursor: pointer;
+}
+.mp__preview {
+  max-height: 320px;
+  margin: 8px 0 0;
+  padding: 10px;
+  overflow: auto;
+  background: var(--tint);
+  border-radius: 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
