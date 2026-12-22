@@ -2,54 +2,9 @@
 // on it, the "tests" run, and the mutant is either killed (it eases back) or survives.
 
 import * as THREE from 'three';
-import { KILLED, MUTATIONS, statusOf, SURVIVED, SURVIVED_NOTE, type Operator } from './mutations';
-import { ease, INK, loadMascot, outlineMaterial, prefersReducedMotion, renderLoop, setKey, webglAvailable, type Mascot } from './toon';
-
-const leafDrop = new THREE.Vector3();
-
-/** Bends the eye stalk over: its Droop key, with the stalk eye carried along to match. */
-function droop(m: Mascot, t: number): void {
-  setKey(m, 'Droop', t);
-  const tip = m.parts.get('StalkTip');
-  const to = m.parts.get('StalkTipDroop');
-  if (!tip || !to) return;
-  tip.userData.rest ??= { p: tip.position.clone(), q: tip.quaternion.clone() };
-  const rest = tip.userData.rest as { p: THREE.Vector3; q: THREE.Quaternion };
-  tip.position.lerpVectors(rest.p, to.position, t);
-  tip.quaternion.slerpQuaternions(rest.q, to.quaternion, t);
-}
-
-/** Turns the potato glowing green, 0 to 1. Set up by mountHero, which owns the materials. */
-let glowTo: (t: number) => void = () => {};
-
-/** How each mutation looks: moves the potato `t` of the way into it (0 = original, 1 = mutated). */
-const APPLY: Record<Operator, (m: Mascot, t: number) => void> = {
-  Equality: (m, t) => {
-    const s = Math.max(0.0001, ease.outBack(t));
-    for (const n of ['MutantEye', 'MutantRim', 'MutantPupil', 'MutantGlint']) m.parts.get(n)?.scale.setScalar(s);
-  },
-  Boolean: (m, t) => setKey(m, 'Frown', ease.inOut(t)),
-  Arithmetic: (_, t) => glowTo(ease.inOut(t)),
-  Comparison: (m, t) => droop(m, ease.outBack(t)),
-  BlockRemoval: (m, t) => {
-    for (let i = 0; i < 4; i++) {
-      const p = m.parts.get(`LeafPivot${i}`);
-      if (!p) continue;
-      const k = Math.min(1, Math.max(0, t * 1.4 - i * 0.1));
-      p.userData.rest ??= p.position.clone();
-      leafDrop.set(0, -2.2 * k * k, 0.3 * k);
-      p.position.copy(p.userData.rest).add(leafDrop);
-      p.rotation.x = 2 * k;
-      p.scale.setScalar(Math.max(0.0001, 1 - k));
-    }
-  },
-  Logical: (m, t) => {
-    const flip = m.parts.get('Flip');
-    if (flip) flip.rotation.z = Math.PI * ease.outBack(t);
-  },
-  String: (m, t) => setKey(m, 'Boxy', ease.outBack(t)),
-  Update: (m, t) => setKey(m, 'Spiky', ease.outBack(t)),
-};
+import { createLooks } from './looks';
+import { inSeason, KILLED, MUTATIONS, shuffle, statusOf, SURVIVED, SURVIVED_NOTE, type Mutation } from './mutations';
+import { ease, INK, loadMascot, outlineMaterial, prefersReducedMotion, renderLoop, webglAvailable } from './toon';
 
 /**
  * Gives each face of the Boxy body its own tone. The toon shading has two flat bands, and the
@@ -107,7 +62,8 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   if (!webglAvailable()) return;
   const stage = host.querySelector<HTMLElement>('[data-hero-stage]')!;
   const button = host.querySelector<HTMLButtonElement>('[data-hero-mutate]')!;
-  // One chip per mutation, all stacked in one spot; the current one is shown (see the CSS).
+  // One chip per mutation, in and out of season, all stacked in one spot; the current one is
+  // shown (see the CSS).
   const chips = [...host.querySelectorAll<HTMLElement>('[data-hero-chips] > .mutation-chip')];
   const run = host.querySelector<HTMLElement>('[data-hero-run]')!;
   const testName = host.querySelector<HTMLElement>('[data-hero-test]')!;
@@ -137,22 +93,20 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   // Wrap the mascot: `turn` follows the pointer, `flip` turns it over around its middle.
   const turn = new THREE.Group();
   const flip = new THREE.Group();
-  flip.name = 'Flip';
   flip.position.y = 1.0;
   mascot.root.position.y -= 1.0;
-  mascot.parts.set('Flip', flip);
   flip.add(mascot.root);
   turn.add(flip);
   scene.add(turn);
-  for (const n of ['MutantEye', 'MutantRim', 'MutantPupil', 'MutantGlint']) mascot.parts.get(n)?.scale.setScalar(0.0001);
 
   // The glow: the skin turns lime and lights up, its outline turns bright green and thickens
-  // into a halo, and the aura behind (CSS, --glow) brightens. The body gets its own materials.
+  // into a halo, and the aura behind (CSS, --glow) brightens. For a plain potato the skin dulls and
+  // the aura goes (--plain). The body gets its own materials, but not the marks under it.
   const skins: THREE.MeshToonMaterial[] = [];
   const halos: THREE.MeshBasicMaterial[] = [];
   mascot.parts.get('Body')?.traverse((o) => {
     const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
+    if (!mesh.isMesh || mesh.name === 'SpudMarks') return;
     if (mesh.name.endsWith('__outline')) {
       const halo = outlineMaterial(0.022);
       mesh.material = halo;
@@ -165,12 +119,13 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     }
   });
   const potato = skins[0]?.color.clone() ?? new THREE.Color();
+  const russet = new THREE.Color(0xc18c50);
   const lime = new THREE.Color(0x9dff4a);
   const ink = new THREE.Color(INK);
   const neon = new THREE.Color(0x5dff2a);
-  glowTo = (t) => {
+  const colourSkin = (t: number, plain: number) => {
     for (const skin of skins) {
-      skin.color.lerpColors(potato, lime, t);
+      skin.color.lerpColors(potato, russet, plain).lerp(lime, t);
       skin.emissive.copy(neon);
       skin.emissiveIntensity = 0.55 * t;
     }
@@ -179,7 +134,12 @@ export async function mountHero(host: HTMLElement): Promise<void> {
       halo.userData.outline.value = 0.022 + 0.05 * t;
     }
     host.style.setProperty('--glow', String(t));
+    host.style.setProperty('--plain', String(plain));
   };
+  const looks = createLooks(mascot, flip, {
+    skin: colourSkin,
+    lift: (t) => host.style.setProperty('--lift', String(t)),
+  });
 
   // Eyes that watch a point just in front of the screen, which follows the pointer, so they keep
   // looking out at you as the potato turns. Each pupil (and its glint) has its origin at its
@@ -269,10 +229,13 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   );
 
   // ---- mutations
-  // Clicks step through MUTATIONS in order, looping, and each one starts at once: whatever is
-  // still on the potato eases off while the next one comes in, so rapid clicks can have several
-  // easing off together. Each operator moves its own parts, so they don't fight.
-  type Mutation = (typeof MUTATIONS)[number];
+  // Clicks step through today's mutations, shuffled afresh each lap, and each one starts at once:
+  // whatever is still on the potato eases off while the next one comes in, so rapid clicks can
+  // have several easing off together. looks.ts poses the potato from all of them.
+  // Seasonal ones can be seen out of season with ?date=2027-01-01.
+  const date = new URLSearchParams(location.search).get('date');
+  const playlist = inSeason(date ? new Date(`${date}T12:00`) : new Date());
+  let lap = shuffle(playlist);
   const MUTATE = 0.7;
   const TESTING = 0.9;
   const REVERT = 0.6;
@@ -291,15 +254,15 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   // the whole suite running, and lands on the mutant's own test as its verdict comes in.
   const TICK = 0.06;
   const TICKS = Math.round((MUTATE + TESTING) / TICK);
-  let at = 0; // the active mutation's place in MUTATIONS
+  let at = 0; // the active mutation's place in the lap
   let runStart = 0;
   const runningTest = (now: number) => {
     const left = Math.max(0, TICKS - Math.floor((now - runStart) / TICK));
-    return MUTATIONS[(((at - left) % MUTATIONS.length) + MUTATIONS.length) % MUTATIONS.length].test;
+    return lap[(((at - left) % lap.length) + lap.length) % lap.length].test;
   };
   const show = (t: number) => {
     shown = t;
-    APPLY[active!.operator](mascot, t);
+    looks.set(active!.look, t);
   };
 
   // A squash on each click, so a tap registers the moment it lands: the potato drops onto its
@@ -316,19 +279,21 @@ export async function mountHero(host: HTMLElement): Promise<void> {
     const now = performance.now() / 1000;
     if (!still) boopAt = now;
     if (active && shown > 0) {
-      if (still) APPLY[active.operator](mascot, 0);
+      if (still) looks.set(active.look, 0);
       else leaving.push({ m: active, from: shown, start: now });
     }
-    const i = next;
-    next = (next + 1) % MUTATIONS.length;
-    active = MUTATIONS[i];
+    if (next === lap.length) {
+      lap = shuffle(playlist, lap);
+      next = 0;
+    }
+    at = next++;
+    active = lap[at];
     // If it is still easing off from a lap ago, it turns round from there.
     const back = leaving.find((l) => l.m === active);
     from = back ? leftOf(back, now) : 0;
     leaving = leaving.filter((l) => l !== back);
     shown = from;
-    chips.forEach((c, j) => c.classList.toggle('is-on', j === i));
-    at = i;
+    chips.forEach((c, j) => c.classList.toggle('is-on', MUTATIONS[j] === active));
     runStart = now;
     testName.textContent = still ? active.test : runningTest(now);
     verdict.textContent = active.survives ? SURVIVED : KILLED;
@@ -345,7 +310,7 @@ export async function mountHero(host: HTMLElement): Promise<void> {
   canvas.style.cursor = 'pointer';
 
   const step = (now: number) => {
-    for (const l of leaving) APPLY[l.m.operator](mascot, leftOf(l, now));
+    for (const l of leaving) looks.set(l.m.look, leftOf(l, now));
     leaving = leaving.filter((l) => now - l.start < REVERT);
     if (!active) return;
     const t = now - phaseStart;
@@ -384,18 +349,20 @@ export async function mountHero(host: HTMLElement): Promise<void> {
 
   const loop = renderLoop(stage, (now, dt) => {
     step(now);
+    // A plain potato doesn't rock, or turn to the pointer.
+    const alive = looks.apply(still ? null : now);
     // The gaze eases after the pointer; with reduced motion it jumps there (the frame a pointer
     // move wakes has no elapsed time to ease by, and no frames follow it).
     if (still) look.copy(pointer);
     else look.lerp(pointer, 1 - Math.exp(-dt * 4));
-    turn.rotation.y = look.x * 0.4;
-    turn.rotation.x = -look.y * 0.12;
+    turn.rotation.y = look.x * 0.4 * alive;
+    turn.rotation.x = -look.y * 0.12 * alive;
     if (!still) {
       // A ±2° rock every five seconds, lifting a little at each end of the swing, as the flat
       // mascot (components/Mascot.astro) rocks.
       const swing = Math.cos(now * ((2 * Math.PI) / 5));
-      turn.rotation.z = swing * ((2 * Math.PI) / 180);
-      turn.position.y = swing * swing * 0.02;
+      turn.rotation.z = swing * ((2 * Math.PI) / 180) * alive;
+      turn.position.y = swing * swing * 0.02 * alive;
       boop(now);
     }
     // The gaze is aimed with the eyes open: a squashed eyeball would skew it.

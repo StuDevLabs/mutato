@@ -17,7 +17,16 @@ export const COLORS = {
   stem: '#2f8c3c',
   cheek: '#ff9a7a',
   white: '#ffffff',
-  red: '#ff5a3c',
+  red: '#e5392e',
+  gold: '#ffc629',
+  party: '#7a4fd6',
+  mark: '#6f4d27',
+  leather: '#3d3e4a',
+  lapel: '#565968',
+  seam: '#74778c',
+  lens: '#2d3654',
+  metal: '#aab6c6',
+  glass: '#9fd8ff',
 };
 
 export const svg = (x, y, depth = 0) => [(x - 120) / 100, depth, (200 - y) / 100];
@@ -175,6 +184,38 @@ export function capData(radius, dir, angle, { rings = 6, segs = 32 } = {}) {
   for (let s = 0; s < segs; s++) faces.push([0, idx(1, s), idx(1, s + 1)]);
   for (let r = 1; r < rings; r++)
     for (let s = 0; s < segs; s++) faces.push([idx(r, s), idx(r + 1, s), idx(r + 1, s + 1), idx(r, s + 1)]);
+  return { verts, faces };
+}
+
+// Axis-aligned boxes as one mesh, each `{ at, size }` with its own eight corners.
+export function boxesData(boxes) {
+  const verts = [];
+  const faces = [];
+  const corners = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]];
+  const sides = [[0, 3, 2, 1], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]];
+  for (const { at, size } of boxes) {
+    const first = verts.length;
+    for (const c of corners) verts.push(c.map((s, i) => at[i] + (s * size[i]) / 2));
+    for (const side of sides) faces.push(side.map((i) => first + i));
+  }
+  return { verts, faces };
+}
+
+// A closed ring in the XY plane, `rx` by `ry`, its tube's radius `radius(angle)`.
+export function ringData(rx, ry, radius, { segs = 64, sides = 12 } = {}) {
+  const verts = [];
+  const faces = [];
+  for (let i = 0; i < segs; i++) {
+    const a = (2 * Math.PI * i) / segs;
+    const r = radius(a);
+    for (let s = 0; s < sides; s++) {
+      const b = (2 * Math.PI * s) / sides;
+      verts.push([(rx + r * Math.cos(b)) * Math.cos(a), (ry + r * Math.cos(b)) * Math.sin(a), r * Math.sin(b)]);
+    }
+  }
+  const idx = (i, s) => (i % segs) * sides + (s % sides);
+  for (let i = 0; i < segs; i++)
+    for (let s = 0; s < sides; s++) faces.push([idx(i, s), idx(i + 1, s), idx(i + 1, s + 1), idx(i, s + 1)]);
   return { verts, faces };
 }
 
