@@ -620,7 +620,8 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
             Properties = new()
             {
                 ["path"] = PathArg,
-                ["since"] = Str("mutate only code changed since this git ref (merge-base, working tree included)"),
+                ["since"] = Str(
+                    "mutate only code changed since this git ref (merge-base, working tree included), or \"auto\": the default branch outside CI, a pull request's base in GitHub Actions, where an event without one, such as a push, runs everything"),
                 ["files"] = StrArray(
                     "mutate only source files matching these globs, each optionally narrowed to lines: "
                     + "\"src/Parser.cs:120-180\", \"Parser.cs:57\", \"**/Retry/*.cs\". A mutant whose span overlaps "

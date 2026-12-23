@@ -485,7 +485,8 @@ const optInFlags = [
             <p>
               <code>mutato --since origin/main</code> uses merge-base semantics — including your
               uncommitted edits — to mutate and score only changed lines, making mutation testing
-              practical as a pull-request check.
+              practical as a pull-request check. In GitHub Actions, <code>--since auto</code> finds
+              the pull request’s base itself.
             </p>
           </article>
 

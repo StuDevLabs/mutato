@@ -90,6 +90,12 @@ public class SinceScopeTests
         return Harness.Run("dotnet", argv, dir, timeoutSec: 420, env);
     }
 
+    static string GitOut(string dir, string rev)
+    {
+        var run = Harness.Run("git", ["rev-parse", rev], dir, timeoutSec: 60);
+        return run.StdOut.Trim();
+    }
+
     static void AppendNewMethod(string dir)
     {
         File.AppendAllText(Path.Combine(dir, "SinceScope", "Calc.cs"), NewMethod);
@@ -232,6 +238,69 @@ public class SinceScopeTests
         await Assert.That(hit.StdOut).Contains("SinceScope.Calc matched, but has no mutants in the changed lines")
             .Because(hit.Merged);
         await Assert.That(hit.StdOut).DoesNotContain("baseline green");
+    }
+
+    /// <summary>A GitHub Actions job as mutato sees one: the variables and the event payload, over a checkout two
+    /// commits deep of the merge GitHub makes of a pull request.</summary>
+    [Test]
+    public async Task Since_auto_in_the_config_scopes_a_pull_request_job_to_its_change_and_a_push_to_everything()
+    {
+        var origin = SetUpRepo("since-auto-origin");
+        Git(origin, "checkout", "-b", "feature");
+        AppendNewMethod(origin);
+        Git(origin, "commit", "-am", "change");
+        Git(origin, "checkout", "main");
+        File.WriteAllText(Path.Combine(origin, "SinceScope", "Elsewhere.cs"),
+            "namespace SinceScope;\npublic static class Elsewhere { public static int Two(int a) { return a + 2; } }\n");
+        Git(origin, "add", "-A");
+        Git(origin, "commit", "-m", "main moved on");
+        Git(origin, "merge", "--no-ff", "-m", "merge", "feature");
+        var dir = Path.Combine(origin, "..", "since-auto-job");
+        if (Directory.Exists(dir))
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+        Git(origin, "clone", "--depth=2", new Uri(origin).AbsoluteUri, dir);
+        dir = Path.GetFullPath(dir);
+        Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
+        File.WriteAllText(Path.Combine(dir, ".mutato", "config.json"),
+            $$"""
+             { "projects": ["{{Target}}"], "test-projects": ["{{Tests}}"], "since": "auto" }
+             """);
+        var payload = Path.Combine(origin, "..", "since-auto-event.json");
+        File.WriteAllText(payload, $$"""
+            {"pull_request":{"number":7,"head":{"sha":"{{GitOut(origin, "feature")}}"},"base":{"ref":"main"} } }
+            """);
+        var json = Path.Combine(dir, "report.json");
+
+        Dictionary<string, string> Job(string eventName) => new()
+        {
+            ["GITHUB_ACTIONS"] = "true",
+            ["GITHUB_EVENT_NAME"] = eventName,
+            ["MUTATO_NO_GITHUB_ANNOTATIONS"] = "1",
+        };
+
+        var pullRequest = Mutate(dir, new Dictionary<string, string>(Job("pull_request"))
+        {
+            ["GITHUB_EVENT_PATH"] = payload,
+        }, "--json", json, "--no-html");
+
+        await Assert.That(pullRequest.StdOut).Contains(
+                $"--since auto: pull request #7 into main, whose merge commit is checked out: comparing with {GitOut(dir, "HEAD^1")[..12]}")
+            .Because(pullRequest.Merged);
+        var rows = Harness.ParseReport(json);
+        await Assert.That(rows).Contains(r => r.Mutato == "Arithmetic" && r.Status == "Killed");
+        var newCodeStartsAt = File.ReadAllLines(Path.Combine(dir, "SinceScope", "Calc.cs"))
+            .TakeWhile(l => !l.Contains("class Extra")).Count();
+        await Assert.That(rows.Where(r => r.Line < newCodeStartsAt)).IsEmpty();
+
+        var push = Mutate(dir, Job("push"), "--json", json, "--no-html");
+
+        await Assert
+            .That(push.StdOut)
+            .Contains("--since auto: the push event has no pull request")
+            .Because(push.Merged);
+        await Assert.That(Harness.ParseReport(json).Count).IsGreaterThan(rows.Count);
     }
 
     [Test]

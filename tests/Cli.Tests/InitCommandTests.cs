@@ -87,7 +87,7 @@ public class InitCommandTests : IDisposable
 
         await Assert.That(diag.ToString()).IsEmpty();
         await Assert.That(cfg.Workers).IsEqualTo(4);
-        await Assert.That(cfg.Since).IsEqualTo("origin/main");
+        await Assert.That(cfg.Since).IsEqualTo("auto");
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(60);
     }
 

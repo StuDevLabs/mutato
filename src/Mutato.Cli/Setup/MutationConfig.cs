@@ -71,7 +71,7 @@ internal sealed class MutationConfig
     {
         get; set;
     }
-    /// <summary>Git ref for incremental runs (--since): a ref name, never a path — not
+    /// <summary>Git ref for incremental runs (--since), or <c>auto</c>: a ref name, never a path — not
     /// resolved against the config directory.</summary>
     public string? Since
     {

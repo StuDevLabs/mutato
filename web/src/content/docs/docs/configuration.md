@@ -366,6 +366,13 @@ too: either pastes back into `--filter`, the signature naming that one overload.
 (`MyLib.Parse.token`): F# selectors take no parameter types, and code in a class's
 `let` belongs to that `let`.
 
+`--since` (config `since`) takes a git ref and keeps the mutants on lines changed
+since your branch left it, uncommitted edits included. `--since auto` picks the
+base for you: the pull request's own [in GitHub
+Actions](/docs/ci/#what---since-auto-compares-with), and on your machine the
+default branch (`origin/HEAD`, else `origin/main`, `origin/master`, `main` or
+`master`). To name a branch that is itself called `auto`, write `refs/heads/auto`.
+
 A `--since` run's score is a score of the changed lines, not of the project. The
 summary and every report say so, and name what the run was compared with:
 `Changed lines only, since origin/main (1a2b3c4d)`, where the commit is the merge
