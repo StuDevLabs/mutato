@@ -166,7 +166,7 @@ internal static class CliApp
         { Description = "neither read nor write the run history" };
         var reuse = new Option<bool>("--reuse")
         {
-            Description = "take steady verdicts from the run history instead of re-running them: a survivor, a mutant a named test killed two runs running, or one that hung three runs running (two, if each ran five times its tests' own time or more, or crashed the test process) is not run again when its source lines, the rest of its member, the names and code of its covering tests, mutato's verdict epoch and the host are all unchanged and its verdict has never flipped. A change elsewhere in the code under test, a file a test reads or a package version is not seen; the report says which verdicts were reused. Default: every verdict is observed in the run that reports it"
+            Description = "take steady survivors and repeated hangs from the run history instead of re-running them. A survivor runs only the covering tests that are new or changed since it survived, and isn't run at all when none is. A mutant that hung three runs running (two, if each ran five times its tests' own time or more, or crashed the test process) isn't run again while its covering tests are unchanged. Either way its source lines, the rest of its member, mutato's verdict epoch and the host must be unchanged and its verdict never have flipped. Every other kill is run again, its known killer first. A change elsewhere in the code under test, a file a test reads or a package version is not seen; the report says which verdicts were reused. Default: every verdict is observed in the run that reports it"
         };
         var noReuse = new Option<bool>("--no-reuse")
         {

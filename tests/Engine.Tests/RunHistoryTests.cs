@@ -55,10 +55,10 @@ public class RunHistoryTests
 /// <summary>
 /// Survivor reuse end to end, on a scratch copy of KnownVerdicts, whose survivors are deliberate gaps. The
 /// second run takes them from the history and reaches the same verdicts as the first; a new test that covers one
-/// of them changes its covering tests, so it is re-run and killed while the rest are still reused.
+/// of them is one it hasn't survived, so it runs against that test and is killed, while the rest are still reused.
 ///
-/// Revert check: dropping the covering-tests comparison from the reuse rule leaves ZeroBlind's mutants Survived in
-/// the third run, though the new test kills them.
+/// Revert check: taking every steady survivor whatever covers it now leaves ZeroBlind's mutants Survived in the third
+/// run, though the new test kills them.
 /// </summary>
 [NotInParallel("fixture:KnownVerdicts")]
 public class SurvivorReuseTests
@@ -70,7 +70,7 @@ public class SurvivorReuseTests
             .Text
             .RegularExpressions
             .Regex
-            .Match(stdout, @"(\d+) survivor\(s\), \d+ kill\(s\) and \d+ hang\(s\) reused");
+            .Match(stdout, @"(\d+) survivor\(s\) and \d+ hang\(s\) reused");
         var rechecked = System.Text.RegularExpressions.Regex.Match(stdout, @"re-checked (\d+) reusable");
         return (reused.Success ? int.Parse(reused.Groups[1].Value) : 0,
             rechecked.Success ? int.Parse(rechecked.Groups[1].Value) : 0);
@@ -231,7 +231,9 @@ public class SurvivorReuseTests
         var cold = Harness.ReportMutantNodes(third).Where(m => m["status"]!.GetValue<string>() == "Survived"
             && m["statusReason"]!.GetValue<string>().StartsWith("cold one-shot")).ToList();
         await Assert.That(cold.Count).IsEqualTo(1).Because(r3.Merged);
-        // By now kills are reusable too, so the re-checked slice mixes both: read what was reused off the report.
+        await Assert.That(r3.StdOut).Contains("survivor(s) run only their new or changed covering tests")
+            .Because(r3.Merged);
+        // The re-checked slice can hold any survivor: read what was reused off the report.
         var (reused3, _) = Reuse(r3.StdOut);
         var rows = Harness.ReportMutantNodes(third);
 
@@ -248,5 +250,109 @@ public class SurvivorReuseTests
         await Assert.That(rows.Where(m => closedKeys.Contains((m["location"]!["start"]!["line"]!.GetValue<int>(),
                 m["mutatorName"]!.GetValue<string>(), m["replacement"]!.GetValue<string>())))
                 .Any(IsReused)).IsFalse().Because(r3.Merged);
+    }
+
+    /// <summary>
+    /// Tests edited between two runs, one mutant for each way that can go: a survivor its edited test now kills, one
+    /// the edited test still passes, survivors no edited test covers, and a kill whose test no longer fails.
+    /// Revert checks: reusing a survivor whatever its tests' code is leaves the first Survived; running it against all
+    /// its tests again loses the second's reason; reusing a kill leaves the last Killed.
+    /// </summary>
+    [Test]
+    public async Task An_edited_test_reruns_only_what_it_can_change_and_a_kill_always_runs()
+    {
+        var root = Harness.CopyFixture("KnownVerdicts", "edited-tests");
+        var scratch = Harness.ScratchDir("edited-tests-out");
+        var history = Path.Combine(scratch, "history.bin");
+        var pinned = Path.Combine(root, "KnownVerdicts.Tests", "VerdictsTests.cs");
+
+        void WriteEdited(string tail, string tag, string more = "") => File.WriteAllText(
+            Path.Combine(root, "KnownVerdicts.Tests", "EditedTests.cs"), $$"""
+            using KnownVerdicts;
+            using TUnit.Assertions;
+            using TUnit.Assertions.Extensions;
+            using TUnit.Core;
+
+            namespace KnownVerdicts.Tests;
+
+            public class EditedTests
+            {
+                [Test]
+                public async Task Tail_again() => await Assert.That(Verdicts.Tail([{{tail}}])).IsEqualTo(8);
+
+                [Test]
+                public async Task Tag_again() => await Assert.That(Verdicts.Tag()).IsNotEqualTo("{{tag}}");
+                {{more}}
+            }
+            """);
+
+        async Task<(Dictionary<string, JsonNode> Mutants, ProcResult Run)> RunAsync(string name)
+        {
+            var report = Path.Combine(scratch, name);
+            var r = Harness.MutateIn(root,
+            [
+                "--project", Path.Combine(root, "KnownVerdicts", "KnownVerdicts.csproj"),
+                "--test-project", Path.Combine(root, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
+                "--json", report,
+                "--workers", "2",
+                "--history", history,
+                "--reuse",
+            ]);
+            await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+            // Its place in the file and its replacement: two operators can offer the same one at one place.
+            return (Harness.ReportMutantNodes(report).GroupBy(
+                    m => $"{m["location"]!["start"]!["line"]} {m["replacement"]}")
+                .ToDictionary(g => g.Key, g => g.First()), r);
+        }
+
+        static string Status(JsonNode m) => m["status"]!.GetValue<string>();
+
+        static string Reason(JsonNode m) => m["statusReason"]?.GetValue<string>() ?? "";
+
+        WriteEdited("8", "x");
+        var (first, r1) = await RunAsync("first.json");
+        var line = File.ReadAllLines(Path.Combine(root, "KnownVerdicts", "Verdicts.cs")).ToList();
+
+        string KeyAt(string code, string replacement) => $"{line.FindIndex(l => l.Contains(code)) + 1} {replacement}";
+
+        var tail = KeyAt("xs.Last();", "xs.First()");
+        var tag = KeyAt("=> \"tag\";", "\"\"");
+        var fallback = KeyAt("Fallback()", "true");
+        var atLeastTen = KeyAt("AtLeastTen(", "x > 10");
+        var head = KeyAt("xs.First();", "xs.Last()");
+        foreach (var key in new[] { tail, tag, fallback, atLeastTen, head })
+        {
+            await Assert.That(first.ContainsKey(key)).IsTrue()
+                .Because($"no mutant '{key}' among: {string.Join(" | ", first.Keys)}");
+        }
+        foreach (var key in new[] { tail, tag, fallback, atLeastTen })
+        {
+            await Assert.That(Status(first[key])).IsEqualTo("Survived").Because(key + "\n" + r1.Merged);
+        }
+        await Assert.That(Status(first[head])).IsEqualTo("Killed").Because(r1.Merged);
+
+        // Two elements tell Last() from First(); another string tells nothing more of the tag; one element no longer
+        // tells First() from Last(); and the test added covers none of these.
+        WriteEdited("7, 8", "y", """
+            [Test]
+                public async Task Add_again() => await Assert.That(Verdicts.Add(1, 1)).IsEqualTo(2);
+            """);
+        File.WriteAllText(pinned, File.ReadAllText(pinned).Replace("Verdicts.Head([1, 2])", "Verdicts.Head([1])"));
+        var (second, r2) = await RunAsync("second.json");
+
+        await Assert.That(Status(second[tail])).IsEqualTo("Killed").Because(r2.Merged);
+        await Assert.That(Reason(second[tail])).DoesNotContain("reused").Because(r2.Merged);
+        await Assert.That(Status(second[tag])).IsEqualTo("Survived").Because(r2.Merged);
+        await Assert.That(Reason(second[tag])).Contains("it survived the other 1 in an earlier run").Because(r2.Merged);
+        await Assert.That(Reason(second[fallback])).StartsWith("reused from the run history").Because(r2.Merged);
+        await Assert.That(Reason(second[atLeastTen])).StartsWith("reused from the run history").Because(r2.Merged);
+        await Assert.That(Status(second[head])).IsEqualTo("Survived").Because(r2.Merged);
+        await Assert.That(second.Values.Where(m => Status(m) == "Killed" && Reason(m).StartsWith("reused"))).IsEmpty()
+            .Because(r2.Merged);
+
+        // The survivor that ran one of its tests was recorded with both, so nothing is left to run for it.
+        var (third, r3) = await RunAsync("third.json");
+        await Assert.That(Reason(third[tag])).StartsWith("reused from the run history").Because(r3.Merged);
+        await Assert.That(Status(third[tail])).IsEqualTo("Killed").Because(r3.Merged);
     }
 }

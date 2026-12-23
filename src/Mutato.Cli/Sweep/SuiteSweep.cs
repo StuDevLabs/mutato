@@ -87,8 +87,8 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         var fileSiblings = warmCovered.ToList();
         var reuse = history is not null && plan.Reuse == ReuseMode.Verdicts
             ? HistoryReuse.Reuse(history, warmCovered, cold,
-                (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : suiteHistory.DecisionOf(m), plan.TimeoutSec,
-                ledger, ui, RunHistory.Today(plan.Time))
+                (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : suiteHistory.DecisionOf(m),
+                suiteHistory.LeftToRun, plan.TimeoutSec, ledger, ui, RunHistory.Today(plan.Time))
             : null;
         Reuse = reuse;
         if (reuse is { Reused.Count: > 0 })
@@ -140,7 +140,8 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             survivedLastRun: survivedLastRun,
             replayTrusted: killsSeenBefore,
             killedLastRun: killedLastRun,
-            fileSiblings: fileSiblings)
+            fileSiblings: fileSiblings,
+            narrowed: reuse?.Narrowed)
         {
             // The host the workers really built, since a TUnit host can fall back to the MTP one.
             SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
@@ -251,8 +252,8 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 RunTrace.Field("warm_mutants", warmCovered.Count),
                 RunTrace.Field("no_coverage_mutants", covered.NoCoverage),
                 RunTrace.Field("reused_survivors", reuse?.Survivors ?? 0),
-                RunTrace.Field("reused_kills", reuse?.Kills ?? 0),
                 RunTrace.Field("reused_hangs", reuse?.Hangs ?? 0),
+                RunTrace.Field("narrowed_survivors", reuse?.Narrowed.Count ?? 0),
                 RunTrace.Field("cold_mutants", cold.Count),
                 RunTrace.Field("warm_first_mutants", warmFirst.Count),
                 RunTrace.Field("off_flow_mutants", offFlow.Count));

@@ -20,10 +20,11 @@ internal sealed record LoadedHistory(string Path, RunHistory File, Dictionary<in
         .ToDictionary(kv => kv.Key, kv => kv.Value);
 }
 
-/// <summary>What reuse did this run: the verdicts it took from the history, and the ones whose turn it was
-/// to be re-checked instead, with what the history expected of them.</summary>
-internal sealed record ReuseOutcome(HashSet<int> Reused, int Survivors, int Kills, int Hangs,
-    Dictionary<int, HistoryVerdict> Rechecked);
+/// <summary>What reuse did this run: the verdicts it took from the history, the ones whose turn it was
+/// to be re-checked instead, with what the history expected of them, and the survivors that run only the covering tests
+/// they haven't survived yet, with those tests' uids.</summary>
+internal sealed record ReuseOutcome(HashSet<int> Reused, int Survivors, int Hangs,
+    Dictionary<int, HistoryVerdict> Rechecked, Dictionary<int, string[]> Narrowed);
 
 /// <summary>Reading the run history at the start of a run, taking the verdicts it allows, and writing back what the run
 /// observed.</summary>
@@ -121,13 +122,20 @@ internal static class HistoryReuse
     /// <summary>Takes from the history every verdict <see cref="RunHistory.CanReuse"/> allows, and leaves the rest to be
     /// run: those not reusable, and the slice whose <see cref="RunHistory.RecheckTurn"/> it is, which runs as usual and
     /// is compared with the history when the run ends. <paramref name="decisionOf"/> is how this run decides a mutant,
-    /// for its entry to be checked against: a survivor's entry by every suite that would run it (ADR 0002).</summary>
+    /// for its entry to be checked against: a survivor's entry by every suite that would run it (ADR 0002).
+    /// <paramref name="leftToRun"/> is which covering tests a survivor hasn't survived yet, null when only its whole key
+    /// can say (<see cref="SuiteHistory.LeftToRun"/>). With none left it is reused; with some it still runs, on those alone
+    /// where they can decide it and it isn't its turn to be re-checked, on all of them otherwise.</summary>
     public static ReuseOutcome Reuse(LoadedHistory history, List<Mutant> warmCovered, List<Mutant> cold,
-        Func<Mutant, HistoryEntry, SuiteDecision> decisionOf, int timeoutSec, VerdictLedger ledger, RunUi ui, int today)
+        Func<Mutant, HistoryEntry, SuiteDecision> decisionOf,
+        Func<Mutant, HistoryEntry, SuiteDecision, SurvivorTests?> leftToRun, int timeoutSec, VerdictLedger ledger, RunUi ui,
+        int today)
     {
         var reused = new HashSet<int>();
         var rechecked = new Dictionary<int, HistoryVerdict>();
-        int survivors = 0, kills = 0, hangs = 0, due = 0, oldest = 0;
+        var narrowed = new Dictionary<int, string[]>();
+        int survivors = 0, hangs = 0, due = 0, oldest = 0;
+        long left = 0, covering = 0;
         foreach (var m in warmCovered.Concat(cold))
         {
             if (!history.Keys.TryGetValue(m.Id, out var key) || !history.File.Entries.TryGetValue(key, out var e))
@@ -135,7 +143,26 @@ internal static class HistoryReuse
                 continue;
             }
             var d = decisionOf(m, e);
-            if (!history.File.CanReuse(e, d.Covering, d.Route, d.Host, d.Suite, timeoutSec, d.Setup, d.Setups))
+            var tests = leftToRun(m, e, d);
+            if (tests is { Tests.Length: > 0 } some)
+            {
+                if (some.MayNarrow && some.Tests.Length < some.Covering && !history.File.RecheckTurn(key, e))
+                {
+                    narrowed[m.Id] = some.Tests;
+                    left += some.Tests.Length;
+                    covering += some.Covering;
+                }
+                continue;
+            }
+            if (tests is null && !history.File.CanReuse(
+                    e,
+                    d.Covering,
+                    d.Route,
+                    d.Host,
+                    d.Suite,
+                    timeoutSec,
+                    d.Setup,
+                    d.Setups))
             {
                 continue;
             }
@@ -149,16 +176,8 @@ internal static class HistoryReuse
             if (e.Verdict == HistoryVerdict.Survived)
             {
                 ledger.Record(m.Id, MutantStatus.Survived,
-                    reason: "reused from the run history: it survived last run, and its member's code and covering tests are unchanged");
+                    reason: "reused from the run history: it survived every test that covers it now, and their code and its member's are unchanged");
                 survivors++;
-            }
-            else if (e.Verdict == HistoryVerdict.Killed)
-            {
-                // The report names the test that killed it, in the id space coveredBy uses, when that test is still here.
-                var by = history.KnownKillers.TryGetValue(m.Id, out var uids) && uids.Length == 1 ? uids[0] : null;
-                ledger.Record(m.Id, MutantStatus.Killed, killedBy: by,
-                    reason: $"reused from the run history: a named test killed it in each of the last {e.Streak} runs, and its member's code and covering tests are unchanged");
-                kills++;
             }
             else
             {
@@ -183,15 +202,21 @@ internal static class HistoryReuse
         cold.RemoveAll(m => reused.Contains(m.Id));
         if (reused.Count > 0)
         {
-            ui.Note($"  history   : {survivors} survivor(s), {kills} kill(s) and {hangs} hang(s) reused, not re-run: same code in "
-                + $"their members and same covering tests as before; {rechecked.Count} more re-checked this run · without --reuse they're all re-run");
+            ui.Note($"  history   : {survivors} survivor(s) and {hangs} hang(s) reused, not re-run: same code in their members, and "
+                + $"no new or changed covering test; {rechecked.Count} more re-checked this run · kills are always re-run, and "
+                + "without --reuse everything is");
+        }
+        if (narrowed.Count > 0)
+        {
+            ui.Note($"  history   : {narrowed.Count} survivor(s) run only their new or changed covering tests, {left:N0} of "
+                + $"{covering:N0} test runs: they survived the rest before");
         }
         if (due > 0)
         {
             ui.Note($"  history   : {due} reused verdict(s) last ran over {RunHistory.RefreshDays} days ago (oldest {oldest} days). "
                 + "Reuse can't see package versions or files the tests read; a periodic run without --reuse refreshes them all");
         }
-        return new ReuseOutcome(reused, survivors, kills, hangs, rechecked);
+        return new ReuseOutcome(reused, survivors, hangs, rechecked, narrowed);
     }
 
     /// <summary>What this run's second unmutated pass tells the history, or null when it has nothing to say: no
@@ -233,12 +258,15 @@ internal static class HistoryReuse
     /// wasn't observed, so its record carries over as it was. <paramref name="firstTouchOf"/> gives the first-touch mark
     /// of a mutant this run's pass or an earlier run's found first-touch only. A mutant in
     /// <paramref name="wentCold"/> went on from a fresh read to a cold full-suite run, so it is recorded as a cold verdict
-    /// (<see cref="RunHistory.ObservedAs"/>).</summary>
+    /// (<see cref="RunHistory.ObservedAs"/>). <paramref name="testsOf"/> gives the tests a warm survivor has survived, all
+    /// of those covering it, also for one in <paramref name="narrowed"/>, which ran only the ones it hadn't: its record
+    /// keeps when it last ran them all.</summary>
     public static Dictionary<ulong, (Mutant Mutant, HistoryEntry Entry)> ObserveVerdicts(LoadedHistory history,
         IReadOnlyList<Mutant> catalog, RunOutcome outcome, TestNames names, IReadOnlyDictionary<int, HistoryRoute> routeOf,
         Func<Mutant, uint> coveringOf, IReadOnlyDictionary<int, byte> missedAlone, IReadOnlySet<int> reused,
         Func<Mutant, uint?> firstTouchOf, IReadOnlySet<int> wentCold, Func<Mutant, uint> coldCoveringOf,
-        IReadOnlySet<int> unread, IReadOnlySet<int>? unnamedKills = null)
+        IReadOnlySet<int> unread, IReadOnlySet<int>? unnamedKills = null, Func<Mutant, TestSet?>? testsOf = null,
+        IReadOnlySet<int>? narrowed = null)
     {
         var observed = new Dictionary<ulong, (Mutant, HistoryEntry)>();
         foreach (var m in catalog)
@@ -299,7 +327,14 @@ internal static class HistoryReuse
                 {
                     continue;
                 }
-                now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: covering);
+                var tests = route == HistoryRoute.Warm ? testsOf?.Invoke(m) : null;
+                now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: covering, Tests: tests,
+                    Member: tests is null ? null : RunHistory.MemberKey(m.MemberHash))
+                {
+                    LastFull = narrowed?.Contains(m.Id) == true && before is not null
+                        ? new FullRead(before.SeenDay, history.File.Runs - before.SeenRun)
+                        : null,
+                };
             }
             else
             {

@@ -168,7 +168,7 @@ internal sealed partial record RunPlan(
 /// <summary>What a run takes from its history besides which test runs first. <see cref="Shortcuts"/> is the default:
 /// every verdict is observed in the run that reports it, and the history only spares work that re-reads it (the
 /// remembered second unmutated pass, a repeat kill read once). <see cref="Verdicts"/> (--reuse) also takes steady
-/// verdicts without running them; <see cref="None"/> (--no-reuse) takes neither.</summary>
+/// survivors and repeated hangs without running them, or running only a survivor's new and changed tests; <see cref="None"/> (--no-reuse) takes neither.</summary>
 internal enum ReuseMode
 {
     None,

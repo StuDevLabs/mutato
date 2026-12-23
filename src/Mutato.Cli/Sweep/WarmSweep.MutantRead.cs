@@ -17,6 +17,10 @@ internal sealed partial class WarmSweep
         /// <summary>Left unscored, or settled on no answer with its worker replaced already.</summary>
         NextMutant,
 
+        /// <summary>Its new and changed covering tests alone didn't decide it: it is read again with all of them, in a
+        /// fresh worker.</summary>
+        RunAllTests,
+
         /// <summary>No worker to carry on in, or the run is aborting: the lane ends.</summary>
         EndLane,
     }
@@ -35,6 +39,8 @@ internal sealed partial class WarmSweep
         private readonly Lane lane;
         private readonly Mutant m;
         private readonly string[] covering;
+        // How many of its covering tests it leaves out, having survived them in an earlier run.
+        private readonly int leftOut;
         private readonly MutantPriors priors;
         // When this mutant's read started, and what it took once it settled: its time stops there.
         private long readBegan;
@@ -79,6 +85,9 @@ internal sealed partial class WarmSweep
 
         private bool cleanReplayed, replaySkippedTrusted, replayPassed, cleanReplayToCold;
 
+        // The deciding run's failing test passed with no mutant active, right after it or alone in a new worker.
+        private bool killVouched;
+
         // The test whose replay failed with no mutant active after a kill decided fresh: the mutant poisoned its
         // worker, which goes before the next mutant runs in it.
         private string? poisonedBy;
@@ -96,7 +105,8 @@ internal sealed partial class WarmSweep
             this.sweep = sweep;
             this.lane = lane;
             this.m = m;
-            covering = sweep.covTests[m.Id];
+            covering = sweep.CoveringOf(m);
+            leftOut = sweep.RunsNarrowed(m) ? sweep.allCovering(m).Length - covering.Length : 0;
             ranUids = covering;
             priors = sweep.PriorsOf(m);
             tmo = sweep.budget.AdaptiveMs(covering);
@@ -147,7 +157,28 @@ internal sealed partial class WarmSweep
                 return AfterRead.EndLane;
             }
 
-            return await SettleAsync();
+            return leftOut > 0 && !NarrowedStands() ? LeaveNarrowed() : await SettleAsync();
+        }
+
+        private bool NarrowedStands() =>
+            MutantDecision.NarrowedStands(res, tests.Length, FreshReadFlags().ToCold || cleanReplayToCold, killVouched);
+
+        // Left unscored for the read with every covering test; for good when the run is aborting.
+        private AfterRead LeaveNarrowed()
+        {
+            var aborting = sweep.abort.IsCancellationRequested;
+            sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
+            TraceVerdict(MutantStatus.Pending, aborting ? "narrowed-aborted" : "narrowed-in-doubt",
+                res?.Passed ?? 0, res?.Failed ?? 0);
+            if (!aborting)
+            {
+                Interlocked.Increment(ref sweep.Reads.History.Widened);
+                return AfterRead.RunAllTests;
+            }
+
+            // Its worker answered nothing, or may hold what failed the mutant, and no other mutant runs after it.
+            lane.Worker.Kill("abort");
+            return AfterRead.EndLane;
         }
 
         private long ExpectedMs(string[] uids) =>
@@ -248,6 +279,7 @@ internal sealed partial class WarmSweep
         // suite running them twice can fail with no mutant. Its under-run goes to a cold full-suite run instead.
         private async Task<RunResult?> RunGatedAsync(bool retryUnderRun = true, bool cleanReplay = false)
         {
+            killVouched = false;
             var once = await RunOnceAsync(cleanReplay);
             if (retryUnderRun && once is { } first && first.UnderRan(tests.Length))
             {
@@ -580,16 +612,16 @@ internal sealed partial class WarmSweep
 
         // Consumes the worker's inline clean-replay outcome when the deciding RUN already ran it; otherwise falls back
         // to a separate RUN 0 in this worker.
-        private Task<bool> ReplayCleanOrConsumeAsync(string killer)
+        private async Task<bool> ReplayCleanOrConsumeAsync(string killer)
         {
             if (res is { CleanReplay: { } inline })
             {
                 Interlocked.Increment(ref sweep.Reads.Replay.Replays);
                 Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Math.Round(inline.Ms));
-                return Task.FromResult(inline.Passed);
+                return killVouched = inline.Passed;
             }
 
-            return ReplaysCleanAsync(killer);
+            return killVouched = await ReplaysCleanAsync(killer);
         }
 
         // The failing test alone, with no mutant active, in this worker: true when it passed there.
@@ -828,7 +860,7 @@ internal sealed partial class WarmSweep
                     Interlocked.Increment(ref sweep.Reads.Replay.Unreplayable);
                 }
 
-                passesAlone = ok == true;
+                killVouched = passesAlone = ok == true;
                 // Those runs built what the test caches with no mutant active: the worker goes before the next
                 // mutant finds it built.
                 poisonedBy ??= killer;
@@ -1017,7 +1049,7 @@ internal sealed partial class WarmSweep
                     cleanReplayToCold, lane.Worker.Prg, lane.Worker.LastRunStarted,
                     sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.Runs.LanesMax > 1,
                     path, tmo, ReadMs,
-                    WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun())),
+                    WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()), leftOut),
                 BesideSpin);
             settled = settlement;
             if (settlement.Hung)

@@ -98,6 +98,10 @@ public class RunHistoryTests
                     Source: Here, SeenDay: 20_000),
                 [2] = new(HistoryVerdict.Survived, Route: HistoryRoute.WarmFirst, Covering: 7, Streak: 4, Flips: 2,
                     Source: elsewhere, SeenDay: 20_001),
+                [4] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 8, Source: Here,
+                    SeenDay: 20_001, Tests: TestSet.Of([5, ulong.MaxValue, 1]), Member: 0),
+                [5] = new(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 8, Source: Here,
+                    SeenDay: 20_001, Tests: TestSet.Of([])),
                 [3] = new(HistoryVerdict.Hung, Route: HistoryRoute.Cold, Covering: 9, Streak: 15, Source: Here,
                     SeenDay: 20_002, HangOverrun: 7, FirstTouch: 0xF1257),
                 [ulong.MaxValue] = new(HistoryVerdict.Killed, Killer: 0, SeenDay: 20_003),
@@ -547,7 +551,7 @@ public class RunHistoryTests
     }
 
     [Test]
-    public async Task A_kill_is_reused_after_two_by_a_known_test_and_a_hang_after_three()
+    public async Task A_kill_is_never_reused_and_a_hang_after_three()
     {
         var h = Written();
         var hung = new HistoryEntry(HistoryVerdict.Hung, Route: HistoryRoute.Warm, Covering: 1, Source: Reusable);
@@ -564,14 +568,7 @@ public class RunHistoryTests
             Covering: 1,
             Source: Reusable);
         await Assert.That(
-                h.CanReuse(killed with { Streak = RunHistory.KillStreakToReuse - 1 }, 1, HistoryRoute.Warm, "xunit", 5))
-            .IsFalse();
-        await Assert.That(
-                h.CanReuse(killed with { Streak = RunHistory.KillStreakToReuse }, 1, HistoryRoute.Warm, "xunit", 5))
-            .IsTrue();
-        // A kill no named test scored (a crash, an exit code) has no killer to stand on.
-        await Assert.That(
-            h.CanReuse(killed with { Killer = null, Streak = 15 }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
+            h.CanReuse(killed with { Streak = HistoryEntry.MaxCount }, 1, HistoryRoute.Warm, "xunit", 5)).IsFalse();
     }
 
     /// <summary>One hang reading as a run observes it: <paramref name="overrun"/> times its tests' own time.
@@ -854,18 +851,19 @@ public class RunHistoryTests
     {
         var scan = new FirstTouchScan(new BaselineOutcomeView(Passed: 10, null, RecheckFile: null),
             pass1: new(), warm: [], cold: [], workers: 1, coldRunMs: 0);
-        await Assert.That(TrustNotes.For(null, scan, reuse: new ReuseSummary(0, 0, 0, 3, 0))).IsEmpty();
-        var note = TrustNotes.For(null, scan, reuse: new ReuseSummary(12, 30, 4, 3, 1)).Single();
+        await Assert.That(TrustNotes.For(null, scan, reuse: new ReuseSummary(0, 0, 3, 0))).IsEmpty();
+        var note = TrustNotes.For(null, scan, reuse: new ReuseSummary(12, 4, 3, 1, Narrowed: 5)).Single();
         await Assert.That(note.Facts).IsEquivalentTo(new TrustFact[]
         {
-            new("Reused", "12 survived, 30 killed, 4 hung"),
+            new("Not run", "12 survived, 4 hung"),
+            new("Only new or changed tests run", "5 survived"),
             new("Spot-checked", "3 run again: 1 disagreed (no longer reused)"),
         });
         // A run whose reused keys were all off their re-run turn claims no agreement.
-        var noRecheck = TrustNotes.For(null, scan, reuse: new ReuseSummary(1, 0, 0, 0, 0)).Single();
+        var noRecheck = TrustNotes.For(null, scan, reuse: new ReuseSummary(1, 0, 0, 0)).Single();
         await Assert.That(noRecheck.Facts).Contains(new TrustFact("Spot-checked", "none run again this time"));
         // One run again that came to no verdict is not called agreement either.
-        var undecided = TrustNotes.For(null, scan, reuse: new ReuseSummary(1, 0, 0, 0, 0, Undecided: 2)).Single();
+        var undecided = TrustNotes.For(null, scan, reuse: new ReuseSummary(1, 0, 0, 0, Undecided: 2)).Single();
         await Assert.That(undecided.Facts)
             .Contains(new TrustFact("Spot-checked", "2 run again: no verdict to compare"));
     }
@@ -911,20 +909,20 @@ public class RunHistoryFlipTests
     private static readonly HistorySource Source = new("", VerdictEpoch.Engine, "xunit", 5);
 
     [Test]
-    public async Task A_survivor_killed_by_a_newly_added_test_is_reused_again_once_steady()
+    public async Task A_survivor_killed_by_a_newly_added_test_has_not_flipped()
     {
-        // Survived three runs with covering tests {A}; then a test B is added that kills it, and it stays killed by B.
+        // Survived three runs with covering tests {A}; then a test B is added that kills it.
         var survivor = new HistoryEntry(HistoryVerdict.Survived, Route: HistoryRoute.Warm, Covering: 1, Streak: 3,
             Source: Source);
         var killedByB = new HistoryEntry(HistoryVerdict.Killed, Killer: 42, Route: HistoryRoute.Warm, Covering: 2,
             Source: Source);
-        var once = RunHistory.Observe(survivor, killedByB);
-        var twice = RunHistory.Observe(once, killedByB);
-        var thrice = RunHistory.Observe(twice, killedByB);
+        var killed = RunHistory.Observe(survivor, killedByB);
 
-        // The covering set changed with the verdict: nothing flaked. Yet Flips = 1 bars it from reuse for good.
-        await Assert.That(thrice.Flips).IsEqualTo(0);
-        await Assert.That(new RunHistory().CanReuse(thrice, 2, HistoryRoute.Warm, "xunit", 5)).IsTrue();
+        // The covering set changed with the verdict: nothing flaked, and a flip would bar it from reuse for good.
+        await Assert.That(killed.Flips).IsEqualTo(0);
+        // B goes again, and so does its kill: the survivor is as steady as it was.
+        var back = RunHistory.Observe(killed, survivor with { Streak = 1 });
+        await Assert.That(new RunHistory().CanReuse(back, 1, HistoryRoute.Warm, "xunit", 5)).IsTrue();
     }
 
     [Test]

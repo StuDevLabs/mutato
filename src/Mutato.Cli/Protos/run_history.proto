@@ -23,6 +23,12 @@ message HistoryFile {
   repeated Recheck rechecks = 5;
   // What a run measured of its test processes' memory, per setup.
   repeated Memory memory = 6;
+  // The covering tests survivors ran, each as a key of its class, name and code (TestSet.KeyOf), which test_sets
+  // point into by place. Tests in the same sets are side by side.
+  repeated fixed64 tests = 7;
+  // The distinct sets of those tests, which Entry.tests points into: for each run of neighbouring places in `tests`,
+  // two varints, how many places were skipped since the run before and how many follow the run's first.
+  repeated bytes test_sets = 8;
 }
 
 // The sizes a run's test processes grew to, so the next run sizes its lanes and cold runs from the larger of these
@@ -126,4 +132,9 @@ message Entry {
   // 1-based index into HistoryFile.sources, sorted by setup. `source` is the first of them, so a reader that knows only
   // `source` reads the entry as that suite's, and its covering key then matches nothing that suite alone would decide.
   repeated uint32 sources = 14;
+  // For a warm survivor of one suite: a 1-based index into HistoryFile.test_sets, the covering tests it survived. 0 when
+  // unknown, and then only `covering` says whether they changed.
+  uint32 tests = 15;
+  // The hash of the code of the mutant's own member, beside `tests`: `covering` holds it only mixed with the tests.
+  optional fixed32 member = 16;
 }

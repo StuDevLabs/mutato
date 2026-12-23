@@ -127,14 +127,16 @@ internal static class RecheckPlan
 
         var lastRunKill = p.KilledLastRun && !aborting;
         var scoring = kind == SweepKind.Scoring;
-        if (scoring && !p.FirstTouchLeftWarm && !lastRunKill && !aborting)
+        if (scoring && !p.FirstTouchLeftWarm && !lastRunKill)
         {
             if (!ranFresh && pass.Reach.UnreachedTests != 0)
             {
-                return unreachedRecheckOn ? none with { Read = SurvivorRead.Unreached } : none with { Unread = true };
+                return unreachedRecheckOn && !aborting
+                    ? none with { Read = SurvivorRead.Unreached }
+                    : none with { Unread = true };
             }
 
-            if (ranFresh && unreachedRecheckOn && pass.Reach.NeverRan)
+            if (ranFresh && unreachedRecheckOn && !aborting && pass.Reach.NeverRan)
             {
                 return none with { UnreachedFirstFresh = true };
             }
