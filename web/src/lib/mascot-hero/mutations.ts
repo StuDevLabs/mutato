@@ -24,7 +24,6 @@ export interface Season {
 
 export type Look =
   | 'newYear'
-  | 'santa'
   | 'snowman'
   | 'secondEye'
   | 'shades'
@@ -43,7 +42,6 @@ export type Look =
 
 export const MUTATIONS: readonly Mutation[] = [
   { look: 'newYear', kind: 'head', operator: 'CallRemoval', before: 'GoToBed();', after: ';', test: 'Is_in_bed_by_ten', survives: true, season: { from: [12, 31], to: [1, 7] } },
-  { look: 'santa', kind: 'head', operator: 'Comparison', before: 'hat = month > 12;', after: 'hat = month >= 12;', test: 'Dresses_sensibly', survives: true, season: { from: [12, 1], to: [12, 31] } },
   // At freezing point exactly, it no longer melts.
   { look: 'snowman', kind: 'body', operator: 'Comparison', before: 'if (temp >= 0) Melt();', after: 'if (temp > 0) Melt();', test: 'Stays_cool', survives: true, season: { from: [12, 1], to: [2, 29] } },
   { look: 'secondEye', kind: 'face', operator: 'Equality', before: 'if (eyes == 1) return;', after: 'if (eyes != 1) return;', test: 'Has_exactly_one_big_eye', survives: false },

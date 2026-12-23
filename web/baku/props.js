@@ -1,10 +1,9 @@
-// What some mutations put on the mascot: a Santa hat, a crown, a rotor, shades, a space suit, a
+// What some mutations put on the mascot: a crown, a rotor, shades, a space suit, a
 // party hat and blower, a jacket, a snowman's things, and the marks of a regular potato. Each hangs
 // under an empty the web viewer (src/lib/mascot-hero/looks.ts) looks up by name, scales up from
 // nothing about that empty, and hides at rest:
 //
-//   StalkPivot -> SantaMount -> SantaHat, SantaFluff (the drooped stalk eye is the hat's bobble)
-//              -> CrownMount -> Crown, CrownJewels
+//   StalkPivot -> CrownMount -> Crown, CrownJewels
 //              -> RotorMount -> Rotor (spins about its own up axis), round the stalk
 //              -> PartyHatMount -> PartyHat, PartyHatFrill, PartyHatPom, PartyHatSpots
 //              -> TopHatMount -> TopHat, TopHatBand, TopHatSeam
@@ -74,30 +73,6 @@ export function buildProps({ roles, collection }, { outline = true } = {}) {
   const mVisor = toonMaterial('Visor', COLORS.glass, { shadow: 1 });
   const mBubble = toonMaterial('Bubble', COLORS.glass, { shadow: 1 });
   const mLeaf = toonMaterial('Leaf', COLORS.leaf);
-
-  // ---- Santa hat: a cone that rises off the head and flops over to where the stalk eye hangs
-  // when it droops, with a fluffy brim round the head and a fluffy collar behind the eye.
-  {
-    const base = [0.03, 0, 1.4];
-    const m = mount('SantaMount', base, 'StalkPivot');
-    const bobble = Vector(at('StalkTipDroop'));
-    const end = bobble.add(Vector([-0.03, 0.03, 0.13]));
-    const path = [base, [-0.04, 0, 2.15], [0.62, -0.1, 2.36], end.toArray()];
-    const cone = tubeData(sample((t) => bezier(...path, t), 22), (t) => 0.09 + 0.41 * Math.pow(1 - t, 1.25), 24);
-    add(meshObject('SantaHat', cone.verts, cone.faces, mRed, col), m);
-    // Tufts all round: the brim's thickness swells and dips.
-    const tufts = (r, n) => (a) => r * (0.88 + 0.2 * Math.abs(Math.sin((n * a) / 2)));
-    const brim = ringData(0.5, 0.45, tufts(0.105, 13), { segs: 78, sides: 8 });
-    const collar = ringData(0.075, 0.075, tufts(0.06, 6), { segs: 36, sides: 8 });
-    const turn = end.sub(Vector(path[2])).to_track_quat('Z', 'Y').to_matrix();
-    const first = brim.verts.length;
-    const verts = [
-      ...brim.verts.map((v) => v.map((x, i) => x + base[i])),
-      ...collar.verts.map((v) => turn.matmul(Vector(v)).add(end).toArray()),
-    ];
-    const faces = [...brim.faces, ...collar.faces.map((f) => f.map((i) => i + first))];
-    add(meshObject('SantaFluff', verts, faces, mFluff, col), m);
-  }
 
   // ---- crown: a band with five points, a ball on each and jewels round the band. The stalk
   // comes up through the middle.

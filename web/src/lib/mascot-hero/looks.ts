@@ -76,13 +76,8 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
     o.visible = s > 0.001;
     o.scale.setScalar(Math.max(0.001, s));
   };
-  const hide = (name: string, hidden: boolean) => {
-    const o = parts.get(name);
-    if (o) o.visible = !hidden;
-  };
 
   const apply = (now: number | null) => {
-    const santa = amount('santa');
     const crown = amount('crown');
     const copter = amount('copter');
     const astronaut = amount('astronaut');
@@ -134,15 +129,13 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
       marks.scale.setScalar(0.9 + 0.1 * span(plain, 0.2, 1));
     }
 
-    // ---- the head. The Santa hat's bobble is the stalk eye, drooped; the stalk is inside it.
-    const droop = Math.max(ease.outBack(amount('droop')), ease.outBack(santa));
+    // ---- the head
+    const droop = ease.outBack(amount('droop'));
     setKey(mascot, 'Droop', droop);
     if (tip && tipDroop && tipRest) {
       tip.position.lerpVectors(tipRest.p, tipDroop.position, droop);
       tip.quaternion.slerpQuaternions(tipRest.q, tipDroop.quaternion, droop);
     }
-    hide('Stalk', santa > 0.6);
-    grow('SantaMount', ease.outBack(santa));
     grow('PartyHatMount', ease.outBack(span(newYear, 0, 0.7)));
     grow('CrownMount', ease.outBack(crown));
     grow('RotorMount', ease.outBack(span(copter, 0, 0.6)));
@@ -165,7 +158,7 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
     });
 
     // ---- the leaves fall off one by one, or tuck away under what goes on top
-    const covered = clamp(2 * Math.max(santa, crown, copter, astronaut, snowman));
+    const covered = clamp(2 * Math.max(crown, copter, astronaut, snowman));
     const armed = clamp(2 * snowman);
     const hatted = clamp(2 * newYear);
     for (const { o, i } of leaves) {
