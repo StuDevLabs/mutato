@@ -217,7 +217,13 @@ public class SinceAutoTests
         var origin = NewOrigin($"head-shallow-{depth}");
         var dir = CheckOut(origin, origin.Head, depth);
 
-        await Refused(dir, PullRequest(origin.Head, origin.Main), "Drop ref:", "fetch-depth: 2");
+        await Refused(dir, PullRequest(origin.Head, origin.Main), "without the history back", "Drop ref:",
+            "fetch-depth: 2");
+
+        // With the base branch there but cut short too, the walk to the merge base is what fails.
+        Git(dir, "fetch", "--no-tags", "--depth=1", "origin", "main:refs/remotes/origin/main");
+        await Refused(dir, PullRequest(origin.Head, origin.Main), "without the history back", "Drop ref:",
+            "fetch-depth: 2");
     }
 
     [Test]
@@ -327,7 +333,7 @@ public class SinceAutoTests
         await Scoped(SinceAuto.Resolve(CheckOut(origin, head, depth: 0), MergeGroup(head, origin.Main)), origin.Main,
             "Rebased1.cs", "Rebased2.cs");
         await Refused(CheckOut(origin, head, depth: 2, leg: "-shallow"), MergeGroup(head, origin.Main),
-            "fetch-depth: 0");
+            "without the history back to the one it builds on", "fetch-depth: 0");
     }
 
     [Test]
@@ -402,6 +408,8 @@ public class SinceAutoTests
             new PullRequestRef(7, sha.ToLowerInvariant(), false, "release/1.0"));
         await Assert.That(Read("main", "main")).IsNull();
         await Assert.That(Read(sha, "main\\n::set-env")!.BaseRef).IsNull();
+        // No colon here, which is refused on its own.
+        await Assert.That(Read(sha, "main\\nother")!.BaseRef).IsNull();
         await Assert.That(Read(sha, new string('b', 300))!.BaseRef).IsNull();
     }
 
