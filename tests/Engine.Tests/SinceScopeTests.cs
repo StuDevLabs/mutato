@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 
 namespace Engine.Tests;
 
@@ -79,12 +80,14 @@ public class SinceScopeTests
     }
 
     /// <summary>Like Harness.Mutate, but cwd = the scratch repo instead of the fixture.</summary>
-    static ProcResult Mutate(string dir, params string[] args)
+    static ProcResult Mutate(string dir, params string[] args) => Mutate(dir, null, args);
+
+    static ProcResult Mutate(string dir, IReadOnlyDictionary<string, string>? env, params string[] args)
     {
         var argv = new List<string> { "exec", Harness.MutateDll };
         argv.AddRange(args);
         argv.Add("--plain");
-        return Harness.Run("dotnet", argv, dir, timeoutSec: 420);
+        return Harness.Run("dotnet", argv, dir, timeoutSec: 420, env);
     }
 
     static void AppendNewMethod(string dir)
@@ -118,6 +121,54 @@ public class SinceScopeTests
             .Because($"mutants below line {newCodeStartsAt} are outside the diff: "
                 + string.Join("; ", rows.Where(r => r.Line < newCodeStartsAt)));
         await Assert.That(run.StdOut).Contains("--since HEAD:");
+        // The score is the diff's, so the summary and the report both say so.
+        await Assert.That(run.StdOut).Contains("  scope     Changed lines only, since HEAD (");
+        await Assert.That(DiffIn(json)["label"]!.GetValue<string>()).StartsWith("Changed lines only, since HEAD (");
+    }
+
+    /// <summary>One boundary no test checks, among five mutants: 80% is below the break, and still would pass with that
+    /// one killed, so the run exits 0 and says why.</summary>
+    [Test]
+    public async Task One_miss_on_a_diff_is_excused_and_said()
+    {
+        var dir = SetUpRepo("since-excused-miss");
+        File.AppendAllText(Path.Combine(dir, "SinceScope", "Calc.cs"), """
+
+            public static class Discount
+            {
+                public static int Percent(int items)
+                {
+                    if (items > 10)
+                    {
+                        return 20;
+                    }
+                    return items * 2;
+                }
+            }
+            """);
+        File.AppendAllText(Path.Combine(dir, "SinceScope.Tests", "CalcTests.cs"), """
+
+            public class DiscountTests
+            {
+                [Fact]
+                public void Many_items_get_the_most() => Assert.Equal(20, SinceScope.Discount.Percent(11));
+
+                [Fact]
+                public void Few_items_get_two_percent_each() => Assert.Equal(6, SinceScope.Discount.Percent(3));
+            }
+            """);
+        var json = Path.Combine(dir, "report.json");
+
+        var run = Mutate(dir, "--project", Target, "--test-project", Tests,
+            "--since", "HEAD", "--threshold-break", "99", "--json", json, "--no-html");
+
+        await Assert.That(run.TimedOut).IsFalse();
+        await Assert.That(Harness.ParseReport(json).Count(r => r.Status == "Survived")).IsEqualTo(1)
+            .Because(run.Merged);
+        await Assert.That(run.ExitCode).IsEqualTo(0).Because(run.Merged);
+        await Assert.That(run.StdOut).Contains("below break (99%), one miss excused on a diff");
+        await Assert.That(DiffIn(json)["breakExcused"]!.GetValue<string>())
+            .IsEqualTo("below break (99%), one miss excused on a diff");
     }
 
     /// <summary>The changed file is excluded, so the build has nothing; the stop says why rather than blaming the
@@ -143,17 +194,26 @@ public class SinceScopeTests
     {
         var dir = SetUpRepo("since-clean-tree");
         var json = Path.Combine(dir, "report.json");
+        var summary = Path.Combine(Harness.ScratchDir("since-clean-tree-summary"), "summary.md");
 
-        var run = Mutate(dir, "--project", Target, "--test-project", Tests,
+        var run = Mutate(dir, new Dictionary<string, string>
+        {
+            ["GITHUB_ACTIONS"] = "true",
+            ["GITHUB_STEP_SUMMARY"] = summary,
+        }, "--project", Target, "--test-project", Tests,
             "--since", "HEAD", "--json", json, "--no-html");
 
         await Assert.That(run.ExitCode).IsEqualTo(0);
         await Assert.That(run.StdOut).Contains("nothing to mutate");
         // Exited before any build or baseline — the empty-diff check is pre-build.
         await Assert.That(run.StdOut).DoesNotContain("baseline");
-        // The empty report is still a well-formed artifact for CI parsers.
+        // The empty report is still a well-formed artifact for CI parsers, and says why it is empty.
         await Assert.That(Harness.ParseReport(json)).IsEmpty();
+        await Assert.That(DiffIn(json)["nothingToMutate"]!.GetValue<string>()).IsEqualTo("no .cs or .fs changes");
+        await Assert.That(File.ReadAllText(summary)).StartsWith("### ⚪ Mutato: nothing to mutate in the diff");
     }
+
+    static JsonNode DiffIn(string json) => JsonNode.Parse(File.ReadAllText(json))!["config"]!["diff"]!;
 
     /// <summary>A clean tree still checks the selectors: a typo must stop the run, not pass with it.</summary>
     [Test]

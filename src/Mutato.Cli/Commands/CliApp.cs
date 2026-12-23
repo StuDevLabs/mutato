@@ -81,7 +81,7 @@ internal static class CliApp
         };
         var since = new Option<string?>("--since")
         {
-            Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code"
+            Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The score covers only the changed lines, not the project, and every report says so"
         };
         var testClass = new Option<string[]>("--test-class")
         {
@@ -156,7 +156,7 @@ internal static class CliApp
         { Description = "csc-mutato override (default: bundled beside mutato)" };
         var thresholdBreak = new Option<int?>("--threshold-break")
         {
-            Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
+            Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100. A --since run is excused one undetected mutant, since one can decide a small diff's score: it fails only if the score would still be below with one more killed (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
         };
         var history = new Option<string?>("--history")
         {
@@ -545,7 +545,8 @@ internal static class CliApp
         Exit codes:
           0    the run completed, whatever the score (survivors are not a failure)
           1    no trustworthy result: red or empty baseline, build/instrumentation failure, bad flag
-          2    the score is below the break threshold (--threshold-break, or thresholds.break in config)
+          2    the score is below the break threshold (--threshold-break, or thresholds.break in config);
+               a --since run is excused one undetected mutant, and the summary says when that is why it passed
           130  aborted with Ctrl-C; the partial results are still reported
 
         e.g.  mutato --project src/Polly.Core/Polly.Core.csproj \
