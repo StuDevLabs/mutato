@@ -86,13 +86,28 @@ internal static class RecheckMemory
         return BinaryPrimitives.ReadUInt64LittleEndian(hash.GetHashAndReset());
     }
 
+    /// <summary>The build a pass that gave <paramref name="answer"/> is remembered under. One over part of the tests
+    /// answers for its own <paramref name="mutants"/> only, but its failure is the whole build's: those tests don't run
+    /// twice clean, whichever pass they are in.</summary>
+    public static ulong ObservedUnder(ulong build, IReadOnlySet<int>? mutants, RecheckAnswer answer) =>
+        mutants is null || answer == RecheckAnswer.Failed ? build : Scoped(build, mutants);
+
     /// <summary>The record a run can take instead of running the pass, or null: same build, engine, host and setup,
     /// never failed, clean <see cref="CleanStreakToSkip"/> times in a row, and run within the last <see cref="RunEvery"/>
     /// history runs and <see cref="RunHistory.RefreshDays"/> days. Histories read as one (several targets, ADR 0002) can
     /// hold a record of the build from each, and nothing orders observations across files (a record keeps only its own
     /// file's run and the day), so every one of them must allow it: a failure or a restarted streak in any target's file
     /// runs the pass. The answer taken is then every record's first-touch set together.</summary>
+    /// <param name="mutants">The mutants a run of part of the target scores: a pass over just the tests that reach those
+    /// will do too, unless a pass under the build has failed.</param>
     public static RecheckRecord? Skippable(RunHistory history, ulong build, string engine, string host, string setup,
+        int today, IReadOnlySet<int>? mutants = null) =>
+        Of(history, build, engine, host, setup, today)
+        ?? (mutants is null || history.Rechecks.Any(r => r.Failed && r.SameKey(build, engine, host, setup))
+            ? null
+            : Of(history, Scoped(build, mutants), engine, host, setup, today));
+
+    private static RecheckRecord? Of(RunHistory history, ulong build, string engine, string host, string setup,
         int today) =>
         history.Rechecks.Where(r => r.SameKey(build, engine, host, setup)).ToList() is { Count: > 0 } same
         && same.TrueForAll(r => !r.Failed

@@ -123,26 +123,16 @@ internal sealed class SuiteHistory(Suite suite)
             return null;
         }
         var paths = suite.Reach.Select(k => historyPaths[k]).ToList();
-        ulong[] builds = mutants is null ? [build] : [build, RecheckMemory.Scoped(build, mutants)];
         return host =>
         {
-            RecheckRecord? Taken(RunHistory h) => builds
-                .Select(b => RecheckMemory.Skippable(h, b, VerdictEpoch.Engine, host ?? suite.EffHost, HistorySetup,
-                    RunHistory.Today(plan.Time)))
-                .FirstOrDefault(r => r is not null);
+            RecheckRecord? Taken(RunHistory h) => RecheckMemory.Skippable(h, build, VerdictEpoch.Engine,
+                host ?? suite.EffHost, HistorySetup, RunHistory.Today(plan.Time), mutants);
 
             return Taken(atStart) is null
                 ? null
                 : Taken(RunHistory.Union(paths.Select(p => RunHistory.Load(p, TextWriter.Null)).ToList()));
         };
     }
-
-    /// <summary>The build this run's second pass is remembered under: its own, or the scoped one when the pass ran only
-    /// the tests that reach the run's mutants.</summary>
-    public ulong? RecheckBuildOf(
-        BaselineOutcome baseline) => TestBuild is { } build && baseline.RecheckScope is { } scope
-        ? RecheckMemory.Scoped(build, scope.Mutants)
-        : TestBuild;
 
     /// <summary>Once the coverage pass is in: what earlier runs learned about each of this suite's mutants, read
     /// before routing, whose first-touch scan takes the marks earlier runs left.</summary>

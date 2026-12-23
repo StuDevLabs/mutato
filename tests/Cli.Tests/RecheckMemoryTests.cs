@@ -84,6 +84,38 @@ public class RecheckMemoryTests
         await Assert.That(RecheckMemory.Scoped(Build + 1, [1, 2, 3])).IsNotEqualTo(scoped);
     }
 
+    /// <summary>A failed pass over some of the tests contradicts a clean one over all of them, so it stops every answer
+    /// under its build, that scope's own and any other's too; a clean one adds to no answer but its own.</summary>
+    [Test]
+    public async Task A_failed_partial_pass_marks_the_whole_build()
+    {
+        var today = RunHistory.Today(TimeProvider.System);
+        HashSet<int> some = [1, 2], others = [3];
+
+        RunHistory Then(RunHistory h, IReadOnlySet<int>? mutants, RecheckAnswer answer) =>
+            h.Next(new Dictionary<ulong, HistoryEntry>(), new HistorySource("", Engine, Host, 0), today,
+                [
+                    new SuiteObservation(
+                        Saw(answer) with { Build = RecheckMemory.ObservedUnder(Build, mutants, answer) },
+                        null)
+                ]);
+
+        RecheckRecord? Taken(RunHistory h, IReadOnlySet<int>? mutants) =>
+            RecheckMemory.Skippable(h, Build, Engine, Host, Setup, today, mutants);
+
+        var scoped = Then(Then(new RunHistory(), some, RecheckAnswer.Clean), some, RecheckAnswer.Clean);
+        await Assert.That(Taken(scoped, some)).IsNotNull();
+        await Assert.That(Taken(scoped, others)).IsNull();
+        await Assert.That(Taken(scoped, null)).IsNull();
+
+        var whole = Then(Then(scoped, null, RecheckAnswer.Clean), null, RecheckAnswer.Clean);
+        await Assert.That(Taken(whole, others)).IsNotNull();
+        var failed = Then(whole, others, RecheckAnswer.Failed);
+        await Assert.That(Taken(failed, null)).IsNull();
+        await Assert.That(Taken(failed, some)).IsNull();
+        await Assert.That(Taken(failed, others)).IsNull();
+    }
+
     [Test]
     public async Task The_pass_runs_again_every_fifth_run_and_after_the_refresh_period()
     {
