@@ -43,6 +43,39 @@ public class FirstTouchMarkTests
             pass1, warm, cold, workers: 1, coldRunMs: 0, marked: marked);
     }
 
+    /// <summary>A run of part of the target: its second pass ran only the tests that reach its mutants, so a mutant only
+    /// the other tests reach is absent from the pass without being first-touch.</summary>
+    [Test]
+    public async Task A_pass_over_some_of_the_tests_answers_only_for_the_runs_own_mutants()
+    {
+        var diff = Path.GetTempFileName();
+        try
+        {
+            // The run scores 1, 2 and 4; 3 is another line of the same file, which only C reaches.
+            var pass1 = new Dictionary<int, string[]>
+            {
+                [1] = ["B", "A"],
+                [2] = ["A", CoverageMap.Sentinel],
+                [3] = ["C"],
+            };
+            var scope = SecondPassScope.Of(new HashSet<int> { 1, 2, 4 }, pass1);
+            await Assert.That(scope.Tests).IsEquivalentTo(new[] { "A", "B" });
+            File.WriteAllLines(diff, ["1\tA"]);
+
+            var scan = new FirstTouchScan(
+                new BaselineOutcomeView(Passed: 10, new RecheckResult(1, Passed: 2, Failed: 0, Expected: 2), diff,
+                    Scope: scope),
+                pass1, [Mut(1), Mut(2)], [], workers: 1, coldRunMs: 0);
+
+            await Assert.That(scan.Idempotent).IsTrue();
+            await Assert.That(scan.AllFirstTouch).IsEquivalentTo(new[] { 2 });
+        }
+        finally
+        {
+            File.Delete(diff);
+        }
+    }
+
     [Test]
     public async Task A_run_whose_pass_misses_a_marked_mutant_still_reroutes_it_cold()
     {

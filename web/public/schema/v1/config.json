@@ -55,7 +55,7 @@
     },
     "since": {
       "type": "string",
-      "description": "Only mutate code changed since this git ref, using merge-base semantics against HEAD and including uncommitted changes."
+      "description": "Only mutate code changed since this git ref, using merge-base semantics against HEAD and including uncommitted changes. \"auto\" picks the base: the pull request's or merge queue's in GitHub Actions, and the default branch outside CI."
     },
     "test-classes": {
       "type": "array",
@@ -315,7 +315,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
-          "description": "Minimum score percentage required to pass; scores below this display as failing and exit with code 2 (useful as a CI gate). Overridden by --threshold-break."
+          "description": "Minimum score percentage required to pass; scores below this display as failing and exit with code 2 (useful as a CI gate). A run with since is excused one undetected mutant. Overridden by --threshold-break."
         }
       }
     }

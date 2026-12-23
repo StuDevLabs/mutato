@@ -4,6 +4,7 @@
 given ref: the working tree — uncommitted and staged edits included — is diffed against
 `merge-base(<ref>, HEAD)`, and only mutants whose source span intersects the changed line
 ranges are injected and run. Config key: `"since": "origin/main"` (CLI wins, as always).
+`--since auto` picks the ref itself (below).
 
 mutato is fast by default, so this is less of a survival feature than in slower frameworks —
 but on a large project a PR-scoped run is the difference between "runs on every PR" and
@@ -21,15 +22,55 @@ but on a large project a PR-scoped run is the difference between "runs on every 
   overlaps an added/modified line range. Deletion-only hunks contribute no range — a mutant
   *near* deleted code is not changed code. No context widening.
 - **Out-of-scope mutants are dropped, not reported.** Like `--files`, the report, score and
-  survivors exit-gate cover only the diff. There are no "Ignored" rows for unchanged code.
+  break gate cover only the diff. There are no "Ignored" rows for unchanged code.
+- **Every output says the score is partial.** The console summary, the HTML report, the GitHub job
+  summary and the Markdown on the pull request, `status` and `survivors` carry "Changed lines only,
+  since origin/main (1a2b3c4d)": the ref and the merge base. The Stryker JSON has it in `config.diff`
+  (`label`, `since`, `base`), since the schema has no field for a partial report and leaves `config`
+  free-form. Verdicts from earlier runs are never filled in for the rest of the target.
+- **The break excuses one miss.** The run exits 2 only if the score would still be below
+  `thresholds.break` with one undetected mutant (survived or uncovered) counted as killed: of 25 diffs
+  measured, 12 had fewer than 10 scored mutants, where one survivor decides the score. "No gate under
+  10 mutants" was rejected, since it passes a nine-mutant change with no tests. A pass by the excuse
+  reads "below break (80%), one miss excused on a diff", in amber. With nothing scored but mutants left
+  out of the score, one is excused and two fail. Whole-target runs are excused nothing.
 - **Empty diff = pass.** No changed `.cs` lines (docs-only PR) → a one-line explanation,
-  an empty-but-well-formed Stryker JSON when `--json` was asked for, exit 0, no build.
+  an empty-but-well-formed Stryker JSON when `--json` was asked for (its `config.diff.nothingToMutate`
+  says why), a "nothing to mutate in the diff" section in the GitHub job summary, exit 0, no build.
 - **Scoping, not verdict caching.** `--since` drops what's out of scope rather than
   reusing a verdict for it, so the report covers the diff only. Every mutant in scope is
   scored against today's suite; its own lines changed, so the run history (#501, #502)
   holds nothing to reuse for it. The other way of working is a full run with `--reuse`,
   which reports the whole target and runs each survivor against only its new or changed tests
   (as far as reuse can see).
+
+## `--since auto`
+
+`src/Mutato.Cli/Scope/SinceAuto.cs` picks the base, prints which one and why, and leaves the rest
+to the same diff. Nothing happens without the word `auto`: on by default, existing jobs would have
+gone silently from a whole-target score to a diff score.
+
+| Where | Base |
+| --- | --- |
+| GitHub event with a pull request, HEAD is the merge of its head (`HEAD^2` = `pull_request.head.sha`) | `HEAD^1`. No walk, so `fetch-depth: 2` is enough. |
+| … HEAD is the pull request's head | Merge base with `origin/<base branch>`. Refused when the history or that branch is missing, when the branch already holds HEAD (a job re-run after the merge), or when the pull request is from a fork. |
+| … HEAD is neither (`pull_request_target`'s default checkout, a newer push) | Refused. |
+| `merge_group`, HEAD = `merge_group.head_sha` | Merge base with `merge_group.base_sha`, which is `HEAD^1` for a queue that merges or squashes. |
+| Any other GitHub event | None: the run covers unchanged code too, and says so. |
+| Another CI system (`CI`, `TF_BUILD`, `JENKINS_URL` or `TEAMCITY_VERSION` set) | Refused. The local rule would find no change on the default branch and pass with nothing tested. |
+| Not in CI | Merge base with the default branch: `origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`. |
+
+- **The payload's base commit isn't used.** GitHub doesn't move `pull_request.base.sha` along with
+  the branch. Counting from a stale one charges a head that has since merged or been rebased onto
+  `main` with `main`'s changes, and misses a line it put back to what it was at that commit. The
+  merge commit's first parent has no such lag, so a head checkout that `origin/<base branch>` can't
+  answer for is told to drop `ref:` and take the merge commit. A fork's always is, because `origin`
+  may be the fork, whose own `main` can hold part of the change.
+- **Refusing is the default when unsure.** Too little history, a payload that can't be read or a
+  checkout that isn't the event's commit ends the run with exit 1 and the fix, before any build.
+- **The payload is untrusted.** Up to 32 MB of it is read, hashes must be 40 hex digits, and a
+  branch name is only looked up among the refs and printed. No process is started with either.
+- **A ref named `auto`** is reached by its full name, `refs/heads/auto` or `refs/tags/auto`.
 
 ## What actually gets cheaper
 
@@ -41,8 +82,9 @@ to prove the suite is green and map coverage.
 
 ## Supported ref forms
 
-Branch (`main`, `origin/main`), tag, commit hash, `HEAD` — each with optional `~N` /
-`^N` suffixes (`main~2`, `HEAD^2`, `ec014e9~1`). Not supported (v1): reflog/`@{u}`/date
+Branch (`main`, `origin/main`), tag, commit hash, `HEAD`, or a full ref name
+(`refs/heads/main`, `refs/remotes/origin/main`, `refs/tags/v1`) — each with optional `~N` /
+`^N` suffixes (`main~2`, `HEAD^2`, `ec014e9~1`). `auto` is a keyword, not a ref. Not supported (v1): reflog/`@{u}`/date
 expressions.
 
 A commit hash may be abbreviated to 4 or more hex digits, in either case, as in git. Like
@@ -74,7 +116,7 @@ in `src/Mutato.Cli/GitScope.cs` unless noted:
   since a missed match could make an ambiguous prefix look unique. A full hash skips the lookup.
 - **merge-base**: a paint-down walk over the commit graph, newest-first by committer date.
   Skewed dates (rebases) can pick a slightly older ancestor — over-inclusive, never
-  under-inclusive.
+  under-inclusive. A ref that is one of HEAD's parents is the answer without a walk.
 - **the content diff**: a Myers line diff (`src/Mutato.Cli/LineDiff.cs`) between the base
   blob and the worktree file. Lines are split CRLF-insensitively, so an autocrlf worktree
   diffed against its LF-normalized blob is *not* a whole-file change (a case where this
@@ -102,19 +144,20 @@ ranges are deliberately not stamped — they're recomputed and applied CLI-side 
 - **Test-file edits bust the instrument cache.** The stamp digests the repo-wide changed
   set, so editing only tests re-instruments the (unchanged) target once. Correct, mildly
   wasteful; a future refinement could scope the digest to the target's own sources.
-- **Shallow clones need history.** The merge-base walk needs the common ancestor present:
-  `actions/checkout` with `fetch-depth: 0`, or `git fetch --unshallow` / `git fetch origin
-  <ref>` first. Failures are reported before anything builds.
+- **Shallow clones need history.** Except under `--since auto` on a pull request's merge commit,
+  the merge-base walk needs the common ancestor present: `actions/checkout` with `fetch-depth: 0`,
+  or `git fetch --unshallow` / `git fetch origin <ref>` first. Failures are reported before
+  anything builds.
 
 ## CI example
 
 ```yaml
 - uses: actions/checkout@v4
   with:
-    fetch-depth: 0          # merge-base needs history
+    fetch-depth: 2          # the pull request's merge commit and its base
 - run: dotnet tool restore
-- run: dotnet mutato --since origin/${{ github.base_ref }} --json mutation-report.json
+- run: dotnet mutato --since auto --json mutation-report.json
 ```
 
-Tests: `tests/Cli.Tests` (LineDiff + GitScope units against scratch repos),
+Tests: `tests/Cli.Tests` (LineDiff, GitScope and SinceAuto units against scratch repos),
 `tests/Engine.Tests/SinceScopeTests.cs` (end-to-end, including the cache regression).

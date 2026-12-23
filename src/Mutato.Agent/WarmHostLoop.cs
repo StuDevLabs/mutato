@@ -53,7 +53,7 @@ internal interface ITestHost
     /// outside any test.</summary>
     SetUpDeclarations? SetUpInFirstTest => null;
 
-    /// <summary>One full suite pass (COVER / RECHECK). Never fail-fast — the baseline must
+    /// <summary>One full suite pass (COVER / RECHECK without a list). Never fail-fast — the baseline must
     /// run everything.</summary>
     Task RunAllAsync(RunSink sink, CancellationToken ct);
 
@@ -131,6 +131,8 @@ internal static class WarmHostLoop
     {
         ipc.WriteLine(WorkerProtocol.FormatReady(host.TestCount, hostName, fallbackReason));
 
+        // Test uid -> its passing results in the coverage pass: what a second pass over some of the tests must match.
+        IReadOnlyDictionary<string, int> passes = new Dictionary<string, int>();
         string? line;
         while ((line = commands.ReadLine()) is not null)
         {
@@ -152,7 +154,7 @@ internal static class WarmHostLoop
 
             if (line.StartsWith("COVER ", StringComparison.Ordinal))
             {
-                await CoverAsync(host, ipc, time, line.Substring(6), recheck: false);
+                passes = await CoverAsync(host, ipc, time, line.Substring(6));
                 continue;
             }
 
@@ -165,6 +167,7 @@ internal static class WarmHostLoop
             // a suite that cannot survive being run twice in one process makes every warm verdict
             // suspect, and also makes this diff meaningless (a test that failed early in pass 2
             // never reached the code whose absence we would otherwise read as "first touch only").
+            // RECHECKPART <covfile> runs only the tests <covfile>.part lists, for a run whose mutants only they reach.
             if (line.StartsWith("RECHECK ", StringComparison.Ordinal))
             {
                 if (!host.CanRecheck)
@@ -173,7 +176,21 @@ internal static class WarmHostLoop
                 }
                 else
                 {
-                    await CoverAsync(host, ipc, time, line.Substring(8), recheck: true);
+                    await RecheckAsync(host, ipc, time, line.Substring(8), part: null, passes);
+                }
+                continue;
+            }
+
+            if (line.StartsWith("RECHECKPART ", StringComparison.Ordinal))
+            {
+                var covFile = line.Substring(12);
+                if (!host.CanRecheck)
+                {
+                    ipc.WriteLine(WorkerProtocol.FormatRechecked(-1, 0, 0));
+                }
+                else
+                {
+                    await RecheckAsync(host, ipc, time, covFile, WorkerProtocol.ReadPart(covFile), passes);
                 }
                 continue;
             }
@@ -214,8 +231,21 @@ internal static class WarmHostLoop
         return s;
     }
 
-    private static async Task CoverAsync(ITestHost host, TextWriter ipc, TimeProvider time, string covFile,
-        bool recheck)
+    /// <summary>The second unmutated pass: the whole suite, or only the tests in <paramref name="part"/>, whose reply
+    /// then carries how many results those passed in the coverage pass.</summary>
+    private static async Task RecheckAsync(ITestHost host, TextWriter ipc, TimeProvider time, string covFile,
+        IReadOnlyList<string>? part, IReadOnlyDictionary<string, int> passes)
+    {
+        var (sink, _) = await RunPassAsync(host, ipc, time, recheck: true, part);
+        WorkerProtocol.WriteRecheck(covFile, sink.Failures, sink.FailedUids, sink.Classes);
+        ipc.WriteLine(WorkerProtocol.FormatRechecked(MutantContext.Coverage.Count, sink.Passed, sink.Failed,
+            part?.Sum(uid => passes.GetValueOrDefault(uid))));
+    }
+
+    /// <summary>One unmutated pass that records coverage, over the whole suite or only <paramref name="part"/>: its
+    /// results, and each case's display name.</summary>
+    private static async Task<(RunSink Sink, IReadOnlyDictionary<string, string> Names)> RunPassAsync(ITestHost host,
+        TextWriter ipc, TimeProvider time, bool recheck, IReadOnlyList<string>? part = null)
     {
         MutantContext.ActiveId = 0;
         // The first pass keeps what a host recorded while it started (XunitDriverHost).
@@ -225,7 +255,7 @@ internal static class WarmHostLoop
         }
 
         // The second pass only has to say which mutants ran (FirstTouchScan reads nothing else). Every
-        // test still runs twice, which is what the idempotence half of the check depends on.
+        // test it is given still runs twice, which is what the idempotence half of the check depends on.
         MutantContext.SeenOnly = recheck;
         MutantContext.Recording = true;
         // Throttled "PRG <completed>" heartbeats: completed-CASE count, so the orchestrator
@@ -242,6 +272,7 @@ internal static class WarmHostLoop
             Classes = new(StringComparer.Ordinal),
             SetUp = SetUpCarriersOf(host, time),
             Verdicts = recheck ? null : new(StringComparer.Ordinal),
+            PassesByTest = recheck ? null : new(StringComparer.Ordinal),
             OnCaseStarting = (uid, displayName) =>
             {
                 names.TryAdd(uid, displayName);
@@ -253,19 +284,25 @@ internal static class WarmHostLoop
                 WorkerProtocol.Heartbeat(ipc, time, ref prgLast, ref prgDone);
             }
         };
+        if (part is not null)
+        {
+            host.PrepareRun();
+        }
         using (running)
         {
-            await host.RunAllAsync(sink, CancellationToken.None);
+            await (part is null
+                ? host.RunAllAsync(sink, CancellationToken.None)
+                : host.RunTestsAsync(part, int.MaxValue, failFast: false, sink, CancellationToken.None));
         }
         MutantContext.Recording = false;
         MutantContext.SeenOnly = false;
+        return (sink, names);
+    }
 
-        if (recheck)
-        {
-            WorkerProtocol.WriteRecheck(covFile, sink.Failures, sink.FailedUids, sink.Classes);
-            ipc.WriteLine(WorkerProtocol.FormatRechecked(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
-            return;
-        }
+    private static async Task<IReadOnlyDictionary<string, int>> CoverAsync(ITestHost host, TextWriter ipc,
+        TimeProvider time, string covFile)
+    {
+        var (sink, names) = await RunPassAsync(host, ipc, time, recheck: false);
 
         using (var w = new StreamWriter(covFile, false, WorkerProtocol.Utf8))
         {
@@ -348,6 +385,7 @@ internal static class WarmHostLoop
         }
 
         ipc.WriteLine(WorkerProtocol.FormatCovered(MutantContext.Coverage.Count, sink.Passed, sink.Failed));
+        return sink.PassesByTest!;
     }
 
     // Fault injection for the drift watch's tests, in the same family as the STATS probe

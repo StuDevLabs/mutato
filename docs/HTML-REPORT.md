@@ -29,7 +29,9 @@ no external css/js/fonts. So the report is one self-contained HTML file.
   or all-mutants), with the other under it when some mutants are covered and
   some aren't, composition meter,
   killed/survived/no-cover/data/pending chips, `all files ⁄ with survivors`
-  toggle, file filter, per-file mini-meters.
+  toggle, file filter, per-file mini-meters. Under the score of a `--since` run, a neutral box of
+  facts says it covers the changed lines only and names the ref and the merge base; a score that
+  passed the break only by the miss a diff is excused is amber and says so.
 - Summary view: survivor-first sorted file table + hero banner (coral "N
   surviving mutants" / green "no surviving mutants").
 - File view: full highlighted source, survivor lines flagged in the gutter,

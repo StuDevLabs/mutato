@@ -126,6 +126,18 @@ internal sealed record RunStatus
     {
         get; init;
     }
+    /// <summary>What a <c>--since</c> run was compared with, which <see cref="Totals"/> is limited to; null for any
+    /// other run, and until the run knows its totals or that it has nothing to mutate.</summary>
+    public DiffScope? Diff
+    {
+        get; init;
+    }
+    /// <summary>What the summary says beside the score when the run passed its break only by the mutant a diff is
+    /// excused (<see cref="Presentation.RunSummary.BreakExcused"/>); null otherwise.</summary>
+    public string? BreakExcused
+    {
+        get; init;
+    }
     /// <summary>What went wrong before the sweep, when the run said: <see cref="RunProblem"/>.</summary>
     public string? Problem
     {

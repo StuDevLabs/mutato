@@ -131,6 +131,85 @@ public class RecheckTests
     }
 
     /// <summary>
+    /// The default second pass of a run scoped to some lines, on a scratch copy of FirstTouchCache whose suite also has a
+    /// test that fails its second run and reaches none of those lines. Only the tests that reach the run's mutants run
+    /// again, so the first-touch mutants are still found and the unrelated leak says nothing about this run. Two clean
+    /// passes are remembered for that scope alone: other lines of the same build run a pass of their own. --recheck still
+    /// checks the whole suite, and finds the leak.
+    ///
+    /// Revert check: with the whole suite re-run, the leak refuses the scan and no first-touch mutant is found.
+    /// </summary>
+    [Test]
+    [Arguments("xunit")]
+    [Arguments("mtp")]
+    public async Task A_scoped_run_rechecks_only_the_tests_that_reach_its_mutants(string host)
+    {
+        var root = Harness.CopyFixture("FirstTouchCache", "recheck-scoped-" + host);
+        var scratch = Harness.ScratchDir("recheck-scoped-out-" + host);
+        var history = Path.Combine(scratch, "history.bin");
+        var source = Path.Combine(root, "FirstTouchCache", "Classifier.cs");
+        File.WriteAllText(source, File.ReadAllText(source).Replace(
+            "public static int Bump(int n) => n + 1;",
+            "public static int Bump(int n) => n + 1;\n    public static int Twice(int n) => n * 2;"));
+        File.WriteAllText(Path.Combine(root, "FirstTouchCache.Tests", "LeakyTests.cs"),
+            """
+            namespace FirstTouchCache.Tests;
+
+            public class LeakyTests
+            {
+                static int s_runs;
+
+                [Fact]
+                public void Passes_only_once_per_process()
+                {
+                    Assert.Equal(4, Classifier.Twice(2));
+                    Assert.Equal(1, ++s_runs);
+                }
+            }
+            """);
+        var lines = File.ReadAllLines(source);
+
+        int LineOf(string text) => Array.FindIndex(lines, l => l.Contains(text, StringComparison.Ordinal)) + 1;
+
+        var region = $"Classifier.cs:{LineOf("var isLong")}-{LineOf("score = isTagged")}";
+
+        ProcResult Run(string files, params string[] extra) => Harness.MutateIn(root,
+        [
+            "--project", Path.Combine(root, "FirstTouchCache", "FirstTouchCache.csproj"),
+            "--test-project", Path.Combine(root, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
+            "--workers", "2",
+            "--host", host,
+            "--history", history,
+            "--files", files,
+            .. extra,
+        ]);
+
+        // Five of the eight tests call Classify.
+        const string narrowed = "re-running the 5 test(s) that reach this run's mutants";
+        for (var run = 1; run <= 2; run++)
+        {
+            var r = Run(region);
+            await Assert.That(r.TimedOut).IsFalse().Because(r.Merged);
+            await Assert.That(r.StdOut).Contains(narrowed).Because(r.Merged);
+            await Assert.That(r.StdOut).DoesNotContain("idempotent in-process").Because(r.Merged);
+            await Assert.That(Regex.IsMatch(r.StdOut, @"--recheck: [1-9]\d* mutant\(s\) only execute on first touch"))
+                .IsTrue().Because(r.Merged);
+        }
+
+        var remembered = Run(region);
+        await Assert.That(remembered.StdOut).Contains("recheck   : not run").Because(remembered.Merged);
+        await Assert.That(remembered.StdOut).Contains("first touch").Because(remembered.Merged);
+
+        var elsewhere = Run($"Classifier.cs:{LineOf("int Bump")}");
+        await Assert.That(elsewhere.StdOut).Contains("re-running the 1 test(s) that reach this run's mutants")
+            .Because("another scope's answer isn't this one's:\n" + elsewhere.Merged);
+
+        var whole = Run(region, "--recheck");
+        await Assert.That(whole.StdOut).Contains("re-running the suite").Because(whole.Merged);
+        await Assert.That(whole.StdOut).Contains("not idempotent in-process").Because(whole.Merged);
+    }
+
+    /// <summary>
     /// A first-touch set that changes between runs, on a scratch copy of FirstTouchOrder. Run 1's pass finds
     /// Compute's mutants first-touch only and kills them cold. Run 2 sets FIRST_TOUCH_ORDER_FRESH=1, so a test asks the
     /// cache for a new value on every pass and run 2's own pass doesn't find them, as when another test fills the cache

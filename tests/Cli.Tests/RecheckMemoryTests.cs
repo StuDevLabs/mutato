@@ -71,6 +71,62 @@ public class RecheckMemoryTests
         await Assert.That(Skippable(h, today, setup: Setup + "x")).IsNull();
     }
 
+    /// <summary>A pass over some of the tests is remembered for the same mutants of the same build, whatever order they
+    /// come in, and never as the whole suite's answer.</summary>
+    [Test]
+    public async Task A_partial_pass_is_remembered_apart_from_the_whole_suites()
+    {
+        var scoped = RecheckMemory.Scoped(Build, [3, 1, 2]);
+        await Assert.That(RecheckMemory.Scoped(Build, [1, 2, 3])).IsEqualTo(scoped);
+        await Assert.That(scoped).IsNotEqualTo(Build);
+        await Assert.That(RecheckMemory.Scoped(Build, [1, 2])).IsNotEqualTo(scoped);
+        await Assert.That(RecheckMemory.Scoped(Build, [12, 3])).IsNotEqualTo(RecheckMemory.Scoped(Build, [1, 23]));
+        await Assert.That(RecheckMemory.Scoped(Build + 1, [1, 2, 3])).IsNotEqualTo(scoped);
+    }
+
+    /// <summary>A failed pass over some of the tests contradicts a clean one over all of them, so it stops every answer
+    /// under its build, that scope's own and any other's too; a clean one adds to no answer but its own.</summary>
+    [Test]
+    public async Task A_failed_partial_pass_marks_the_whole_build()
+    {
+        var today = RunHistory.Today(TimeProvider.System);
+        HashSet<int> some = [1, 2], others = [3];
+
+        RunHistory Then(RunHistory h, IReadOnlySet<int>? mutants, RecheckAnswer answer) =>
+            h.Next(new Dictionary<ulong, HistoryEntry>(), new HistorySource("", Engine, Host, 0), today,
+                [
+                    new SuiteObservation(
+                        Saw(answer) with { Mutants = mutants },
+                        null)
+                ]);
+
+        RecheckRecord? Taken(RunHistory h, IReadOnlySet<int>? mutants) =>
+            RecheckMemory.Skippable(h, Build, Engine, Host, Setup, today, mutants);
+
+        var scoped = Then(Then(new RunHistory(), some, RecheckAnswer.Clean), some, RecheckAnswer.Clean);
+        await Assert.That(Taken(scoped, some)).IsNotNull();
+        await Assert.That(Taken(scoped, others)).IsNull();
+        await Assert.That(Taken(scoped, null)).IsNull();
+
+        var whole = Then(Then(scoped, null, RecheckAnswer.Clean), null, RecheckAnswer.Clean);
+        await Assert.That(Taken(whole, others)).IsNotNull();
+        var failed = Then(whole, others, RecheckAnswer.Failed);
+        await Assert.That(Taken(failed, null)).IsNull();
+        await Assert.That(Taken(failed, some)).IsNull();
+        await Assert.That(Taken(failed, others)).IsNull();
+
+        // Clean passes over many other scopes don't push the failure out of the capped records.
+        var churned = Enumerable.Range(10, RecheckMemory.MaxRecords + 1)
+            .Aggregate(failed, (h, id) => Then(h, new HashSet<int> { id }, RecheckAnswer.Clean));
+        var again = Then(Then(churned, some, RecheckAnswer.Clean), some, RecheckAnswer.Clean);
+        await Assert.That(Taken(again, some)).IsNull();
+
+        // A partial pass that never answered restarts the whole build's streak, and its own.
+        var unanswered = Then(whole, some, RecheckAnswer.NoAnswer);
+        await Assert.That(Taken(unanswered, null)).IsNull();
+        await Assert.That(Taken(unanswered, some)).IsNull();
+    }
+
     [Test]
     public async Task The_pass_runs_again_every_fifth_run_and_after_the_refresh_period()
     {

@@ -282,13 +282,13 @@ See the full mapping table at
 | --- | --- |
 | `--filter <selectors>` / `--files <glob>` | Scope by namespace, type or member (`--filter "MyLib.Parser.Parse(string)"`), or by source file, optionally to a line range (`--files "src/Parser.cs:120-180"`). An entry that names nothing stops the run with the nearest names. |
 | `--exclude-files <glob>` | Never mutate matching source files (checked-in generator output); not a scope, so it applies under any `--files`. |
-| `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
+| `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. `--since auto` picks the base itself: the pull request's in GitHub Actions, the default branch on your machine. The score is the changed lines', and every report says so. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
 | `--host <xunit\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Control report outputs. |
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
-| `--threshold-break <n>` | Exit `2` when the score falls below `n`% (overrides `thresholds.break`). |
+| `--threshold-break <n>` | Exit `2` when the score falls below `n`% (overrides `thresholds.break`). A `--since` run is [excused one miss](#exit-codes). |
 
 > [!TIP]
 > **When to override `--host`:** TUnit suites default to `tunit` (TUnit's in-process engine; `tunit-runner` still works as an older spelling).
@@ -319,8 +319,8 @@ leaves out their `commandLineOptions` (such as `report-trx`) and names them at s
 ### Run history
 
 Mutato stores per-mutant verdicts and killing tests in your user cache (`~/.cache/mutato`,
-`~/Library/Caches/mutato`, or `%LOCALAPPDATA%\mutato`), shared across worktrees of a clone so it
-never needs committing:
+`~/Library/Caches/mutato`, or `%LOCALAPPDATA%\mutato`), shared by every clone and worktree of a
+repository so it never needs committing:
 
 - **Faster reruns:** The next run tries each mutant's previous killer first (every kill is still
   re-observed in the current run). Pass `--no-history` to skip history for a single run.
@@ -332,31 +332,31 @@ never needs committing:
   when neither the code nor its covering tests changed — pointing straight at a flaky test or
   leftover worker state.
 
-In CI, preserve the history between runs by pointing `MUTATO_CACHE_DIR` at a cached directory. On
-GitHub Actions:
+In CI, pull request jobs don't need the history: `--since` already limits them to the changed lines. A
+scheduled job that scores the whole target can keep it, by pointing `MUTATO_CACHE_DIR` at a cached
+directory and passing `--reuse`. On GitHub Actions:
 
 ```yaml
 - uses: actions/cache/restore@v4
   with:
-    path: ${{ runner.temp }}/mutato-cache
-    key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
-    restore-keys: |
-      mutato-history-${{ runner.os }}-${{ github.ref_name }}-
-      mutato-history-${{ runner.os }}-
+    path: ${{ runner.temp }}/mutato-cache/history
+    key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
+    restore-keys: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-
 
-- run: mutato --since origin/main --plain
+- run: mutato --reuse --plain
   env:
     MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 
 - if: always()
   uses: actions/cache/save@v4
   with:
-    path: ${{ runner.temp }}/mutato-cache
-    key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+    path: ${{ runner.temp }}/mutato-cache/history
+    key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
 ```
 
-Each run saves under a unique key (GitHub caches are immutable) and the next restores the newest
-cache from its own branch, falling back to the default branch. See
+Each run saves under a unique key (GitHub caches are immutable) and the next restores the newest.
+Name the project and any matrix value in the key, so jobs don't restore each other's history. We
+suggest a weekly run with `--no-reuse`, which re-runs every mutant. See
 [mutato.dev/docs/configuration#run-history](https://mutato.dev/docs/configuration#run-history).
 
 ### GitHub Actions job summary
@@ -373,10 +373,15 @@ of score unless a break threshold is set.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Completed (and cleared `thresholds.break`, if set). |
+| `0` | Completed (and cleared `thresholds.break`, if set, or was [excused one miss on a diff](#exit-codes)). |
 | `1` | No trustworthy result: red or empty baseline, build/instrumentation failure, or invalid flag/config. |
-| `2` | Score fell below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
+| `2` | Score fell below `thresholds.break` / `--threshold-break` (only a run with no mutants, or a `--since` run with a single unscored one, passes unmeasured). |
 | `130` | Aborted with `Ctrl-C`; partial results are still reported. |
+
+A `--since` run is excused one undetected mutant (survived or uncovered), because one can decide the score of a small
+diff: it exits `2` only if the score would still be below the break with one more mutant killed. At a break of 80, 1 of
+3 missed passes, and 3 of 3 fails. A run that passes only that way says so beside its score: `66.7% · below break
+(80%), one miss excused on a diff`.
 
 ## Trusting the score
 
@@ -404,6 +409,8 @@ Five checks measure warm-lane isolation instead of assuming it away:
   memos, `Lazy<T>`, one-time registration) are detected and rerouted to cold one-shot runs.
   - Because this adds one serial suite run, it stands down automatically (and prints why) when the
     coverage pass alone exceeds one minute.
+  - On a run scoped by `--since`, `--files` or `--filter`, the pass re-runs only the tests that reach the run's
+    mutants, since the warm lanes run no others. `--recheck` re-runs the whole suite.
   - Once two consecutive clean passes are recorded and the test output directory hasn't changed,
     Mutato reuses the [run history](#run-history)'s result and re-verifies every fifth run.
   - Skipping the pass saves time, but unrouted first-touch mutants (memos, `Lazy<T>`, dependency

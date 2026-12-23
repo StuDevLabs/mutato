@@ -45,6 +45,9 @@ internal static class StepSummary
         Headline,
     }
 
+    /// <summary>The bytes <paramref name="file"/> has left before GitHub's limit.</summary>
+    public static long RoomIn(string file) => MaxBytes - (File.Exists(file) ? new FileInfo(file).Length : 0);
+
     /// <param name="room">The bytes the summary file has left before GitHub's limit.</param>
     /// <param name="reportUrl">The HTML report, linked from the heading.</param>
     /// <param name="tip">What, if anything, to say the workflow could add.</param>
@@ -80,6 +83,10 @@ internal static class StepSummary
         md.Append($"### {Dot(color)} Mutato: {Cell(scoreText)} — {Cell(target)}{link}")
             .AppendLine()
             .AppendLine();
+        if (s.Diff is { } diff)
+        {
+            md.AppendLine(Scope(diff)).AppendLine();
+        }
 
         var counts = new List<string>
         {
@@ -145,6 +152,29 @@ internal static class StepSummary
 
         return md.AppendLine().ToString();
     }
+
+    /// <summary>The section of a <c>--since</c> run with nothing to mutate: no score, since none was measured, and why.
+    /// </summary>
+    /// <returns>The section, or null when it doesn't fit.</returns>
+    public static string? NothingToMutate(DiffScope diff, string target, string why, IReadOnlyList<Mutant> disabled,
+        GitHubActionsRun gh, long room)
+    {
+        var headline = new StringBuilder()
+            .AppendLine($"### {Dot("dim")} Mutato: nothing to mutate in the diff — {Cell(target)}")
+            .AppendLine()
+            .AppendLine(Scope(diff))
+            .AppendLine()
+            .AppendLine($"No mutant ran, so there is no score: {Cell(why)}.")
+            .ToString();
+        var full = new StringBuilder(headline);
+        AppendIgnored(full, RunOutcome.Empty with { Disabled = disabled }, gh, SurvivorRows, reportUrl: null);
+        return new[] { full.AppendLine().ToString(), headline + Environment.NewLine }
+            .FirstOrDefault(text => Encoding.UTF8.GetByteCount(text) <= room);
+    }
+
+    /// <summary>What a <c>--since</c> run's score covers, under its heading.</summary>
+    private static string Scope(DiffScope diff) =>
+        $"**{DiffScope.Title}**, since <code>{Cell(diff.Since)}</code> (<code>{diff.ShortBase}</code>)";
 
     private static void AppendTargets(StringBuilder md, RunOutcome outcome, Func<Mutant, string> targetOf,
         bool scored)

@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0 # --since needs the base branch's history
+          fetch-depth: 2 # the merge commit and the base it is compared with
           persist-credentials: false # keep the token out of git config, where tests could read it
 
       - uses: actions/setup-dotnet@v6
@@ -62,15 +62,43 @@ jobs:
             core.exportVariable('ACTIONS_RESULTS_URL', process.env.ACTIONS_RESULTS_URL);
 
       - name: Mutation test
-        run: dotnet tool run mutato --since origin/${{ github.base_ref }} --plain
+        run: dotnet tool run mutato --since auto --plain
         env:
           GITHUB_TOKEN: ${{ github.token }} # the reports on the pull request
 ```
 
 It runs the mutato version pinned in the repo's tool manifest (see
-[Getting started](/docs/getting-started/#install)). `--since` limits the run to
-the lines the pull request changes; drop it to test everything. `--plain` keeps
-the log readable.
+[Getting started](/docs/getting-started/#install)). `--since auto` limits the run
+to the lines the pull request changes; drop it, and any `since` in
+`.mutato/config.json`, to test everything. `--plain` keeps the log readable.
+
+### What `--since auto` compares with
+
+On a pull request, GitHub checks out a merge of the pull request into its base
+branch. That commit's first parent is exactly what the change is against, even
+when the base branch has moved on, so two commits of history are enough. The run
+says which base it picked:
+
+```text
+  --since auto: pull request #12 into main, whose merge commit is checked out: comparing with 0bbdb969316d
+```
+
+| The job | What the run covers |
+| --- | --- |
+| `pull_request`, default checkout | The pull request's changes. Needs `fetch-depth: 2`. |
+| `pull_request`, with the head commit checked out (`ref:`) | The changes since it left the base branch. Needs `fetch-depth: 0`. Refused on a fork's pull request, or once the base branch holds the change: drop `ref:` instead. |
+| `merge_group` (a merge queue) | The changes since the commit the queue builds on. Needs `fetch-depth: 2`, or `0` for a queue that rebases. |
+| `pull_request_target`, default checkout | Refused: it checks out the base branch, which has none of the changes. |
+| `push`, `schedule`, `workflow_dispatch` and other events with no pull request | Everything, changed or not. |
+| Another CI system | Refused: name the base, `--since origin/<branch>`. |
+
+When it can't tell for certain what the change is (too little history, or a
+checkout that isn't the event's commit), the run stops with exit 1 before it
+builds anything and says what to change. It never falls back to testing
+everything, or nothing.
+
+`auto` applies only where you ask for it, on the command line or as
+`"since": "auto"` in `.mutato/config.json`.
 
 ### The reports on the pull request
 
@@ -131,6 +159,9 @@ the page a workflow run opens on. It has:
 
 - the score, graded the way the terminal grades it, and the exit code when it is
   below `thresholds.break`;
+- on a `--since` run, that the score covers the changed lines only, and the ref
+  and commit they were compared with. A pull request with nothing to mutate gets a
+  section that says so, with no score;
 - how many mutants were killed, survived and had no covering test, and how long
   the run took;
 - the surviving mutants, each linked to its line in the commit the job checked
@@ -195,7 +226,7 @@ Or upload the report yourself:
 
 ```yaml
       - name: Mutation test
-        run: dotnet tool run mutato --since origin/${{ github.base_ref }} --plain
+        run: dotnet tool run mutato --since auto --plain
 
       - uses: actions/upload-artifact@v7
         if: always()
@@ -221,8 +252,14 @@ job by themselves. To fail it below a score, set `thresholds.break` in
 `--threshold-break <n>`: below it the run exits `2`. See
 [Exit codes](/docs/configuration/#exit-codes).
 
+With `--since` the gate reads the score of the changed lines, and excuses one
+undetected mutant, so a small pull request doesn't fail over a single survivor.
+See [The break on a diff](/docs/configuration/#the-break-on-a-diff).
+
 ### Keeping the run history
 
-Mutato remembers each mutant's verdict between runs, which makes the next run
-faster. A CI runner starts empty, so cache the history directory between
-runs: see [the run history in CI](/docs/configuration/#in-ci).
+Mutato remembers each mutant's verdict between runs, which speeds up jobs that
+score the whole target with `--reuse`. A CI runner starts empty, so those jobs
+need to cache the history directory: see
+[the run history in CI](/docs/configuration/#in-ci). Pull request jobs don't
+need it.

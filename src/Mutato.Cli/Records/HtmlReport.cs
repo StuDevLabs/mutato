@@ -30,7 +30,10 @@ internal static class HtmlReport
         ReportTests? tests = null,
         string? noScore = null,
         int? high = null,
-        int? thresholdBreak = null)
+        int? thresholdBreak = null,
+        DiffScope? diff = null,
+        string? breakExcused = null,
+        bool nothingToMutate = false)
     {
         tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
@@ -82,11 +85,31 @@ internal static class HtmlReport
             w.WriteNumber("high", gradeHigh);
             w.WriteNumber("low", gradeLow);
             w.WriteEndObject();
+            // A --since run's score is the changed lines', and the page says so beside it.
+            if (diff is not null)
+            {
+                w.WriteStartObject("diff");
+                w.WriteString("title", DiffScope.Title);
+                w.WriteString("since", diff.Since);
+                w.WriteString("base", diff.ShortBase);
+                w.WriteEndObject();
+            }
+            // The run passed its break only by the mutant a diff is excused, so its score is no clean pass.
+            if (breakExcused is not null)
+            {
+                w.WriteString("breakExcused", breakExcused);
+            }
             // Why the run gives no score: every warm run stuck with no test running, so the page shows no
             // percentage anywhere, as the console shows none, and its trust note says why.
             if (noScore is not null)
             {
                 w.WriteString("noScore", noScore);
+            }
+            // The scope held no mutant to run. The counts can't say so: a run interrupted before its first verdict has
+            // none either.
+            if (nothingToMutate)
+            {
+                w.WriteBoolean("nothingToMutate", true);
             }
             // Trust notes: whatever the run learned about whether these verdicts can be
             // believed — an isolation-audit divergence, a suite that is not idempotent in-process.

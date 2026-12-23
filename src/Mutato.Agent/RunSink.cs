@@ -72,6 +72,9 @@ internal sealed class RunSink : IMutatoRunSink
     /// writes out the uids that never had one: the tests that skip themselves at run time. A mutant run
     /// leaves it null and records nothing.</summary>
     public Dictionary<string, bool>? Verdicts;
+    /// <summary>Test uid -> its passing results. Only the coverage pass sets it, for a second pass over some of the tests
+    /// to be compared with; a mutant run leaves it null and records nothing.</summary>
+    public Dictionary<string, int>? PassesByTest;
     /// <summary>The time the framework says the tests took. Against the wall of a run, that's how much
     /// of it was the tests and how much the host.</summary>
     public double TestMillis;
@@ -146,6 +149,10 @@ internal sealed class RunSink : IMutatoRunSink
             if (passed)
             {
                 Passed++;
+                if (PassesByTest is not null)
+                {
+                    PassesByTest[uid] = PassesByTest.GetValueOrDefault(uid) + 1;
+                }
             }
             else
             {

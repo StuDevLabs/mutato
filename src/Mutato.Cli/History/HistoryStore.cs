@@ -7,8 +7,9 @@ namespace Mutato.Cli.History;
 /// <summary>
 /// Where the run history lives and how a run writes it back. By default it is in the user's cache, not the
 /// repo: it changes every run, so it has no place in commits, and a fresh worktree should start with what the
-/// clone's other worktrees already learned. One file per project per clone, found from the git common directory
-/// every worktree of a clone shares. CI keeps the cache directory between runs with its own cache step.
+/// repository's other checkouts already learned. One file per project per repository, named by its origin remote, so
+/// a second clone, or a CI runner that checks out somewhere else each time, finds it too. CI keeps the cache
+/// directory between runs with its own cache step.
 /// </summary>
 internal static class HistoryStore
 {
@@ -46,9 +47,10 @@ internal static class HistoryStore
 
     /// <summary>The default history file for <paramref name="project"/>:
     /// <c>history/&lt;repo&gt;-&lt;hash&gt;/&lt;project&gt;-&lt;hash&gt;.bin</c> under <see cref="CacheRoot"/>. The repo part is
-    /// the git common directory, so every worktree of one clone shares it; the project part is the project's path
-    /// within the checkout, so two worktrees agree on it and two projects in one repo don't. Outside git, the
-    /// project's full path names it.</summary>
+    /// the origin remote (<see cref="OriginRemote"/>), so every clone and worktree of a repository shares it, or the git
+    /// common directory where there is none; the project part is the project's path within the checkout, so two
+    /// checkouts agree on it and two projects in one repo don't. Outside git, the project's full path names it.
+    /// </summary>
     public static string DefaultPath(string project)
     {
         var full = PathCanon.Full(project);
@@ -56,7 +58,9 @@ internal static class HistoryStore
         string repoDir, projectId;
         if (GitDirs.Find(Path.GetDirectoryName(full)!) is { } checkout)
         {
-            repoDir = CloneKey(checkout);
+            repoDir = OriginRemote.IdentityOf(checkout.CommonDir) is { } origin
+                ? $"{Safe(origin[(origin.LastIndexOf('/') + 1)..])}-{ShortHash.Of(origin, 12)}"
+                : CloneKey(checkout);
             projectId = Path.GetRelativePath(checkout.Root, full).Replace('\\', '/');
         }
         else
@@ -67,9 +71,8 @@ internal static class HistoryStore
         return Path.Combine(CacheRoot(), "history", repoDir, $"{name}-{ShortHash.Of(projectId, 12)}.bin");
     }
 
-    /// <summary>A name for the clone holding <paramref name="dir"/> that every worktree of it shares (the
-    /// <c>&lt;repo&gt;-&lt;hash&gt;</c> folder of <see cref="DefaultPath"/>), or one for the directory itself outside
-    /// git. What the one-run-per-clone lock of a detached run is named by.</summary>
+    /// <summary>A name for the clone holding <paramref name="dir"/> that every worktree of it shares and no other
+    /// clone does, or one for the directory itself outside git. What the one-run-per-clone lock of a detached run is named by.</summary>
     public static string CloneKey(string dir) =>
         GitDirs.Find(PathCanon.Full(dir)) is { } checkout
             ? CloneKey(checkout)

@@ -596,6 +596,11 @@ would also need a new idempotence rule and a test-selection path per host, since
 test once a run has started. The rows come from replaying recorded coverage files and from a probe
 that ran the selected tests for real, with no shortcut built.
 
+A run scoped by `--since`, `--files` or `--filter` does leave tests out of the pass: those that reach none of its
+mutants (`SecondPassScope`). That isn't this shortcut. Every test a warm lane can run still runs twice, so a leak that
+could move a verdict still shows. Over 22 real commits, each run twice (NodaTime 8, Autofac 5, Kevlar 9), a prototype
+took `--since` runs from 1,297 and 1,313 s to 1,109 and 1,150 s in total, with no steady change of verdict.
+
 **Shipped:** the second pass still runs every test, but records only which mutants ran
 (`MutantContext.SeenOnly`), because `FirstTouchScan` reads nothing else. Control is `6c9e628`, from
 before W3 and W4 shipped. These rows weren't re-measured after that, and Polly and Kevlar now default

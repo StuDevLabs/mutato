@@ -140,6 +140,9 @@ internal sealed partial record RunPlan(
         };
     }
 
+    /// <summary>The run scores part of the target's mutants: --filter, --files or --since.</summary>
+    public bool ScopesMutants => Filter is not null || Files is not null || Since is not null;
+
     /// <summary>What the run mutates, in words: the --filter / --files / --since scope, or "all types".</summary>
     public string ScopeLabel()
     {

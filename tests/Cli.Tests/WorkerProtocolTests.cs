@@ -351,6 +351,14 @@ public class WorkerProtocolTests
         var rechecked = RecheckResult.Parse(WorkerProtocol.FormatRechecked(110, 400, 0));
         await Assert.That(rechecked).IsEqualTo(new RecheckResult(110, 400, 0));
 
+        // After RECHECKPART: what its tests passed in the coverage pass, which is all it is held to.
+        var part = RecheckResult.Parse(WorkerProtocol.FormatRechecked(3, 12, 0, expected: 12));
+        await Assert.That(part).IsEqualTo(new RecheckResult(3, 12, 0, 12));
+        await Assert.That(part!.Value.Reproduced(400)).IsTrue();
+        await Assert.That(new RecheckResult(3, 11, 0, 12).Reproduced(400)).IsFalse();
+        await Assert.That(new RecheckResult(3, 12, 1, 12).Reproduced(400)).IsFalse();
+        await Assert.That(new RecheckResult(110, 399, 0).Reproduced(400)).IsFalse();
+
         // A COVERED line must never parse as RECHECKED (and vice versa) — the authoritative
         // pass and the throwaway comparison pass are deliberately unconfusable.
         await Assert.That(RecheckResult.Parse(WorkerProtocol.FormatCovered(1, 2, 3))).IsNull();
