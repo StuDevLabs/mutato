@@ -110,8 +110,7 @@
     // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
     // which the per-file counts don't.
     const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage, u: R.totals.unverified || 0, q: R.totals.unconfirmed || 0 };
-    const ran = t.k + t.s + t.n;
-    const all = R.noScore ? 0 : ran;
+    const all = R.noScore ? 0 : t.k + t.s + t.n;
     const allPct = all ? 100 * t.k / all : 0;
     const uv = t.u ? `<div class="allscore uv" title="${esc(UV_TITLE)}"><b>${t.u}</b> unverified survivor${t.u > 1 ? "s" : ""} left out</div>` : "";
     const uc = t.q ? `<div class="allscore uv" title="${esc(UC_TITLE)}"><b>${t.q}</b> unconfirmed kill${t.q > 1 ? "s" : ""} left out</div>` : "";
@@ -120,8 +119,8 @@
       ? `<div class="diff"><b>${esc(R.diff.title)}</b><dl><dt>since</dt><dd>${esc(R.diff.since)}</dd><dt>merge base</dt><dd>${esc(R.diff.base)}</dd></dl></div>`
       : "";
     const excused = R.breakExcused ? `<div class="allscore excused">${esc(R.breakExcused)}</div>` : "";
-    // No score is a caution only when mutants ran and measured nothing.
-    return `<div class="score${all ? " " + (R.breakExcused ? "warn" : scoreCls(allPct)) : R.noScore && ran ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + excused + diff + uv + uc;
+    // No score is a caution unless there was nothing to mutate.
+    return `<div class="score${all ? " " + (R.breakExcused ? "warn" : scoreCls(allPct)) : R.noScore && !R.nothingToMutate ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + excused + diff + uv + uc;
   }
 
   // ── skeleton ──
@@ -212,7 +211,7 @@
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants${R.diff ? " in the changed lines" : ""} — every covered mutant was killed.</span></div>`
       : total.s > 0
         ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
-        : R.noScore && !(R.totals.killed + R.totals.survived + R.totals.noCoverage)
+        : R.nothingToMutate
           ? `<div class="hero none">${icon()}<span><b>Nothing to mutate${R.diff ? " in the diff" : ""}</b>: ${esc(R.noScore)}.</span></div>`
           : "";
     // Their own line, as no cover has its own column: not test gaps until a fresh process decides them.

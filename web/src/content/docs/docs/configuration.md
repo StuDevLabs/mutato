@@ -771,9 +771,9 @@ run exits 0 whatever its score unless you set a break threshold.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
+| `0` | The run completed (and the score cleared `thresholds.break`, if one is set, or missed it by the one mutant [a diff is excused](#the-break-on-a-diff)). |
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
-| `2` | The score is below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
+| `2` | The score is below `thresholds.break` / `--threshold-break` (only a run with no mutants, or a `--since` run with a single unscored one, passes unmeasured). |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
 
 ### The break on a diff

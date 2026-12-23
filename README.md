@@ -372,9 +372,9 @@ of score unless a break threshold is set.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Completed (and cleared `thresholds.break`, if set). |
+| `0` | Completed (and cleared `thresholds.break`, if set, or was [excused one miss on a diff](#exit-codes)). |
 | `1` | No trustworthy result: red or empty baseline, build/instrumentation failure, or invalid flag/config. |
-| `2` | Score fell below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
+| `2` | Score fell below `thresholds.break` / `--threshold-break` (only a run with no mutants, or a `--since` run with a single unscored one, passes unmeasured). |
 | `130` | Aborted with `Ctrl-C`; partial results are still reported. |
 
 A `--since` run is excused one undetected mutant (survived or uncovered), because one can decide the score of a small

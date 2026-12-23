@@ -133,12 +133,12 @@ public class ExitCodeTests
     }
 
     [Test]
-    public async Task An_excused_partial_score_still_names_the_aborts_exit_code()
+    public async Task A_partial_score_on_a_diff_is_excused_nothing_and_names_the_aborts_exit_code()
     {
         var s = Summary(Outcome(2, 1), 80) with { Aborted = true, Diff = new("origin/main", "1a2b3c4d5e6f") };
 
         await Assert.That(SummaryRenderer.ScoreStyle(s).verdict)
-            .IsEqualTo("below break (80%), one miss excused on a diff · partial, exit 130");
+            .IsEqualTo("below break (80%) · partial, exit 130");
     }
 
     [Test]

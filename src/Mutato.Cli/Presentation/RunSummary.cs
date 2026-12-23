@@ -46,14 +46,15 @@ internal sealed record RunSummary(
     /// <summary>The covered mutants the score leaves out.</summary>
     public int LeftOut => Unverified + Unconfirmed;
 
-    /// <summary>Whether the score fails the break gate, by the comparison the exit code makes.</summary>
+    /// <summary>Whether the score fails the break gate, by the comparison the exit code makes. An aborted run isn't put to
+    /// the gate, so it is excused nothing: its partial score is below the break or it isn't.</summary>
     public bool BelowBreak =>
-        ExitCodes.IsBelowBreak(Killed, Survived, NoCoverage, ThresholdBreak, LeftOut, Diff is not null);
+        ExitCodes.IsBelowBreak(Killed, Survived, NoCoverage, ThresholdBreak, LeftOut, Diff is not null && !Aborted);
 
     /// <summary>What to say beside the score of a run that is below its break and passes only because a diff excuses
-    /// one mutant; null for any other run, one with no score to trust among them.</summary>
+    /// one mutant; null for any other run, an aborted one and one with no score to trust among them.</summary>
     public string? BreakExcused =>
-        SystemicHardKills > 0
+        Aborted || SystemicHardKills > 0
             || !ExitCodes.PassesByExcuse(Killed, Survived, NoCoverage, ThresholdBreak, LeftOut, Diff is not null)
             ? null
             : $"below break ({ThresholdBreak}%), one "
@@ -342,7 +343,7 @@ internal static class SummaryRenderer
         // It exits 0, but it is no clean pass: never the colour or the words of a score that cleared the break.
         if (s.BreakExcused is { } excused)
         {
-            return (Gold, s.Aborted ? $"{excused} · {exit}" : excused);
+            return (Gold, excused);
         }
 
         // The grades the HTML report and the JSON report's viewers read too, so every view colours a score alike.

@@ -32,7 +32,8 @@ internal static class HtmlReport
         int? high = null,
         int? thresholdBreak = null,
         DiffScope? diff = null,
-        string? breakExcused = null)
+        string? breakExcused = null,
+        bool nothingToMutate = false)
     {
         tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
@@ -103,6 +104,12 @@ internal static class HtmlReport
             if (noScore is not null)
             {
                 w.WriteString("noScore", noScore);
+            }
+            // The scope held no mutant to run. The counts can't say so: a run interrupted before its first verdict has
+            // none either.
+            if (nothingToMutate)
+            {
+                w.WriteBoolean("nothingToMutate", true);
             }
             // Trust notes: whatever the run learned about whether these verdicts can be
             // believed — an isolation-audit divergence, a suite that is not idempotent in-process.

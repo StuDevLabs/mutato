@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Mutato.Cli;
@@ -166,13 +167,48 @@ public class DiffScopeTests
         {
             reporter.Summary(s);
         }
-        DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false, TimeProvider.System);
+        // The outcome is written in the host's culture; the text below needs "66.7".
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false, TimeProvider.System);
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
         await Assert.That(RunStore.Read(runDir)!.Outcome).StartsWith($"completed, {excused}: score 66.7% (");
 
         // Nothing is excused where nothing was missed, or where one excuse isn't enough, or off a diff.
         await Assert.That((Summary(Outcome(3, 0), 80) with { Diff = Diff }).BreakExcused).IsNull();
         await Assert.That((Summary(Outcome(1, 2), 80) with { Diff = Diff }).BreakExcused).IsNull();
         await Assert.That(Summary(o, 80).BreakExcused).IsNull();
+    }
+
+    /// <summary>An aborted run exits 130 whatever its partial score, so no output calls it an excused pass.</summary>
+    [Test]
+    public async Task An_aborted_run_is_excused_nothing()
+    {
+        var scored = Summary(Outcome(2, 1), 80) with { Diff = Diff, Aborted = true };
+        await Assert.That(scored.BreakExcused).IsNull();
+        await Assert.That(Lines(scored)[0]).EndsWith("% · below break (80%) · partial, exit 130");
+
+        var unscored = Summary(Outcome(0, 0), 80) with { Diff = Diff, Aborted = true, Unverified = 1 };
+        await Assert.That(unscored.BreakExcused).IsNull();
+        await Assert.That(Lines(unscored)[0]).Contains("partial, exit 130").And.DoesNotContain("excused");
+    }
+
+    /// <summary>A run interrupted before its first verdict counts nothing either, but it had mutants.</summary>
+    [Test]
+    public async Task Only_an_empty_scope_reads_as_nothing_to_mutate()
+    {
+        using var empty = ScoreSummaryTests.Payload(HtmlReport.Render(Outcome(0, 0), "Calc.dll", TimeProvider.System,
+            noScore: "none ran", diff: Diff, nothingToMutate: true));
+        await Assert.That(empty.RootElement.GetProperty("nothingToMutate").GetBoolean()).IsTrue();
+        using var interrupted = ScoreSummaryTests.Payload(HtmlReport.Render(Outcome(0, 0), "Calc.dll",
+            TimeProvider.System, noScore: "every run was stuck", diff: Diff));
+        await Assert.That(interrupted.RootElement.TryGetProperty("nothingToMutate", out _)).IsFalse();
     }
 
     [Test, NotInParallel("run-reporter")]
