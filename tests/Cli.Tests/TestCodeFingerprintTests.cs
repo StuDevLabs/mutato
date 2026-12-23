@@ -104,9 +104,11 @@ public class TestCodeFingerprintTests
         }
         """;
 
-    private static string Build(string dir, string name, string source, params (string Path, string Text)[] more)
+    private static string Build(string dir, string name, string source, IEnumerable<string>? references = null,
+        params (string Path, string Text)[] more)
     {
         var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Concat(references ?? [])
             .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
         var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
             optimizationLevel: OptimizationLevel.Release);
@@ -209,8 +211,51 @@ public class TestCodeFingerprintTests
                     dir,
                     "Suite.Tests",
                     suite,
+                    null,
                     ("/src/left/Helpers.cs", left),
                     ("/src/right/Helpers.cs", right));
+                return TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!.Of("PairTests.Pair");
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        await Assert.That(Of(local + a, local + b)).IsEqualTo(Of(local + a, local + b));
+        await Assert.That(Of(local + a + b, local)).IsNotEqualTo(Of(local + a, local + b));
+    }
+
+    /// <summary>The same in two assemblies, each with one such type: a helper that moves between them uses a different
+    /// field. In place, another checkout still matches.</summary>
+    [Test]
+    public async Task File_scoped_types_that_share_a_name_across_assemblies_are_told_apart()
+    {
+        const string local = "file static class Local { public static int Value; }\n";
+        const string a = "public static class A { public static int Next() => ++Local.Value; }\n";
+        const string b = "public static class B { public static int Next() => ++Local.Value; }\n";
+        var suite = Suite + "\npublic class PairTests { [Fact] public void Pair() => Check.Equal(A.Next() + B.Next(), 2); }";
+
+        string Of(string first, string second)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(dir, ".git"));
+            try
+            {
+                string[] helpers =
+                [
+                    Build(dir, "First", "", null, (Path.Combine(dir, "first", "Helpers.cs"), first)),
+                    Build(dir, "Second", "", null, (Path.Combine(dir, "second", "Helpers.cs"), second)),
+                ];
+                var dll = Build(dir, "Suite.Tests", suite, helpers);
+                File.WriteAllText(Path.ChangeExtension(dll, ".deps.json"), """
+                    {"targets":{".NETCoreApp,Version=v10.0":{
+                      "Suite.Tests/1.0.0":{"runtime":{"Suite.Tests.dll":{}}},
+                      "First/1.0.0":{"runtime":{"First.dll":{}}},
+                      "Second/1.0.0":{"runtime":{"Second.dll":{}}}}},
+                     "libraries":{"Suite.Tests/1.0.0":{"type":"project"},"First/1.0.0":{"type":"project"},
+                      "Second/1.0.0":{"type":"project"}}}
+                    """);
                 return TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!.Of("PairTests.Pair");
             }
             finally

@@ -2073,7 +2073,8 @@ internal sealed class TestCodeFingerprint
         {
             var raw = RawTypeName(h);
             var blanked = Normalize(raw);
-            return sharedNames.Contains(blanked) ? raw : blanked;
+            // With its assembly's name, since the hash also told apart two assemblies' types of one name.
+            return !FileScoped.IsMatch(raw) ? blanked : Name + "!" + (sharedNames.Contains(blanked) ? raw : blanked);
         }
 
         public (string Assembly, string FullName) RefName(TypeReferenceHandle h)
