@@ -7,6 +7,13 @@ using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.History;
 
+/// <summary>What is left to run of a survivor's covering tests, once the ones it already survived are taken out
+/// (<see cref="SuiteHistory.LeftToRun"/>).</summary>
+/// <param name="Tests">The uids of the covering tests that are new or changed since it survived.</param>
+/// <param name="Covering">How many tests cover it.</param>
+/// <param name="MayNarrow">Whether running only <paramref name="Tests"/> decides it as running them all would.</param>
+internal readonly record struct SurvivorTests(string[] Tests, int Covering, bool MayNarrow);
+
 /// <summary>
 /// One suite's view of the run history (ADR 0002): the setup its records go under, what earlier runs left for its
 /// mutants, and what decides each of them, by which a verdict is reused or recorded. <see cref="Prepare"/> runs before
@@ -21,6 +28,9 @@ internal sealed class SuiteHistory(Suite suite)
     // Test code that can't be read matches nothing, so nothing is reused.
     private readonly string unreadable = Guid.NewGuid().ToString("N");
     private TestCodeFingerprint?[]? testCodes;
+    private readonly Dictionary<(int Target, string Uid), ulong?> testKeys = [];
+    // Tests another test shares its class and name with: which of them ran before can't be told.
+    private HashSet<string> sharedNames = [];
     private CoverageData coverage = null!;
     private SuiteRoutes routes = SuiteRoutes.None();
 
@@ -172,6 +182,9 @@ internal sealed class SuiteHistory(Suite suite)
             .Concat(coverage.Names.Uids).Distinct()
             .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + AllCodeOf(k)))).ToArray();
 
+        sharedNames = TestSet.SharedNames(coverage.CaseMs.Keys.Concat(coverage.Names.Uids), coverage.Classes,
+            coverage.Names);
+
         // The history's answer names mutants by key; this run's ids for them.
         if (baseline.RememberedRecheck is { } remembered && historyKeys is not null)
         {
@@ -223,6 +236,53 @@ internal sealed class SuiteHistory(Suite suite)
                 .Select(u => u == CoverageMap.Sentinel
                     ? u + "\0" + AllCodeOf(k)
                     : coverage.Names.NameOf(u) + "\0" + CodeOf(k, coverage.Names.NameOf(u))), m.MemberHash);
+    }
+
+    /// <summary>The covering tests a survivor of this suite has survived, for the history to record and a later run to
+    /// compare one by one, less any whose name another test shares. Null for a mutant any test can reach, and for a
+    /// first-touch one, whose covering tests are whichever filled the cache first.</summary>
+    public TestSet? TestsOf(Mutant m) => ComparesTests(m)
+        ? TestSet.Of(CoveringUids(m).Select(u => TestKeyOf(m, u)).OfType<ulong>())
+        : null;
+
+    /// <summary>The covering tests <paramref name="m"/> hasn't survived yet: those whose name or code isn't among the
+    /// ones <paramref name="e"/> records, and those that share a name with another test. Null when the history's survivor
+    /// can't be compared test by test (<see cref="RunHistory.CanCompareTests"/>), or another suite decides the mutant too
+    /// (<paramref name="decision"/> is every suite's as one), so its whole key decides.</summary>
+    public SurvivorTests? LeftToRun(Mutant m, HistoryEntry e, SuiteDecision decision)
+    {
+        if (!ComparesTests(m) || !RunHistory.CanCompareTests(e, RunHistory.MemberKey(m.MemberHash), decision.Route,
+                decision.Host, SetupOf(m), decision.Setups))
+        {
+            return null;
+        }
+
+        var uids = CoveringUids(m);
+        return new SurvivorTests(
+            e.Tests!.Missing(uids, u => TestKeyOf(m, u)),
+            uids.Length,
+            // Off its test's flow, a hit is credited to whichever test was running, so the tests only decide together. And
+            // tests that fail when the suite runs twice lean on what ran before them, which leaving some out changes.
+            !coverage.OffFlow.Contains(m.Id) && routes.FirstTouch.Answer != RecheckAnswer.Failed);
+    }
+
+    private bool ComparesTests(Mutant m) =>
+        routes.RouteOf.GetValueOrDefault(m.Id) == HistoryRoute.Warm && FirstTouchMarkOf(m) is null;
+
+    private string[] CoveringUids(Mutant m) => coverage.Map.GetValueOrDefault(m.Id) ?? [];
+
+    // Null for a test that shares its class and name with another.
+    private ulong? TestKeyOf(Mutant m, string uid)
+    {
+        var k = BuiltTarget.IndexOf(suite.Targets, m.Id);
+        if (!testKeys.TryGetValue((k, uid), out var key))
+        {
+            var name = coverage.Names.NameOf(uid);
+            testKeys[(k, uid)] = key = sharedNames.Contains(uid)
+                ? null
+                : TestSet.KeyOf(coverage.Classes.GetValueOrDefault(uid) ?? "", name, CodeOf(k, name));
+        }
+        return key;
     }
 
     /// <summary>How this suite decides a mutant, as the run history keys it.</summary>
@@ -339,6 +399,9 @@ internal sealed class SuiteHistory(Suite suite)
                     entry = entry with
                     {
                         Covering = decided.Covering,
+                        // Each suite's tests are only its own part of the verdict.
+                        Tests = null,
+                        Member = null,
                         Sources = by.Select(i => suites[i].History.SourceOf(m)).OrderBy(
                                 src => src.Setup,
                                 StringComparer.Ordinal)

@@ -191,12 +191,12 @@ public class UnconfirmedKillTests : IDisposable
     [Test]
     public async Task A_recheck_left_unconfirmed_is_not_said_to_agree()
     {
-        await Assert.That(new ReuseSummary(9, 0, 0, 3, 0).RecheckOutcome).IsEqualTo("all agreed with the history");
-        await Assert.That(new ReuseSummary(9, 0, 0, 2, 0, Undecided: 1).RecheckOutcome)
+        await Assert.That(new ReuseSummary(9, 0, 3, 0).RecheckOutcome).IsEqualTo("all agreed with the history");
+        await Assert.That(new ReuseSummary(9, 0, 2, 0, Undecided: 1).RecheckOutcome)
             .IsEqualTo("2 agreed with the history; 1 reached no verdict to compare");
-        await Assert.That(new ReuseSummary(9, 0, 0, 0, 0, Undecided: 1).RecheckOutcome)
+        await Assert.That(new ReuseSummary(9, 0, 0, 0, Undecided: 1).RecheckOutcome)
             .IsEqualTo("none reached a verdict to compare");
-        await Assert.That(new ReuseSummary(9, 0, 0, 2, 1, Undecided: 1).RecheckOutcome).DoesNotContain("agreed with");
+        await Assert.That(new ReuseSummary(9, 0, 2, 1, Undecided: 1).RecheckOutcome).DoesNotContain("agreed with");
     }
 
     [Test]

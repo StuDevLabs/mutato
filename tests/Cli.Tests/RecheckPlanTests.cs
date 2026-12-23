@@ -106,9 +106,9 @@ public class RecheckPlanTests
 
         await Assert.That(ForSurvivor(unreached).Read).IsEqualTo(SurvivorRead.Unreached);
         await Assert.That(ForSurvivor(unreached, unreachedOn: false)).IsEqualTo(Nothing with { Unread = true });
-        // Not in another sweep, and not on the way out.
+        // Not in another sweep. On the way out nothing will read it again, so the history must not take it.
         await Assert.That(ForSurvivor(unreached, kind: SweepKind.AloneRescore)).IsEqualTo(Nothing);
-        await Assert.That(ForSurvivor(unreached, aborting: true)).IsEqualTo(Nothing);
+        await Assert.That(ForSurvivor(unreached, aborting: true)).IsEqualTo(Nothing with { Unread = true });
         // A last-run kill's read covers it.
         await Assert.That(ForSurvivor(unreached, new MutantPriors(KilledLastRun: true)).Read)
             .IsEqualTo(SurvivorRead.LastRunKill);

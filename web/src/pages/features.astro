@@ -510,8 +510,8 @@ const optInFlags = [
             <ul class="feature-list">
               <li><strong>Known killers first</strong> — tries last run’s killer before slower tests.</li>
               <li>
-                <strong>Steady verdict reuse</strong> — skips unchanged mutants via IL-level test
-                fingerprinting, with rotating 1-in-20 re-verification.
+                <strong>Steady survivor reuse</strong> — with <code>--reuse</code>, runs a survivor
+                against only its new or changed tests, with rotating 1-in-20 re-verification.
               </li>
               <li>
                 <strong>Flakiness detection</strong> — flags mutants whose verdict flipped without a

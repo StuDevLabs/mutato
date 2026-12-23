@@ -95,6 +95,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/History/HistoryReuse.cs",
         "src/Mutato.Cli/History/RunHistory.cs",
         "src/Mutato.Cli/History/TestCodeFingerprint.cs",
+        "src/Mutato.Cli/History/TestSet.cs",
         "src/Mutato.Cli/Verdicts/SuiteVerdicts.cs",
         "src/Mutato.Cli/Verdicts/VerdictLedger.cs",
         "src/Mutato.Cli/Verdicts/MutantDecision.cs",

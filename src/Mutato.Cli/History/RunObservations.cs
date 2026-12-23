@@ -43,23 +43,35 @@ internal static class RunObservations
             var disagreed = compared.Count(kv =>
                 (outcome.Verdicts[kv.Key].Status == MutantStatus.Survived) != (kv.Value == HistoryVerdict.Survived));
             var reused = reuses.SelectMany(r => r.Reused).ToHashSet();
+            var narrowed = reuses.SelectMany(r => r.Narrowed.Keys).ToHashSet();
+            var decidedNarrowed = sweeps.SelectMany(s => s.Warm.DecidedNarrowed()).ToHashSet();
+            var survivedNarrowed = decidedNarrowed
+                .Count(id => outcome.Verdicts.GetValueOrDefault(id).Status == MutantStatus.Survived);
+            if (narrowed.Count > 0)
+            {
+                var killed = decidedNarrowed
+                    .Count(id => outcome.Verdicts.GetValueOrDefault(id).Status == MutantStatus.Killed);
+                ui.Note($"  history   : of {narrowed.Count} survivor(s) run against only their new or changed tests, "
+                    + $"{survivedNarrowed} survived and {killed} were killed"
+                    + (narrowed.Count - decidedNarrowed.Count is > 0 and var all
+                        ? $"; {all} had to run all their tests"
+                        : ""));
+            }
             reuseSummary = several
                 ? new ReuseSummary(
                     reused.Count(id => outcome.Verdicts.GetValueOrDefault(id).Status == MutantStatus.Survived),
-                    reused.Count(
-                        id => outcome.Verdicts.GetValueOrDefault(id) is { Status: MutantStatus.Killed, Inferred: false }),
-                    reused.Count(
-                        id => outcome.Verdicts.GetValueOrDefault(id) is { Status: MutantStatus.Killed, Inferred: true }),
+                    reused.Count(id => outcome.Verdicts.GetValueOrDefault(id).Status == MutantStatus.Killed),
                     compared.Count,
                     disagreed,
-                    undecided)
+                    undecided,
+                    survivedNarrowed)
                 : new ReuseSummary(
                     reuses[0].Survivors,
-                    reuses[0].Kills,
                     reuses[0].Hangs,
                     compared.Count,
                     disagreed,
-                    undecided);
+                    undecided,
+                    survivedNarrowed);
             if (rechecked.Count > 0)
             {
                 ui.Note($"  history   : re-checked {rechecked.Count} reusable verdict(s) this run: "
@@ -84,7 +96,8 @@ internal static class RunObservations
                 // A type-init warm-first kill isn't read twice, so with the clean replay off nothing vouches for it.
                 WarmSweep.CleanReplayOn
                     ? s.Sweep.Warm.UnnamedKills.Keys.ToHashSet()
-                    : s.Sweep.Warm.UnnamedKills.Keys.Concat(s.Coverage.TypeInitFirst).ToHashSet())).ToList();
+                    : s.Sweep.Warm.UnnamedKills.Keys.Concat(s.Coverage.TypeInitFirst).ToHashSet(),
+                s.History.TestsOf, s.Sweep.Warm.DecidedNarrowed())).ToList();
         var (observedVerdicts, decidedBy) = observedBySuite is null
             ? (null, null)
             : several

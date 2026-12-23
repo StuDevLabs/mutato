@@ -52,6 +52,11 @@ internal sealed partial class WarmSweep
     // one. A copy because building a scheduler must not reorder the caller's CoverageData —
     // the map the report sinks receive stays exactly as the coverage pass wrote it.
     private readonly Dictionary<int, string[]> covTests;
+    // The survivors that run only the covering tests they haven't survived yet, which covTests holds, and every covering
+    // test of the ones that then had to run them all.
+    private readonly IReadOnlyDictionary<int, string[]> narrowed;
+    private readonly ConcurrentDictionary<int, string[]> widened = new();
+    private readonly Func<Mutant, string[]> allCovering;
     // The classes of a mutant's covering tests, as --exclude-test-class takes them.
     private readonly Func<Mutant, IEnumerable<string>> classesOf;
     // The per-mutant budget arithmetic (adaptive/inactivity/envelope), extracted so it is
@@ -328,8 +333,10 @@ internal sealed partial class WarmSweep
         IReadOnlySet<int>? replayTrusted = null,
         IReadOnlySet<int>? killedLastRun = null,
         IReadOnlyList<Mutant>? fileSiblings = null,
-        IReadOnlySet<int>? typeInitFirst = null)
+        IReadOnlySet<int>? typeInitFirst = null,
+        IReadOnlyDictionary<int, string[]>? narrowed = null)
     {
+        this.narrowed = narrowed ?? new Dictionary<int, string[]>();
         this.killedLastRun = killedLastRun ?? new HashSet<int>();
         this.typeInitFirst = typeInitFirst ?? new HashSet<int>();
         this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
@@ -349,21 +356,10 @@ internal sealed partial class WarmSweep
         budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs, coverage.SetUp);
         caseMs = coverage.CaseMs;
         baseline = coverage;
+        allCovering = m => Ordered(m, coverage.Map[m.Id]);
         covTests = warmCovered.ToDictionary(m => m.Id,
-            // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
-            // the mutant last run goes first: bail then stops on it, where fastest-first would
-            // pay for every cheaper test ahead of it.
-            m =>
-            {
-                var first = knownKillers?.GetValueOrDefault(m.Id) ?? [];
-                return coverage
-                    .Map[m.Id]
-                    .Where(u => u != CoverageMap.Sentinel)
-                    .OrderBy(u => Array.IndexOf(first, u) is var i && i >= 0 ? i : int.MaxValue)
-                    .ThenBy(u => coverage.CaseMs.GetValueOrDefault(u))
-                    .ToArray();
-            });
-        classesOf = m => covTests[m.Id].Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
+            m => this.narrowed.TryGetValue(m.Id, out var left) ? Ordered(m, left) : allCovering(m));
+        classesOf = m => CoveringOf(m).Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
             .Distinct(StringComparer.Ordinal);
         warmByFile = (fileSiblings ?? warmCovered).ToLookup(FileOf, StringComparer.Ordinal);
         // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
@@ -380,7 +376,33 @@ internal sealed partial class WarmSweep
             : kind == SweepKind.Audit
                 ? warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id]))
                 : warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])));
+
+        // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
+        // the mutant last run goes first: bail then stops on it, where fastest-first would
+        // pay for every cheaper test ahead of it.
+        string[] Ordered(Mutant m, string[] uids)
+        {
+            var first = knownKillers?.GetValueOrDefault(m.Id) ?? [];
+            return uids
+                .Where(u => u != CoverageMap.Sentinel)
+                .OrderBy(u => Array.IndexOf(first, u) is var i && i >= 0 ? i : int.MaxValue)
+                .ThenBy(u => coverage.CaseMs.GetValueOrDefault(u))
+                .ToArray();
+        }
     }
+
+    /// <summary>The tests a lane runs <paramref name="m"/> against: those covering it, or for a narrowed survivor the
+    /// ones it hasn't survived yet, until <see cref="Widen"/>.</summary>
+    private string[] CoveringOf(Mutant m) => widened.GetValueOrDefault(m.Id) ?? covTests[m.Id];
+
+    /// <summary>Whether a lane runs only some of the tests covering <paramref name="m"/>.</summary>
+    private bool RunsNarrowed(Mutant m) => narrowed.ContainsKey(m.Id) && !widened.ContainsKey(m.Id);
+
+    private void Widen(Mutant m) => widened.TryAdd(m.Id, allCovering(m));
+
+    /// <summary>The mutants a lane decided on the covering tests they hadn't survived yet, without running the
+    /// rest.</summary>
+    public HashSet<int> DecidedNarrowed() => narrowed.Keys.Where(id => !widened.ContainsKey(id)).ToHashSet();
 
     /// <summary>Runs each named test by itself under its mutant. Tests that share a snapshot file run
     /// one after another, so nothing here can collide. <paramref name="freshWorkers"/> makes the mutant
@@ -1408,6 +1430,16 @@ internal sealed partial class WarmSweep
             {
                 var read = new MutantRead(this, lane, m);
                 var next = await read.DecideAsync();
+                if (next == AfterRead.RunAllTests)
+                {
+                    Widen(m);
+                    if (!await lane.ReplaceWorkerAsync("narrowed-in-doubt", midMutant: true))
+                    {
+                        return false;
+                    }
+                    read = new MutantRead(this, lane, m);
+                    next = await read.DecideAsync();
+                }
                 return next != AfterRead.EndLane
                     && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
             }))

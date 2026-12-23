@@ -223,7 +223,8 @@ What earlier runs learned about each mutant, kept in the user's cache and shared
 it and never replace it; what no run has seen for 90 days ages out. Mutants are keyed by what they are (file, member, operator,
 the source lines of their span), never by line number or catalog id; tests by display name, never by uid,
 which can carry the checkout path. It decides which test runs first (#501), and, only under `--reuse`, lets a
-survivor stand without a re-run when everything that decided it is unchanged (a **reused verdict**, #502). It also keeps the second
+survivor stand without a re-run (a **reused verdict**, #502), for which it keeps the covering tests each survivor has
+survived, by a hash of each one's class, name and code. It also keeps the second
 unmutated pass's answer per build of the tests, a **remembered recheck** (#549).
 _Avoid_: baseline (that is a test's unmutated duration), cache (the instrument cache is a build artifact)
 
@@ -255,12 +256,20 @@ several and a miss delays the cold run; shelved once most of its tries miss.
 _Avoid_: cold runner, direct cold host
 
 **Reused verdict**:
-A survivor, kill or hang taken from the run history instead of re-run, only when the run asks for it (`--reuse` or
+A survivor or hang taken from the run history instead of re-run, only when the run asks for it (`--reuse` or
 `"reuse": true`; off by default, since it can't see a change elsewhere in the code under test): same key, same code in the rest of the
-mutant's own member (a method, property or field, with its lambdas and local functions), same covering tests by name
-and by code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same verdict epoch and host,
+mutant's own member (a method, property or field, with its lambdas and local functions), no covering test it hasn't
+survived before under the same name and code (their IL and what it reaches in the test code), same route (warm, warm-first or cold), same verdict epoch and host,
 the same test selection, and for a mutant any test can reach, the same suite.
-A kill needs a named test to have killed it two runs in a row, since a wrong kill inflates the score; a hang needs three in
+A survivor whose covering tests are partly new or changed is a **narrowed survivor**: it runs against those tests alone,
+any kill there is a kill, and passing them makes it a survivor of all its tests, the history standing for the rest. A
+test that no longer covers it doesn't matter. A test that shares its class and display name with another always counts as
+changed. Narrowing needs the tests to decide the mutant on their own, so all of them run for a mutant hit off its test's
+flow, in a suite whose second unmutated pass failed, on the mutant's recheck turn, and wherever the few tests end in
+anything but a clean pass or a kill whose test passes with no mutant active. A mutant any test can reach (cold or
+warm-first), a first-touch one and one several suites decide are reused only with all their covering tests unchanged.
+A kill is never reused, since a wrong one inflates the score: its known killer runs first. A hang, which costs a timeout
+and a worker, needs the same covering tests and three in
 a row, since a busy machine can fake one, or two when each ran at least five times its tests' unmutated time, which
 no busy machine has come near, or crashed the worker on its own, as a stack overflow does (#612); nothing that has flipped between survived and
 killed under its current covering tests is reused; and a rotating twentieth of what could be reused is re-run each run as a check. Named as such

@@ -64,14 +64,16 @@ internal static class VerdictReason
     /// <summary>A completed warm run's reason. Under-runs and hard kills are worded at their own
     /// record sites — neither has a <see cref="RunResult"/> that tells the story. A cancelled run
     /// names both budgets that can cancel it, because RES does not say which one did: the run's
-    /// total, or one covering test's own overstay budget (the per-test watchdog).</summary>
-    public static string Warm(string path, RunResult r, int budgetMs) =>
+    /// total, or one covering test's own overstay budget (the per-test watchdog). A survivor that left out
+    /// <paramref name="leftOut"/> covering tests says so.</summary>
+    public static string Warm(string path, RunResult r, int budgetMs, int leftOut = 0) =>
         r.Cancelled ? $"{path}: cooperative timeout — cancelled at a budget (its {budgetMs} ms run budget, or a covering test's own)"
             : r.Failed > 0 ? $"{path}: {r.Detail
             ?? (r.KilledBy is { } uid ? $"{uid} failed without a message"
                 : "the framework reported a failing test, but no result reached mutato")}"
-                : r.Skipped > 0 ? $"{path}: no covering test failed — {r.Passed} passed, {r.Skipped} skipped"
-                    : $"{path}: all {r.Passed} covering test(s) passed";
+                : (r.Skipped > 0 ? $"{path}: no covering test failed — {r.Passed} passed, {r.Skipped} skipped"
+                    : $"{path}: all {r.Passed} {(leftOut > 0 ? "new or changed " : "")}covering test(s) passed")
+                + (leftOut > 0 ? $"; it survived the other {leftOut} in an earlier run" : "");
 
     /// <summary>Why a mutant was scored by a cold one-shot rather than a warm lane — in the order the
     /// orchestrator routes them, so a <c>.cctor</c> that also ran outside a test reads as a

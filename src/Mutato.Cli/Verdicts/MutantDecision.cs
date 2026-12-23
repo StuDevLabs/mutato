@@ -62,6 +62,7 @@ internal readonly record struct FreshReads(
 /// <param name="BudgetMs">The mutant's timeout budget.</param>
 /// <param name="ElapsedMs">The wall time the lane spent on the mutant.</param>
 /// <param name="TimeoutOverrun">How many whole times its tests' unmutated time the run ran, should it be a timeout.</param>
+/// <param name="LeftOut">How many more tests cover it, left out because it survived them in an earlier run.</param>
 internal sealed record WarmReading(
     RunResult Result,
     int CoveringTests,
@@ -77,7 +78,8 @@ internal sealed record WarmReading(
     string Path,
     int BudgetMs,
     long ElapsedMs,
-    int TimeoutOverrun);
+    int TimeoutOverrun,
+    int LeftOut = 0);
 
 /// <summary>A warm lane's run of one mutant that the worker returned no answer to.</summary>
 /// <param name="Kind">Which sweep read it.</param>
@@ -251,6 +253,17 @@ internal static class MutantDecision
                 : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
                     : FreshReadEnd.Unvouched;
 
+    /// <summary>Whether a reading with only a survivor's new and changed covering tests decides it. A clean pass of
+    /// them does: it survived the others already. So does a kill whose test then passed with no mutant active
+    /// (<paramref name="vouched"/>). Anything else can come of the tests left out rather than of the mutant (a test that
+    /// needs what an earlier one sets up, a budget sized on the few), so all its covering tests are run
+    /// instead.</summary>
+    /// <param name="tests">How many tests the reading was asked to run.</param>
+    /// <param name="toCold">The reading would go on to a cold run.</param>
+    public static bool NarrowedStands(RunResult? res, int tests, bool toCold, bool vouched) =>
+        !toCold && res is { Cancelled: false } r
+        && (r.Failed > 0 ? vouched && !IsDeadlineKill(r) : !r.UnderRan(tests));
+
     /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep: yes, the first time,
     /// unless a fresh read's timeout went on to a cold full-suite run, which decides it; a warm rerun as well would
     /// write a second verdict over the cold one's.</summary>
@@ -400,7 +413,7 @@ internal static class MutantDecision
 
             var killed = new Verdict(MutantStatus.Killed, w.ElapsedMs,
                 r.Cancelled ? "cooperative timeout" : null, r.Cancelled ? null : r.KilledBy,
-                VerdictReason.Warm(w.Path, r, w.BudgetMs), r.Cancelled ? w.TimeoutOverrun : 0);
+                VerdictReason.Warm(w.Path, r, w.BudgetMs, w.LeftOut), r.Cancelled ? w.TimeoutOverrun : 0);
             if (w.Kind == SweepKind.Scoring && !w.WarmFirst && (r.Cancelled || deadlineKill)
                 && besideSpin() is var spun
                 && AloneRescore.HoldsTimeout(r.Cancelled, w.RequeuedBefore, w.Contended, spun,

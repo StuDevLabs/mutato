@@ -584,8 +584,8 @@ const sections = [
                     <span class="cell-text">
                       Automatic cache (shared across git worktrees, or CI via
                       <code>MUTATO_CACHE_DIR</code>) tries <strong>known killers first</strong>,
-                      reuses steady verdicts via IL-level test fingerprinting (with 1-in-20 rotating
-                      rechecks), and flags flaky flips.
+                      with <code>--reuse</code> runs survivors against only their new or changed tests
+                      (with 1-in-20 rotating rechecks), and flags flaky flips.
                     </span>
                   </td>
                   <td class="cell-stryker">

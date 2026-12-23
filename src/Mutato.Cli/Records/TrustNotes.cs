@@ -69,15 +69,17 @@ internal static class TrustNotes
         }
 
         // Not suspect, but not observed in this run either, and a reader should know which verdicts those are.
-        if (reuse is { } ru && ru.Total > 0)
+        if (reuse is { } ru && ru.Total + ru.Narrowed > 0)
         {
-            notes.Add(new($"{Count(ru.Total, "verdict")} reused from earlier runs",
-                "Their code, tests, engine and host are unchanged and the verdict never flipped. A change elsewhere in "
-                + "the code, or to a file a test reads, would not be noticed.")
+            notes.Add(new($"{Count(ru.Total + ru.Narrowed, "verdict")} reused from earlier runs, in whole or in part",
+                "A survivor's own code is unchanged and so is every test it wasn't run against; a hang's code and tests are "
+                + "all unchanged. A change elsewhere in the code, or to a file a test reads, would not be noticed. Every "
+                + "other kill was run again.")
             {
                 Facts =
                 [
-                    new("Reused", $"{ru.Survivors:N0} survived, {ru.Kills:N0} killed, {ru.Hangs:N0} hung"),
+                    new("Not run", $"{ru.Survivors:N0} survived, {ru.Hangs:N0} hung"),
+                    new("Only new or changed tests run", $"{ru.Narrowed:N0} survived"),
                     new("Spot-checked", ru.Rechecked == 0
                         ? ru.Undecided == 0
                             ? "none run again this time"

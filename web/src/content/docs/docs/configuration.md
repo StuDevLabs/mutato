@@ -422,7 +422,7 @@ A stale entry in a checked-in config stops every run until it is fixed.
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). A `--since` run is [excused one miss](#exit-codes). |
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by every clone and worktree of the repository). |
 | `--no-history` | Neither read nor write the run history. |
-| `--reuse` | Report [steady verdicts](#run-history) from the run history without re-running them. Off by default. |
+| `--reuse` | Run a [steady survivor](#run-history) against only its new or changed covering tests, or not at all when there are none. Off by default. |
 | `--no-reuse` | Take nothing from the run history but which test runs first (overrides `--reuse` and `"reuse": true`). |
 | `--no-precompile` | Don't [precompile](#precompiling-the-suite) the suite before the run. |
 | `--no-optimize` | Compile the code under test [without optimizations](#optimized-code-under-test), as its configuration builds it. |
@@ -496,12 +496,29 @@ reports it; the history only picks which test goes first.
 If last run's killer no longer fails, the mutant is decided exactly as it would
 be without a history.
 
-**Steady verdicts are reused, with `--reuse`.** By default every verdict in a
+**Steady survivors are reused, with `--reuse`.** By default every verdict in a
 report is observed in the run that reports it. Pass `--reuse`, or set
-`"reuse": true`, and a mutant isn't run again when nothing that
-decided it has changed: its own source lines, the rest of the method, property
+`"reuse": true`, and a mutant that survived before runs only against the
+covering tests it hasn't survived yet:
+
+- No covering test is new or changed: it isn't run, and stays a survivor.
+- Some are: it runs against those alone. If one fails, it's killed. If they all
+  pass, it's a survivor of all its tests, since it passed the others before.
+- A test that no longer covers it makes no difference.
+
+Every kill is run again, the test that killed it last time first, so a stale
+kill can't raise the score. The exception is a repeated **hang**, which costs a
+timeout and a fresh worker each time. A hang isn't run again after three runs
+in a row, while its covering tests are all unchanged: it's inferred from a time
+budget, and a busy machine can fake one. Two runs are enough when each ran at least
+five times as long as its tests take unmutated (a busy machine slows a run by
+two or three times, not five), or crashed the test process on its own, as a
+stack overflow does.
+
+Both need everything else that decided the mutant to be unchanged: its own
+source lines, the rest of the method, property
 or field it sits in (an edit to a comment or to spacing doesn't count; in F#
-indentation and line breaks do), the tests that cover it, how it
+indentation and line breaks do), how it
 was run (warm or cold), mutato's version, the test host, the test project, the
 target framework the tests ran against, the configuration, the
 [test selection](#choosing-the-tests), the .NET runtime the tests ran on and
@@ -512,31 +529,27 @@ counts as unchanged when its name and its code are: the compiled code of the
 test method and of everything it reaches in the test projects (helpers, fakes,
 including one a container or `new T()` builds from a type argument or a
 `typeof`, lambdas, its class's set-up, its data rows), plus its assembly's
-attributes and embedded resources. Editing one test re-runs only the mutants it
-covers. A test whose display name can't be tied to one method is
-checked against all the test code. A mutant that runs outside any test, or in
-a static initializer, also needs the whole suite's test names and code
-unchanged, since any test can reach it.
+attributes and embedded resources. A test whose display name can't be tied to one method is
+checked against all the test code, and one that shares its class and display
+name with another always counts as changed.
+
+Some mutants can't be decided a few tests at a time. One that runs outside any
+test, or in a static initializer, is reused only when the whole suite's test
+names and code are unchanged, since any test can reach it. One that several
+test projects cover, or whose code runs only on first touch, needs all its
+covering tests unchanged. And a survivor runs all its tests when one of them is
+new or changed and mutato can't tell which test really reached the mutant (its
+code ran off the test's own flow), or the suite fails when it runs twice in one
+process.
 
 What isn't checked: a change to code outside the mutant's own method,
 property or field (another method, or a field it reads) that alters what a
 test sees, files a test reads (snapshots, data files), and package versions.
 Most edits touch code like that, and a reused verdict counts toward the score
 and `--threshold-break` just as an observed one does, which is why reuse is off
-unless asked for. It pays on a slow suite, for reruns while you
-add tests. Three kinds of verdict qualify:
-
-- **Survivors**, the expensive part of a run, since a survivor runs every
-  covering test. One run is enough.
-- **Kills**, once a named test has killed the mutant two runs in a row (not
-  necessarily the same one: which covering test fails first can change from
-  run to run). A wrong kill would inflate the score, so a kill needs more
-  evidence than a survivor does.
-- **Hangs**, which each cost a timeout and a fresh worker. A hang is inferred
-  from a time budget, and a busy machine can fake one, so it needs three runs
-  in a row. Two are enough when each ran at least five times as long as its
-  tests take unmutated (a busy machine slows a run by two or three times, not
-  five), or crashed the test process on its own, as a stack overflow does.
+unless asked for. It pays where many tests cover each line, for reruns while you
+add tests: survivors are the expensive part of a run, since each one runs every
+covering test, where a kill stops at the first failure.
 
 With or without `--reuse`, a kill that mutato normally reads twice (one hit
 outside a test, or off its test's flow) is read once when last run saw the same
@@ -559,7 +572,7 @@ changes along with its covering tests (a new test now kills it) is explained by
 that change, so it isn't counted as a flip, and editing the covering tests
 forgets earlier flips: they were seen under other tests. Each run also re-runs a rotating twentieth of what
 it could reuse and checks the history against it, so every reused verdict is
-observed again at least every 20 runs, and a disagreement stops it being
+observed again, with all its tests, at least every 20 runs, and a disagreement stops it being
 reused. A verdict no run has observed for 40 runs is re-checked whatever its
 turn, for runs that alternate between `--filter` scopes. Reused verdicts say so in the report's status reason and on the trust
 banner. A run without `--reuse` re-runs them all.
@@ -600,11 +613,6 @@ A mark holds until the mutant's own method, property or field changes, or any
 test's name or code does, or mutato's version, the test host or the test
 project, target framework, configuration or test selection.
 
-Replayed across 29 consecutive commits of two real projects, the survivor rule
-reused 92–94% of survivors and the kill rule over 36,000 kills, and every
-verdict they would have got wrong was a flaky mutant that flipped back the next
-commit.
-
 **Where it lives.** In your user cache, not the repo: `~/.cache/mutato` on
 Linux (or `$XDG_CACHE_HOME/mutato`), `~/Library/Caches/mutato` on macOS,
 `%LOCALAPPDATA%\mutato` on Windows. Set `MUTATO_CACHE_DIR` to move it. There
@@ -612,7 +620,7 @@ is one file per project per repository, named after the `origin` remote, so a ne
 `git worktree` or a second clone starts with what the others learned. A
 repository without an `origin` has one per clone. A verdict is only reused on the
 operating system and processor it was seen on. It's protobuf,
-about 30 bytes a mutant, and it isn't meant to be committed: it changes every
+about 45 bytes a mutant, and it isn't meant to be committed: it changes every
 run.
 
 **What survives an edit.** Mutants are matched by their file, member, operator
