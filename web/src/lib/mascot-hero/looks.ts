@@ -12,14 +12,15 @@ export interface Looks {
   set(look: Look, t: number): void;
   /**
    * Poses the potato. `now` drives what keeps moving (the rotor, the hover, the drift, the party
-   * blower); null holds it still. Returns how alive the potato is: 1, down to 0 for a plain potato.
+   * blower, the snowman's wave); null holds it still. Returns how alive the potato is: 1, down to 0
+   * for a plain potato.
    */
   apply(now: number | null): number;
 }
 
 export interface LookHooks {
-  /** Colours the skin: how much it glows green, and how much it dulls to a plain potato's brown. */
-  skin(glow: number, plain: number): void;
+  /** Colours the skin: how much it glows green, dulls to a plain potato's brown, and turns to snow. */
+  skin(glow: number, plain: number, frozen: number): void;
   /** How high the potato hovers over its shadow, 0 to 1. */
   lift(t: number): void;
 }
@@ -33,6 +34,8 @@ const HOVER = 0.36;
 const DRIFT = 0.26;
 /** The plain potato: the body squashed long and low, dropped to the floor and tipped a little. */
 const PLAIN = { scale: new THREE.Vector3(1.22, 0.8, 1), drop: -0.5, tip: -0.13 };
+/** The snowman: the potato shrunk to its head and lifted onto a snowball, which stands on the floor. */
+const SNOWMAN = { scale: 0.66, rise: 0.83, floor: -0.3 };
 const SHADES_DROP = 1.3;
 /** The middle of the mouth, across the face. */
 const MOUTH_X = 0.04;
@@ -73,17 +76,13 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
     o.visible = s > 0.001;
     o.scale.setScalar(Math.max(0.001, s));
   };
-  const hide = (name: string, hidden: boolean) => {
-    const o = parts.get(name);
-    if (o) o.visible = !hidden;
-  };
 
   const apply = (now: number | null) => {
-    const santa = amount('santa');
     const crown = amount('crown');
     const copter = amount('copter');
     const astronaut = amount('astronaut');
     const newYear = amount('newYear');
+    const snowman = amount('snowman');
     // The features shrink into the body, then the body slumps into a plain potato.
     const spud = amount('spud');
     const alive = 1 - ease.inOut(span(spud, 0, 0.55));
@@ -91,6 +90,8 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
 
     // ---- the face
     for (const name of FEATURES) grow(name, alive);
+    // The snowman goes without the ring, which would run across its mouth.
+    grow('Ring', alive * (1 - ease.inOut(span(snowman, 0, 0.5))));
     for (const name of ['CheekL', 'CheekR', 'StalkPivot']) grow(name, alive);
     for (const name of MUTANT_EYE) grow(name, ease.outBack(amount('secondEye')));
     setKey(mascot, 'Frown', ease.inOut(amount('frown')));
@@ -114,7 +115,7 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
     for (const name of ['Sleeve2', 'Sleeve3']) grow(name, ease.outBack(span(jacket, 0.4, 1)));
     setKey(mascot, 'Boxy', ease.outBack(amount('box')));
     setKey(mascot, 'Spiky', ease.outBack(amount('spikes')));
-    hooks.skin(ease.inOut(amount('glow')), plain);
+    hooks.skin(ease.inOut(amount('glow')), plain, ease.inOut(span(snowman, 0, 0.5)));
     if (body && bodyRest) {
       body.scale.lerpVectors(upright, PLAIN.scale, plain);
       body.position.copy(bodyRest);
@@ -128,15 +129,13 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
       marks.scale.setScalar(0.9 + 0.1 * span(plain, 0.2, 1));
     }
 
-    // ---- the head. The Santa hat's bobble is the stalk eye, drooped; the stalk is inside it.
-    const droop = Math.max(ease.outBack(amount('droop')), ease.outBack(santa));
+    // ---- the head
+    const droop = ease.outBack(amount('droop'));
     setKey(mascot, 'Droop', droop);
     if (tip && tipDroop && tipRest) {
       tip.position.lerpVectors(tipRest.p, tipDroop.position, droop);
       tip.quaternion.slerpQuaternions(tipRest.q, tipDroop.quaternion, droop);
     }
-    hide('Stalk', santa > 0.6);
-    grow('SantaMount', ease.outBack(santa));
     grow('PartyHatMount', ease.outBack(span(newYear, 0, 0.7)));
     grow('CrownMount', ease.outBack(crown));
     grow('RotorMount', ease.outBack(span(copter, 0, 0.6)));
@@ -147,8 +146,20 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
     const rotor = parts.get('Rotor');
     if (rotor) rotor.rotation.y = (now ?? 0) * 17;
 
+    // ---- the snowman's things go on once the potato is on its snowball
+    grow('TopHatMount', ease.outBack(span(snowman, 0.35, 0.9)));
+    grow('ScarfMount', ease.outBack(span(snowman, 0.3, 0.8)));
+    grow('CarrotMount', ease.outBack(span(snowman, 0.5, 1)));
+    [-1, 1].forEach((side, i) => {
+      grow(`TwigMount${i}`, ease.outBack(span(snowman, 0.5, 1)));
+      const twig = parts.get(`TwigMount${i}`);
+      // One arm waves; the other only sways.
+      if (twig) twig.rotation.z = now === null ? 0 : side * (i ? 0.16 + 0.2 * Math.sin(now * 5) : 0.05 * Math.sin(now * 1.3));
+    });
+
     // ---- the leaves fall off one by one, or tuck away under what goes on top
-    const covered = clamp(2 * Math.max(santa, crown, copter, astronaut));
+    const covered = clamp(2 * Math.max(crown, copter, astronaut, snowman));
+    const armed = clamp(2 * snowman);
     const hatted = clamp(2 * newYear);
     for (const { o, i } of leaves) {
       const k = clamp(amount('bald') * 1.4 - i * 0.1);
@@ -156,7 +167,7 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
       o.position.add(leafDrop.set(0, -2.2 * k * k, 0.3 * k));
       o.rotation.x = 2 * k;
       // The party hat sits on the first sprout alone.
-      const under = i < TOP_LEAVES ? Math.max(covered, i === 0 ? hatted : 0) : 0;
+      const under = i < TOP_LEAVES ? Math.max(covered, i === 0 ? hatted : 0) : armed;
       o.scale.setScalar(Math.max(0.0001, (1 - k) * (1 - under) * alive));
     }
 
@@ -165,7 +176,14 @@ export function createLooks(mascot: Mascot, flip: THREE.Object3D, hooks: LookHoo
     const flown = ease.inOut(span(copter, 0.3, 1));
     const adrift = ease.inOut(span(astronaut, 0.3, 1));
     const bob = now === null ? 0 : flown * 0.05 * Math.sin(now * 2.6) + adrift * 0.09 * Math.sin(now * 0.9);
-    root.position.y = ground + HOVER * flown + DRIFT * adrift + bob;
+    const stacked = ease.outBack(span(snowman, 0, 0.7));
+    const size = 1 + (SNOWMAN.scale - 1) * stacked;
+    root.scale.setScalar(size);
+    root.position.y = ground + HOVER * flown + DRIFT * adrift + SNOWMAN.rise * stacked + bob;
+    // The snowball grows up from the floor, whatever the potato is doing above it.
+    grow('SnowMount', stacked);
+    const ball = parts.get('SnowMount');
+    if (ball) ball.position.y = (ground + SNOWMAN.floor - root.position.y) / size;
     flip.rotation.z = Math.PI * ease.outBack(amount('upsideDown')) + adrift * 0.2 * (now === null ? 1 : Math.sin(now * 0.6));
     hooks.lift(Math.max(flown, adrift));
     return alive;

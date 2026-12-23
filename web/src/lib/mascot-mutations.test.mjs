@@ -4,20 +4,23 @@ import { inSeason, MUTATIONS, shuffle } from './mascot-hero/mutations.ts';
 
 const looks = (...date) => inSeason(new Date(...date)).map((m) => m.look);
 
-test('the Santa hat comes first all December, and goes with it', () => {
-  assert.equal(looks(2026, 11, 1)[0], 'santa');
-  assert.equal(looks(2026, 11, 30, 23, 59)[0], 'santa');
-  assert.ok(looks(2026, 11, 31, 23, 59).includes('santa'));
-  assert.ok(!looks(2027, 0, 1).includes('santa'));
-  assert.ok(!looks(2026, 10, 30, 23, 59).includes('santa'));
-});
-
 test('the party comes first from New Year’s Eve to 7 January', () => {
   assert.ok(!looks(2026, 11, 30, 23, 59).includes('newYear'));
   assert.equal(looks(2026, 11, 31)[0], 'newYear');
   assert.equal(looks(2027, 0, 1)[0], 'newYear');
   assert.equal(looks(2027, 0, 7, 23, 59)[0], 'newYear');
   assert.ok(!looks(2027, 0, 8).includes('newYear'));
+});
+
+test('the snowman stays all winter, and comes first but for the party', () => {
+  assert.ok(!looks(2026, 10, 30, 23, 59).includes('snowman'));
+  assert.equal(looks(2026, 11, 1)[0], 'snowman');
+  assert.equal(looks(2026, 11, 30, 23, 59)[0], 'snowman');
+  assert.ok(looks(2027, 0, 1).includes('snowman'));
+  assert.equal(looks(2027, 0, 8)[0], 'snowman');
+  // In a leap year too.
+  assert.equal(looks(2028, 1, 29, 23, 59)[0], 'snowman');
+  assert.ok(!looks(2027, 2, 1).includes('snowman'));
 });
 
 test('every other mutation plays all year', () => {
@@ -33,7 +36,7 @@ const seeded = (n) => {
     return seed / 2147483647;
   };
 };
-const days = { summer: new Date(2026, 6, 1), December: new Date(2026, 11, 20), 'New Year’s Eve': new Date(2026, 11, 31), January: new Date(2027, 0, 3) };
+const days = { summer: new Date(2026, 6, 1), December: new Date(2026, 11, 20), 'New Year’s Eve': new Date(2026, 11, 31), January: new Date(2027, 0, 3), February: new Date(2027, 1, 1) };
 
 for (const [name, date] of Object.entries(days))
   test(`the shuffle keeps things varied, lap after lap (${name})`, () => {

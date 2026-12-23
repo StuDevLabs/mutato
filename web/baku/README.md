@@ -8,7 +8,7 @@ this folder. The `.blend` files are build products and stay out of git.
 |---|---|
 | `potato.js` | Helpers: the coordinate mapping from the SVG mascot, toon and outline materials, mesh builders |
 | `mascot.js` | `buildMascot()`: the mascot as separate parts, with its mutations as shape keys (Boxy and Spiky on the body and on every part riding it; Frown on the smile; Droop on the stalk) and pivots for the stalk and leaves. `setKey()` sets a key across all parts |
-| `props.js` | `buildProps()`: what some mutations put on it: the Santa hat, crown, rotor, shades, space suit, party hat and blower, and jacket, each under an empty the viewer scales up, and the plain potato's marks |
+| `props.js` | `buildProps()`: what some mutations put on it: the crown, rotor, shades, space suit, party hat and blower, jacket, and the snowman's snowball, twigs, scarf, carrot and top hat, each under an empty the viewer scales up, and the plain potato's marks |
 | `build-mascot.js` | One round: build the mascot and its props, light it, frame it, save `mascot.blend`, render a still |
 | `export-mascot.js` | Export the mascot from the open session to `public/mascot/mascot.glb` |
 | `round.sh` | Runs one program against a session (`BA_SESSION`, default `potato`), which can write anywhere under `web/`, and prints the compact result |

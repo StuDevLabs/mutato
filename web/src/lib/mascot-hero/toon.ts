@@ -6,6 +6,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export const INK = 0x23201c;
+export const SNOW = 0xf3f8ff;
 
 // Blender material name -> colour. The GLB keeps the names; its colours are thrown away.
 const PALETTE: Record<string, number> = {
@@ -30,6 +31,9 @@ const PALETTE: Record<string, number> = {
   Pack: 0xaab6c6,
   Visor: 0x9fd8ff,
   Bubble: 0x9fd8ff,
+  Snow: SNOW,
+  Carrot: 0xff8a2a,
+  Twig: 0x7d5532,
 };
 // Glass: how much of its colour shows (the visor is thin enough to leave the face its colours) and
 // the half-sizes of the ellipsoid it is a piece of, about its own origin.
@@ -42,7 +46,7 @@ const GLASS: Record<string, { opacity: number; radii: [number, number, number] }
 const FACETED = new Set(['Gold', 'Shades', 'Lens', 'ShadesGlint', 'Pack']);
 
 // Parts drawn without an outline, as in the Blender build (small or flat on the surface).
-const NO_OUTLINE = /^(Pupil|Glint|Cheek|Smile|Ring|Dot|EyeRim|MutantRim|MutantPupil|MutantGlint|StalkPupil|StalkGlint|Shades|Visor|Bubble$|PartyHatSpots|SpudMarks|JacketSeams)/;
+const NO_OUTLINE = /^(Pupil|Glint|Cheek|Smile|Ring|Dot|EyeRim|MutantRim|MutantPupil|MutantGlint|StalkPupil|StalkGlint|Shades|Visor|Bubble$|PartyHatSpots|SpudMarks|JacketSeams|SnowButtons|CarrotSeam|TwigSeam|ScarfSeam|TopHatSeam)/;
 // Parts too fine for the full line: the blower's turns of paper lie close together.
 const FINE_OUTLINE = /^(Blower|JacketZips|JacketStuds)/;
 
