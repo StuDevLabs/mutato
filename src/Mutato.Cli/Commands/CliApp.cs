@@ -81,7 +81,7 @@ internal static class CliApp
         };
         var since = new Option<string?>("--since")
         {
-            Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code"
+            Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code. \"auto\" picks the base: a pull request's or a merge queue's own in GitHub Actions (fetch-depth: 2 is enough), the default branch outside CI, and no scope at all on a GitHub event without a pull request, such as a push; it says which, and stops with exit 1 when it can't tell. A ref named auto is refs/heads/auto"
         };
         var testClass = new Option<string[]>("--test-class")
         {

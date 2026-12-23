@@ -271,7 +271,17 @@ internal sealed partial record RunPlan
 
         // --since: resolve the git scope up front so a bad ref fails here, before any build.
         var since = opts.Since ?? config.Since;
-        var sinceScope = since is not null ? GitScope.Compute(since, Path.GetDirectoryName(project)!) : null;
+        GitScope? sinceScope = null;
+        if (since == SinceAuto.Keyword)
+        {
+            (sinceScope, var picked) = SinceAuto.Resolve(Path.GetDirectoryName(project)!, SinceAuto.Job.Current());
+            since = sinceScope?.SinceRef;
+            SetupLog.Line($"  --since {SinceAuto.Keyword}: {picked}");
+        }
+        else if (since is not null)
+        {
+            sinceScope = GitScope.Compute(since, Path.GetDirectoryName(project)!);
+        }
 
         var plan = new RunPlan(
             Config: config,

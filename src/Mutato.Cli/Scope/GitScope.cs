@@ -21,6 +21,8 @@ namespace Mutato.Cli.Scope;
 // abbreviated) plus ~N/^N suffixes (no reflog/@{u}/date expressions).
 internal sealed class GitScope
 {
+    /// <summary>The ref the changes are counted from, as <c>--since</c> takes it: under <c>--since auto</c>, the one it
+    /// settled on.</summary>
     public string SinceRef
     {
         get;
@@ -64,21 +66,35 @@ internal sealed class GitScope
 
     /// <summary>The changes since <paramref name="sinceRef"/>. Refuses the run (<see cref="ExitException"/>) with an
     /// actionable error when it can't say (no repo, unknown ref, no merge base), before anything is built.</summary>
-    public static GitScope Compute(string sinceRef, string anchorDir)
+    public static GitScope Compute(string sinceRef, string anchorDir) =>
+        Compute(sinceRef, anchorDir, async checkout =>
+        {
+            var target = await ResolveCommitAsync(checkout.Repo, GitDirs.GitDirOf(checkout.Root), sinceRef);
+            var mergeBase = await FindMergeBaseAsync(checkout.Repo, target, checkout.Head)
+                ?? throw ExitException.Refused(
+                    $"--since {sinceRef}: no common ancestor with HEAD — shallow clone? "
+                  + "(git fetch --unshallow, or actions/checkout with fetch-depth: 0)");
+            return new SinceBase(sinceRef, mergeBase);
+        });
+
+    /// <summary>The changes since the commit <paramref name="pickBase"/> settles on, refused as
+    /// <see cref="Compute(string, string)"/> refuses. <paramref name="since"/> is what <c>--since</c> was given.</summary>
+    internal static GitScope Compute(string since, string anchorDir, Func<Checkout, Task<SinceBase>> pickBase)
     {
         try
         {
-            return ComputeAsync(sinceRef, anchorDir).GetAwaiter().GetResult();
+            return ComputeAsync(anchorDir, pickBase).GetAwaiter().GetResult();
         }
         catch (Exception e) when (e is not ExitException)
         {
-            throw ExitException.Refused($"--since {sinceRef}: {e.Message}{LayoutHint(anchorDir)}");
+            throw ExitException.Refused($"--since {since}: {e.Message}{LayoutHint(anchorDir)}");
         }
     }
 
     /// <summary>Two repository layouts GitReader can't read fail whatever the ref, usually while resolving HEAD and
     /// with a message that doesn't say why: objects borrowed through <c>objects/info/alternates</c> (it reads only
-    /// the repository's own store) and a version 1 pack index. Names whichever applies, and the fix.</summary>
+    /// the repository's own store) and a version 1 pack index. A shallow clone fails the same way once the history
+    /// walked runs past where it was cut. Names whichever applies, and the fix.</summary>
     internal static string LayoutHint(string anchorDir)
     {
         try
@@ -101,13 +117,19 @@ internal sealed class GitScope
                 ? " — this repository borrows objects from another store through objects/info/alternates "
                 + "(git clone --shared or --reference), which mutato can't read; "
                 + "`git repack -a -d` copies them into this repository"
-                : "";
+                : IsShallow(gitDir)
+                    ? " — this clone is shallow, so its history may stop short of the commit to compare with; "
+                    + "`git fetch --unshallow`, or fetch-depth: 0 on actions/checkout, gets the rest"
+                    : "";
         }
         catch (Exception)
         {
             return ""; // only a hint on an error path: it must never replace the error it explains
         }
     }
+
+    /// <summary>Whether the clone holds only part of its history.</summary>
+    internal static bool IsShallow(string gitDir) => File.Exists(Path.Combine(GitDirs.CommonDirOf(gitDir), "shallow"));
 
     /// <summary>A file mutants can come from: C# or F# source. Not an F# signature (.fsi) or script (.fsx), which
     /// no build mutates.</summary>
@@ -146,7 +168,7 @@ internal sealed class GitScope
         return c;
     }
 
-    static async Task<GitScope> ComputeAsync(string sinceRef, string anchorDir)
+    static async Task<GitScope> ComputeAsync(string anchorDir, Func<Checkout, Task<SinceBase>> pickBase)
     {
         var repoRoot = GitDirs.FindRoot(PathCanon.Full(anchorDir));
         if (repoRoot is null)
@@ -161,11 +183,7 @@ internal sealed class GitScope
             throw ExitException.Refused("--since: repository has no commits yet (unborn HEAD)");
         }
 
-        var target = await ResolveCommitAsync(repo, GitDirs.GitDirOf(repoRoot), sinceRef);
-        var mergeBase = await FindMergeBaseAsync(target, head)
-            ?? throw ExitException.Refused(
-                $"--since {sinceRef}: no common ancestor with HEAD — shallow clone? "
-              + "(git fetch --unshallow, or actions/checkout with fetch-depth: 0)");
+        var (sinceRef, mergeBase) = await pickBase(new Checkout(repo, repoRoot, head));
 
         // Candidate changed paths (repo-relative, git-style '/'): worktree-vs-HEAD deltas
         // from a disk scan, plus base-vs-HEAD committed deltas from a hash-only tree
@@ -277,10 +295,10 @@ internal sealed class GitScope
     // abbreviated to at least 4 hex digits), HEAD — each with optional ~N / ^N suffixes.
     // Anything fancier needs real rev-parse machinery. As in git, a ref of the same name
     // beats an abbreviated hash.
-    static async Task<Commit> ResolveCommitAsync(StructuredRepository repo, string? gitDir, string sinceRef)
+    internal static async Task<Commit> ResolveCommitAsync(StructuredRepository repo, string? gitDir, string sinceRef)
     {
         var (baseName, ops) = SplitRevOps(sinceRef);
-        Commit? commit = null;
+        var commit = await ResolveFullNameAsync(repo, baseName);
         if (baseName.Equals("HEAD", StringComparison.Ordinal))
         {
             commit = repo.Head is { } hb ? await hb.GetHeadCommitAsync() : null;
@@ -316,7 +334,7 @@ internal sealed class GitScope
             throw ExitException.Refused(
                 $"--since: unknown ref '{baseName}' — supported forms: branch (main, origin/main), "
               + $"tag, commit hash (full or at least {AbbreviatedHash.MinLength} hex digits), HEAD, "
-              + "each with optional ~N/^N (e.g. main~2). "
+              + "a full ref name (refs/heads/main), each with optional ~N/^N (e.g. main~2); or auto. "
               + "If the ref lives on a remote, fetch it first: git fetch origin <ref>.");
         }
 
@@ -343,6 +361,36 @@ internal sealed class GitScope
 
         return commit ?? throw ExitException.Refused($"--since {sinceRef}: ran out of history applying ~/^ suffixes");
     }
+
+    /// <summary>The commit of a ref given by its full name (<c>refs/heads/x</c>, <c>refs/remotes/origin/x</c>,
+    /// <c>refs/tags/x</c>), which names one ref whatever else is called <c>x</c>; null for any other name.</summary>
+    static async Task<Commit?> ResolveFullNameAsync(StructuredRepository repo, string name)
+    {
+        if (After("refs/heads/") is { } local)
+        {
+            return await BranchHeadAsync(repo, local, remote: false);
+        }
+
+        if (After("refs/remotes/") is { } tracking)
+        {
+            return await BranchHeadAsync(repo, tracking, remote: true);
+        }
+
+        return After("refs/tags/") is { } tagName && repo.Tags.TryGetValue(tagName, out var tag)
+            ? await tag.GetCommitAsync()
+            : null;
+
+        string? After(string prefix) => name.StartsWith(prefix, StringComparison.Ordinal)
+            ? name[prefix.Length..]
+            : null;
+    }
+
+    /// <summary>The head of the local or the remote-tracking branch of that name, or null when there is none.</summary>
+    internal static async Task<Commit?> BranchHeadAsync(StructuredRepository repo, string name, bool remote) =>
+        repo.BranchesAll.TryGetValue(name, out var branches)
+        && branches.FirstOrDefault(b => b.IsRemote == remote) is { } branch
+            ? await branch.GetHeadCommitAsync()
+            : null;
 
     /// <summary>The one commit an abbreviated hash names. Like git reading a commit-ish, objects that aren't
     /// commits (blobs, trees) don't count against it. Refuses the run when two or more commits share the prefix;
@@ -414,13 +462,33 @@ internal sealed class GitScope
         return (r[..i], ops);
     }
 
+    /// <summary>A commit's parents by hash, which a shallow clone that lacks the parents themselves still tells.
+    /// </summary>
+    internal static async Task<IReadOnlyList<Hash>> ParentHashesAsync(StructuredRepository repo, Commit commit)
+    {
+        const string header = "parent ";
+        var parents = new List<Hash>();
+        var raw = await repo.OpenRawObjectStreamAsync(commit.Hash);
+        using var reader = new StreamReader(raw.Stream);
+        while (await reader.ReadLineAsync() is { Length: > 0 } line)
+        {
+            if (line.StartsWith(header, StringComparison.Ordinal))
+            {
+                parents.Add(Hash.Parse(line[header.Length..]));
+            }
+        }
+
+        return parents;
+    }
+
     // Nearest common ancestor via a paint-down walk: pop newest-first, tag each commit
     // with which side(s) reached it, first commit tagged from both sides wins. Wonky
     // committer dates (rebases) can pick a slightly older ancestor — over-inclusive,
-    // never under-inclusive, so verdict scoping stays safe.
-    static async Task<Commit?> FindMergeBaseAsync(Commit a, Commit b)
+    // never under-inclusive, so verdict scoping stays safe. A parent of b is answered without
+    // the walk, which would need history a shallow clone may lack.
+    internal static async Task<Commit?> FindMergeBaseAsync(StructuredRepository repo, Commit a, Commit b)
     {
-        if (a.Hash.Equals(b.Hash))
+        if (a.Hash.Equals(b.Hash) || (await ParentHashesAsync(repo, b)).Contains(a.Hash))
         {
             return a;
         }
@@ -589,3 +657,9 @@ internal sealed class GitScope
         }
     }
 }
+
+/// <summary>The open repository, its root, and the commit it has checked out.</summary>
+internal sealed record Checkout(StructuredRepository Repo, string Root, Commit Head);
+
+/// <summary>The commit a scope counts changes from, and the ref that names it.</summary>
+internal sealed record SinceBase(string Ref, Commit Commit);

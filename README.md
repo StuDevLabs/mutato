@@ -282,7 +282,7 @@ See the full mapping table at
 | --- | --- |
 | `--filter <selectors>` / `--files <glob>` | Scope by namespace, type or member (`--filter "MyLib.Parser.Parse(string)"`), or by source file, optionally to a line range (`--files "src/Parser.cs:120-180"`). An entry that names nothing stops the run with the nearest names. |
 | `--exclude-files <glob>` | Never mutate matching source files (checked-in generator output); not a scope, so it applies under any `--files`. |
-| `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
+| `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. `--since auto` picks the base itself: the pull request's in GitHub Actions, the default branch on your machine. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
 | `--host <xunit\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
@@ -343,7 +343,7 @@ GitHub Actions:
       mutato-history-${{ runner.os }}-${{ github.ref_name }}-
       mutato-history-${{ runner.os }}-
 
-- run: mutato --since origin/main --plain
+- run: mutato --since auto --plain
   env:
     MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 

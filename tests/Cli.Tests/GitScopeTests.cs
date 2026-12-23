@@ -14,7 +14,7 @@ public class GitScopeTests
 {
     // ---- scratch-repo plumbing ----------------------------------------------------
 
-    static string NewRepo(string name)
+    internal static string NewRepo(string name)
     {
         var dir = Path.Combine(Path.GetTempPath(), "cli-tests", name);
         if (Directory.Exists(dir))
@@ -29,10 +29,10 @@ public class GitScopeTests
 
     /// <summary>Machine-config-independent git: no global/system config, identity and
     /// signing pinned per call so commits work on any machine/CI.</summary>
-    static void Git(string dir, params string[] args) => GitIo(dir, null, args);
+    internal static void Git(string dir, params string[] args) => GitIo(dir, null, args);
 
     /// <summary><see cref="Git"/>, returning stdout trimmed.</summary>
-    static string GitOut(string dir, params string[] args) => GitIo(dir, null, args).Trim();
+    internal static string GitOut(string dir, params string[] args) => GitIo(dir, null, args).Trim();
 
     static string GitIo(string dir, string? stdin, params string[] args)
     {
@@ -71,20 +71,20 @@ public class GitScopeTests
         return stdout;
     }
 
-    static void Write(string dir, string relPath, string content)
+    internal static void Write(string dir, string relPath, string content)
     {
         var p = Path.Combine(dir, relPath);
         Directory.CreateDirectory(Path.GetDirectoryName(p)!);
         File.WriteAllText(p, content);
     }
 
-    static void Commit(string dir, string message)
+    internal static void Commit(string dir, string message)
     {
         Git(dir, "add", "-A");
         Git(dir, "commit", "-m", message);
     }
 
-    static string Lines(params string[] lines) => string.Join("\n", lines) + "\n";
+    internal static string Lines(params string[] lines) => string.Join("\n", lines) + "\n";
 
     /// <summary>The scope entry for a repo-relative path, resolved through the same
     /// canonicalization the product applies (temp dirs are symlinked on macOS).</summary>
@@ -666,6 +666,53 @@ public class GitScopeTests
         await Assert.That(() => AbbreviatedHash.Expand(Path.Combine(dir, ".git"), types.Keys.First()[..6]))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("pass the full commit hash");
+    }
+
+    [Test]
+    [Arguments("refs/heads/auto", "local")]
+    [Arguments("refs/tags/auto", "tagged")]
+    [Arguments("refs/remotes/origin/auto", "tracked")]
+    [Arguments("refs/heads/auto~1", "base")]
+    public async Task A_full_ref_name_reaches_that_ref_whatever_else_has_its_short_name(string since, string commit)
+    {
+        // "auto" itself is --since's keyword, so a branch or tag of that name needs this.
+        var dir = NewRepo("full-ref-name-" + commit);
+        var commits = new Dictionary<string, string>();
+        foreach (var name in (string[])["base", "local", "tagged", "tracked", "head"])
+        {
+            Write(dir, "A.cs", Lines($"class A {{ /* {name} */ }}"));
+            Commit(dir, name);
+            commits[name] = GitOut(dir, "rev-parse", "HEAD");
+        }
+        Git(dir, "branch", "auto", commits["local"]);
+        Git(dir, "tag", "auto", commits["tagged"]);
+        Git(dir, "update-ref", "refs/remotes/origin/auto", commits["tracked"]);
+
+        await Assert.That(GitScope.Compute(since, dir).BaseSha).IsEqualTo(commits[commit]);
+    }
+
+    [Test]
+    public async Task A_shallow_clone_that_lacks_the_history_names_the_fix()
+    {
+        var origin = NewRepo("shallow-origin");
+        for (var i = 0; i < 3; i++)
+        {
+            Write(origin, "A.cs", Lines($"class A {{ int X = {i}; }}"));
+            Commit(origin, $"c{i}");
+        }
+        Git(origin, "tag", "old", "HEAD~2");
+        var dir = NewRepo("shallow-clone");
+        Git(
+            dir,
+            "fetch",
+            "--depth=1",
+            new Uri(origin).AbsoluteUri,
+            "main:refs/remotes/origin/main",
+            "refs/tags/old:refs/tags/old");
+        Git(dir, "checkout", "--detach", "origin/main");
+
+        var stop = await Assert.That(() => GitScope.Compute("old", dir)).Throws<ExitException>();
+        await Assert.That(stop!.Message).Contains("this clone is shallow").And.Contains("fetch-depth: 0");
     }
 
     [Test]

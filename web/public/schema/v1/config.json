@@ -55,7 +55,7 @@
     },
     "since": {
       "type": "string",
-      "description": "Only mutate code changed since this git ref, using merge-base semantics against HEAD and including uncommitted changes."
+      "description": "Only mutate code changed since this git ref, using merge-base semantics against HEAD and including uncommitted changes. \"auto\" picks the base: the pull request's or merge queue's in GitHub Actions, and the default branch outside CI."
     },
     "test-classes": {
       "type": "array",

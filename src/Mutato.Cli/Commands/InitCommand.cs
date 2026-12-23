@@ -516,7 +516,7 @@ internal static class InitCommand
         (string Setting, string? Note)[] knobs =
         [
             ("\"filter\": \"My.Namespace.OrType\",", "restrict what gets mutated"),
-            ("\"since\": \"origin/main\",", "incremental: only mutate code changed since this git ref"),
+            ("\"since\": \"auto\",", "only mutate what changed: a pull request's changes in GitHub Actions, else since the default branch (or a git ref)"),
             ("\"workers\": 4,", "parallel warm hosts (default: physical cores, at most CPUs-1)"),
             ("\"timeout\": 10,", "per-mutant budget ceiling, seconds"),
             ("\"configuration\": \"Release\",", "build configuration (default Debug): match what your CI tests"),

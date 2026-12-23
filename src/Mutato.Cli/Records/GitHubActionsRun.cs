@@ -4,8 +4,13 @@ namespace Mutato.Cli.Records;
 
 /// <summary>The pull request a job runs for, and the commit at its head: on a <c>pull_request</c> event the job checks
 /// out a merge commit that is neither. <paramref name="FromFork"/>: its head is in another repository (or in one since
-/// deleted).</summary>
-internal sealed record PullRequestRef(int Number, string HeadSha, bool FromFork = false);
+/// deleted). <paramref name="BaseSha"/> and <paramref name="BaseRef"/>: the branch it merges into, at the commit GitHub
+/// recorded, which that branch may have moved past since.</summary>
+internal sealed record PullRequestRef(int Number, string HeadSha, bool FromFork = false, string? BaseSha = null,
+    string? BaseRef = null);
+
+/// <summary>The commit a merge queue is testing and the one it builds on, from a <c>merge_group</c> event.</summary>
+internal sealed record MergeGroupRef(string HeadSha, string BaseSha);
 
 /// <summary>
 /// The GitHub Actions job a run is in, from the variables the runner sets. Null outside Actions. The job summary file
@@ -29,8 +34,12 @@ internal sealed record GitHubActionsRun(
     PullRequestRef? PullRequest = null,
     bool PullRequestOff = false,
     bool AnnotationsOff = false,
-    string? EventName = null)
+    string? EventName = null,
+    MergeGroupRef? MergeGroup = null)
 {
+    /// <summary>GitHub sends no webhook payload over 25 MB.</summary>
+    private const long MaxPayloadBytes = 32 * 1024 * 1024;
+
     public static GitHubActionsRun? Current()
     {
         if (Environment.GetEnvironmentVariable("GITHUB_ACTIONS") != "true")
@@ -54,7 +63,8 @@ internal sealed record GitHubActionsRun(
             PullRequest: Var("GITHUB_EVENT_PATH") is { } eventPath ? PullRequestOf(eventPath) : null,
             PullRequestOff: EnvKnobs.NoPullRequestArtifacts.Value is { Length: > 0 },
             AnnotationsOff: EnvKnobs.NoGitHubAnnotations.Value is { Length: > 0 },
-            EventName: Var("GITHUB_EVENT_NAME"));
+            EventName: Var("GITHUB_EVENT_NAME"),
+            MergeGroup: Var("GITHUB_EVENT_PATH") is { } groupPath ? MergeGroupOf(groupPath) : null);
 
         static string? Var(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } v ? v : null;
     }
@@ -90,19 +100,37 @@ internal sealed record GitHubActionsRun(
 
     /// <summary>The pull request in the payload of the event that started the workflow, or null for an event that
     /// has none (a push, a schedule) or a payload that can't be read.</summary>
-    internal static PullRequestRef? PullRequestOf(string eventPath)
+    internal static PullRequestRef? PullRequestOf(string eventPath) =>
+        FromPayload(eventPath, "pull_request", pr =>
+            pr.TryGetProperty("number", out var number) && number.TryGetInt32(out var n) && n > 0
+            && pr.TryGetProperty("head", out var head) && CommitOf(head, "sha") is { } headSha
+                ? new PullRequestRef(n, headSha, FromFork(head, pr),
+                    pr.TryGetProperty("base", out var @base) ? CommitOf(@base, "sha") : null,
+                    pr.TryGetProperty("base", out @base) ? BranchOf(@base, "ref") : null)
+                : null);
+
+    /// <summary>The merge group in the payload of a <c>merge_group</c> event, or null as for
+    /// <see cref="PullRequestOf"/>.</summary>
+    internal static MergeGroupRef? MergeGroupOf(string eventPath) =>
+        FromPayload(eventPath, "merge_group", group =>
+            CommitOf(group, "head_sha") is { } head && CommitOf(group, "base_sha") is { } @base
+                ? new MergeGroupRef(head, @base)
+                : null);
+
+    private static T? FromPayload<T>(string eventPath, string property, Func<JsonElement, T?> read) where T : class
     {
         try
         {
             using var stream = File.OpenRead(eventPath);
+            if (stream.Length > MaxPayloadBytes)
+            {
+                return null;
+            }
+
             using var doc = JsonDocument.Parse(stream);
             return doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("pull_request", out var pr)
-                && pr.ValueKind == JsonValueKind.Object
-                && pr.TryGetProperty("number", out var number) && number.TryGetInt32(out var n) && n > 0
-                && pr.TryGetProperty("head", out var head) && head.ValueKind == JsonValueKind.Object
-                && head.TryGetProperty("sha", out var sha) && sha.GetString() is { Length: > 0 } headSha
-                ? new PullRequestRef(n, headSha, FromFork(head, pr))
+                && doc.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.Object
+                ? read(value)
                 : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException
@@ -111,6 +139,23 @@ internal sealed record GitHubActionsRun(
             return null;
         }
     }
+
+    /// <summary>A full commit hash, in lower case, or null for anything else.</summary>
+    private static string? CommitOf(JsonElement parent, string name) =>
+        Text(parent, name) is { Length: 40 } sha && sha.All(char.IsAsciiHexDigit) ? sha.ToLowerInvariant() : null;
+
+    /// <summary>A branch name, or null for text git wouldn't take as one: it is printed.</summary>
+    private static string? BranchOf(JsonElement parent, string name) =>
+        Text(parent, name) is { Length: > 0 and <= 255 } branch
+        && !branch.Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || "~^:?*[\\".Contains(c))
+            ? branch
+            : null;
+
+    private static string? Text(JsonElement parent, string name) =>
+        parent.ValueKind == JsonValueKind.Object && parent.TryGetProperty(name, out var value)
+        && value.ValueKind == JsonValueKind.String
+            ? value.GetString()
+            : null;
 
     /// <summary>Whether the pull request's head is in another repository than its base: by name, since a branch in a
     /// repository that is itself a fork has <c>fork</c> set too. A head repository that is gone (null) was a fork that

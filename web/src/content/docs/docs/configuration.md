@@ -366,6 +366,13 @@ too: either pastes back into `--filter`, the signature naming that one overload.
 (`MyLib.Parse.token`): F# selectors take no parameter types, and code in a class's
 `let` belongs to that `let`.
 
+`--since` (config `since`) takes a git ref and keeps the mutants on lines changed
+since your branch left it, uncommitted edits included. `--since auto` picks the
+base for you: the pull request's own [in GitHub
+Actions](/docs/ci/#what---since-auto-compares-with), and on your machine the
+default branch (`origin/HEAD`, else `origin/main`, `origin/master`, `main` or
+`master`). To name a branch that is itself called `auto`, write `refs/heads/auto`.
+
 Scopes intersect: `--since main --files "Parser.cs:120-180"` takes what changed in
 those lines. A survivor list narrows the same way: `mutato survivors --files
 "Parser.cs:120-180"`.
@@ -626,7 +633,7 @@ rest of the workflow is in [Running in CI](/docs/ci/)):
             mutato-history-${{ runner.os }}-
 
       - name: Mutation test
-        run: mutato --since origin/main --plain
+        run: mutato --since auto --plain
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 
