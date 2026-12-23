@@ -331,9 +331,7 @@ internal static class HistoryReuse
                 now = new HistoryEntry(HistoryVerdict.Survived, Route: route, Covering: covering, Tests: tests,
                     Member: tests is null ? null : RunHistory.MemberKey(m.MemberHash))
                 {
-                    LastFull = narrowed?.Contains(m.Id) == true && before is not null
-                        ? new FullRead(before.SeenDay, history.File.Runs - before.SeenRun)
-                        : null,
+                    Narrowed = narrowed?.Contains(m.Id) == true,
                 };
             }
             else

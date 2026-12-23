@@ -262,7 +262,7 @@ internal static class MutantDecision
     /// <param name="toCold">The reading would go on to a cold run.</param>
     public static bool NarrowedStands(RunResult? res, int tests, bool toCold, bool vouched) =>
         !toCold && res is { Cancelled: false } r
-        && (r.Failed > 0 ? vouched && !r.GuardKill : !r.UnderRan(tests));
+        && (r.Failed > 0 ? vouched && !IsDeadlineKill(r) : !r.UnderRan(tests));
 
     /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep: yes, the first time,
     /// unless a fresh read's timeout went on to a cold full-suite run, which decides it; a warm rerun as well would

@@ -197,7 +197,10 @@ public class PerTestReuseTests
 
     /// <summary>What a run that survived mutant 1 records, over a history last fully read on day 100, run 3 of
     /// 9.</summary>
-    private static HistoryEntry Observed(IReadOnlySet<int> narrowed, bool wentCold = false)
+    private static HistoryEntry Observed(IReadOnlySet<int> narrowed, bool wentCold = false) =>
+        Next(narrowed, wentCold).Entries[2];
+
+    private static RunHistory Next(IReadOnlySet<int> narrowed, bool wentCold = false, int today = 120, uint later = 0)
     {
         var file = new RunHistory { Runs = 9 };
         file.Entries[2] = Survivor(1) with { SeenDay = 100, SeenRun = 3 };
@@ -209,7 +212,10 @@ public class PerTestReuseTests
             new Dictionary<int, HistoryRoute> { [1] = HistoryRoute.Warm }, _ => 1, new Dictionary<int, byte>(),
             new HashSet<int>(), _ => null, wentCold ? new HashSet<int> { 1 } : new HashSet<int>(), _ => 1,
             new HashSet<int>(), testsOf: _ => TestSet.Of([1, 2]), narrowed: narrowed);
-        return file.Next(observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), Source, 120).Entries[2];
+        // Other runs may have saved since this one read the file.
+        var saved = new RunHistory { Runs = file.Runs + later };
+        saved.Entries[2] = file.Entries[2];
+        return saved.Next(observed.ToDictionary(kv => kv.Key, kv => kv.Value.Entry), Source, today);
     }
 
     [Test]
@@ -223,8 +229,18 @@ public class PerTestReuseTests
         var few = Observed(new HashSet<int> { 1 });
         await Assert.That(few.Tests).IsEqualTo(full.Tests);
         await Assert.That(few.SeenDay).IsEqualTo(100);
-        await Assert.That(full.SeenRun - few.SeenRun).IsEqualTo(6u);
-        await Assert.That(few.LastFull).IsNull();
+        await Assert.That(few.SeenRun).IsEqualTo(3u);
+        await Assert.That(few.Narrowed).IsFalse();
+        await Assert.That(Next(new HashSet<int> { 1 }, later: 4).Entries[2].SeenRun).IsEqualTo(3u);
+    }
+
+    [Test]
+    public async Task A_narrowed_survivor_does_not_outlive_its_last_full_read()
+    {
+        const int kept = 100 + RunHistory.RetainDays;
+        await Assert.That(Next(new HashSet<int> { 1 }, today: kept).Entries.Keys).Contains(2UL);
+        await Assert.That(Next(new HashSet<int> { 1 }, today: kept + 1).Entries).IsEmpty();
+        await Assert.That(Next(new HashSet<int>(), today: kept + 1).Entries.Keys).Contains(2UL);
     }
 
     [Test]
@@ -250,6 +266,7 @@ public class PerTestReuseTests
         await Assert.That(Stands(failed, vouched: true)).IsTrue();
         await Assert.That(Stands(failed)).IsFalse();
         await Assert.That(Stands(failed with { GuardKill = true }, vouched: true)).IsFalse();
+        await Assert.That(Stands(failed with { Detail = nameof(MutationTimeoutException) }, vouched: true)).IsFalse();
         await Assert.That(Stands(passed with { Passed = 1 })).IsFalse();
         await Assert.That(Stands(passed with { Cancelled = true })).IsFalse();
         await Assert.That(Stands(passed, toCold: true)).IsFalse();

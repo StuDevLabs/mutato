@@ -92,11 +92,11 @@ internal sealed record HistoryEntry(
 {
     public const int MaxCount = 15;
 
-    /// <summary>On an observation, never in the file: when the mutant last ran all its covering tests, for a survivor
-    /// that ran only the new or changed ones this time. Its record keeps that age, so what bounds how long a verdict
-    /// goes unchecked (<see cref="RunHistory.RecheckTurn"/>, <see cref="RunHistory.DueRefresh"/>,
+    /// <summary>On an observation, never in the file: a survivor that ran only its new or changed covering tests this
+    /// time. Its record keeps the age of the entry it adds to, the last time it ran them all, so what bounds how long a
+    /// verdict goes unchecked (<see cref="RunHistory.RecheckTurn"/>, <see cref="RunHistory.DueRefresh"/>,
     /// <see cref="RunHistory.RetainDays"/>) counts from there.</summary>
-    public FullRead? LastFull
+    public bool Narrowed
     {
         get; init;
     }
@@ -104,9 +104,6 @@ internal sealed record HistoryEntry(
     /// <summary>The largest <see cref="HangOverrun"/> kept: anything past it is as unambiguous as it.</summary>
     public const int MaxOverrun = 255;
 }
-
-/// <summary>When a mutant last ran all its covering tests: the day, and how many runs of its history ago.</summary>
-internal readonly record struct FullRead(int Day, uint RunsAgo);
 
 /// <summary>What reuse did in one run, for the summary and the trust banner: verdicts taken from the history,
 /// and the re-checked slice with how many of it disagreed. <paramref name="Undecided"/> were re-checked too but ended
@@ -441,8 +438,9 @@ internal sealed class RunHistory
     /// run that read the file before another run's pass marked the mutant couldn't carry that mark itself. <paramref name="reusedMarks"/> are the marks for
     /// mutants whose verdicts this run reused, by key. An observation that names its own
     /// <see cref="HistoryEntry.Source"/> keeps it (a run with several suites, ADR 0002, observes each mutant under the
-    /// suite that decided it); <paramref name="source"/> stamps the rest. One with a <see cref="HistoryEntry.LastFull"/>
-    /// is stamped as last seen then.</summary>
+    /// suite that decided it); <paramref name="source"/> stamps the rest. A
+    /// <see cref="HistoryEntry.Narrowed"/> one keeps the age of the entry already here, and is left out when that has
+    /// aged out.</summary>
     public RunHistory Next(IReadOnlyDictionary<ulong, HistoryEntry> observed, HistorySource source, int today,
         IReadOnlyList<SuiteObservation>? suites = null, IReadOnlyDictionary<ulong, uint>? firstTouchKeys = null,
         IReadOnlyDictionary<ulong, uint>? reusedMarks = null)
@@ -472,10 +470,12 @@ internal sealed class RunHistory
         {
             var before = Entries.GetValueOrDefault(k);
             var by = now.Source ?? source;
-            var (day, run) = now.LastFull is { } full
-                ? (Math.Min(full.Day, today), Runs - Math.Min(full.RunsAgo, Runs))
-                : (today, Runs);
-            var entry = Observe(before, now with { Source = by, SeenDay = day, SeenRun = run, LastFull = null });
+            if (now.Narrowed && !next.Entries.ContainsKey(k))
+            {
+                continue;
+            }
+            var (day, run) = now.Narrowed ? (before!.SeenDay, before.SeenRun) : (today, Runs);
+            var entry = Observe(before, now with { Source = by, SeenDay = day, SeenRun = run, Narrowed = false });
             if (entry.FirstTouch is null && before?.FirstTouch is { } kept && firstTouchKeys is not null
                 && firstTouchKeys.TryGetValue(k, out var key) && MarkedFirstTouch(
                     before,
