@@ -1457,11 +1457,8 @@ internal sealed class TestCodeFingerprint
             foreach (var arg in value.NamedArguments)
             {
                 sb.Append(arg.Name).Append('=');
-                afterSource = AppendArgument(
-                    m,
-                    sb,
-                    new CustomAttributeTypedArgument<string>(arg.Type, arg.Value),
-                    afterSource);
+                // Written out in the source, so never a line number the compiler filled in.
+                AppendArgument(m, sb, new CustomAttributeTypedArgument<string>(arg.Type, arg.Value), false);
             }
             return sb.ToString();
         }
@@ -1480,9 +1477,9 @@ internal sealed class TestCodeFingerprint
     /// left out (an edit above a test moves it, and it decides nothing).</summary>
     private bool AppendArgument(Module m, StringBuilder sb, CustomAttributeTypedArgument<string> arg, bool afterSource)
     {
-        sb.Append(arg.Type).Append(':');
+        sb.Append(m.Written(arg.Type)).Append(':');
         var sourcePath = false;
-        if (afterSource && arg.Value is int)
+        if (afterSource && arg is { Type: "Int32", Value: int })
         {
             sb.Append("line;");
             return false;
@@ -2036,7 +2033,8 @@ internal sealed class TestCodeFingerprint
 
         /// <summary>The file-scoped types here that only the hash of their path tells apart, by file and type name (two
         /// files of one name in different directories). They keep it: another checkout then reuses nothing that reaches
-        /// them, where one name for both would hide a test moving from one to the other.</summary>
+        /// them, where one name for both would hide a test moving from one to the other. Without their namespaces, since not
+        /// every name that holds one is sure to have it: two that only the namespace tells apart keep theirs too.</summary>
         private readonly HashSet<string> ambiguous = new(StringComparer.Ordinal);
 
         private readonly Dictionary<string, TypeDefinitionHandle> byWrittenName = new(StringComparer.Ordinal);
@@ -2051,7 +2049,7 @@ internal sealed class TestCodeFingerprint
             foreach (var h in Md.TypeDefinitions)
             {
                 Types.TryAdd(RawTypeName(h), h);
-                if (FileScoped.Match(Md.GetString(Md.GetTypeDefinition(h).Name)) is { Success: true } name
+                if (FileScoped.Match(Normalize(Md.GetString(Md.GetTypeDefinition(h).Name))) is { Success: true } name
                     && !hashes.TryAdd(KeyOf(name), name.Groups[2].Value)
                     && hashes[KeyOf(name)] != name.Groups[2].Value)
                 {

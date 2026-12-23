@@ -193,11 +193,13 @@ public class TestCodeFingerprintTests
     /// <summary>File-scoped types of one name in files of one name are told apart: a helper that moves from one to the
     /// other uses a different field.</summary>
     [Test]
-    public async Task File_scoped_types_that_share_a_name_are_told_apart()
+    [Arguments("Local")]
+    [Arguments("Local__1_Name")]
+    public async Task File_scoped_types_that_share_a_name_are_told_apart(string name)
     {
-        const string local = "file static class Local { public static int Value; }\n";
-        const string a = "public static class A { public static int Next() => ++Local.Value; }\n";
-        const string b = "public static class B { public static int Next() => ++Local.Value; }\n";
+        var local = $"file static class {name} {{ public static int Value; }}\n";
+        var a = $"public static class A {{ public static int Next() => ++{name}.Value; }}\n";
+        var b = $"public static class B {{ public static int Next() => ++{name}.Value; }}\n";
         var suite = Suite + "\npublic class PairTests { [Fact] public void Pair() => Check.Equal(A.Next() + B.Next(), 2); }";
 
         string Of(string left, string right)
@@ -306,19 +308,28 @@ public class TestCodeFingerprintTests
     /// <summary>An attribute that takes a file-scoped enum's value still decodes, so a source path beside it is written
     /// from the checkout's root.</summary>
     [Test]
-    public async Task A_file_scoped_enum_in_an_attribute_moves_nothing_in_another_checkout()
+    [Arguments("Local.A")]
+    [Arguments("Named = Local.A")]
+    [Arguments("Boxed = Local.A")]
+    [Arguments("Several = new[] { Local.A }")]
+    public async Task A_file_scoped_enum_in_an_attribute_moves_nothing_in_another_checkout(string argument)
     {
-        var suite = Suite + """
+        var suite = Suite + $$"""
 
-            file enum Local { A = 1 }
-            file class LevelAttribute(Local level, [System.Runtime.CompilerServices.CallerFilePath] string file = "") : Attribute { public Local Level => level; public string File => file; }
-            public class LevelTests { [Fact, Level(Local.A)] public void Level() => Check.Equal(1, 1); }
+            file enum Local { A = 1, B = 2 }
+            file class LevelAttribute(Local level = default, [System.Runtime.CompilerServices.CallerFilePath] string file = "") : Attribute
+            {
+                public Local Level => level; public string File => file;
+                public Local Named { get; set; } public object Boxed { get; set; } public Local[] Several { get; set; }
+            }
+            public class LevelTests { [Fact, Level({{argument}})] public void Level() => Check.Equal(1, 1); }
             """;
 
         string Of(string source) => Hashes(source, "LevelTests.Level").Values.Single();
 
         await Assert.That(Of(suite)).IsEqualTo(Of(suite));
-        await Assert.That(Of(suite)).IsNotEqualTo(Of(suite.Replace("Level(Local.A)", "Level((Local)2)")));
+        await Assert.That(Of(suite)).IsNotEqualTo(
+            Of(suite.Replace($"Level({argument})", $"Level({argument.Replace("Local.A", "Local.B")})")));
     }
 
     [Test]
