@@ -355,6 +355,18 @@ public class SinceAutoTests
     }
 
     [Test]
+    public async Task Outside_ci_a_local_branch_named_like_the_remote_one_is_not_taken_for_it()
+    {
+        var origin = NewOrigin("local-lookalike");
+        Git(origin.Dir, "update-ref", "refs/remotes/origin/main", "main");
+        Git(origin.Dir, "checkout", "feature");
+        Git(origin.Dir, "update-ref", "refs/heads/origin/main", "feature");
+
+        await Scoped(SinceAuto.Resolve(origin.Dir, new SinceAuto.Job(null, OtherCi: false)), origin.ForkPoint,
+            "Feature1.cs", "Feature2.cs");
+    }
+
+    [Test]
     public async Task Another_ci_system_is_refused()
     {
         // On its default branch, the local rule would find no change there and pass with nothing tested.

@@ -295,26 +295,29 @@ internal sealed class GitScope
     // abbreviated to at least 4 hex digits), HEAD — each with optional ~N / ^N suffixes.
     // Anything fancier needs real rev-parse machinery. As in git, a ref of the same name
     // beats an abbreviated hash.
-    internal static async Task<Commit> ResolveCommitAsync(StructuredRepository repo, string? gitDir, string sinceRef)
+    static async Task<Commit> ResolveCommitAsync(StructuredRepository repo, string? gitDir, string sinceRef)
     {
         var (baseName, ops) = SplitRevOps(sinceRef);
-        var commit = await ResolveFullNameAsync(repo, baseName);
+        var fullName = baseName.StartsWith("refs/", StringComparison.Ordinal);
+        var commit = fullName ? await ResolveFullNameAsync(repo, baseName) : null;
         if (baseName.Equals("HEAD", StringComparison.Ordinal))
         {
             commit = repo.Head is { } hb ? await hb.GetHeadCommitAsync() : null;
         }
 
-        if (commit is null && repo.Branches.TryGetValue(baseName, out var branch))
+        if (commit is null && !fullName && repo.Branches.TryGetValue(baseName, out var branch))
         {
             commit = await branch.GetHeadCommitAsync();
         }
 
-        if (commit is null && repo.BranchesAll.TryGetValue(baseName, out var branches) && branches.Length > 0)
+        if (commit is null && !fullName && repo.BranchesAll.TryGetValue(
+                baseName,
+                out var branches) && branches.Length > 0)
         {
             commit = await branches[0].GetHeadCommitAsync();
         }
 
-        if (commit is null && repo.Tags.TryGetValue(baseName, out var tag))
+        if (commit is null && !fullName && repo.Tags.TryGetValue(baseName, out var tag))
         {
             commit = await tag.GetCommitAsync();
         }

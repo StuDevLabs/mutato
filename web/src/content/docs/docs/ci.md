@@ -69,8 +69,8 @@ jobs:
 
 It runs the mutato version pinned in the repo's tool manifest (see
 [Getting started](/docs/getting-started/#install)). `--since auto` limits the run
-to the lines the pull request changes; drop it to test everything. `--plain`
-keeps the log readable.
+to the lines the pull request changes; drop it, and any `since` in
+`.mutato/config.json`, to test everything. `--plain` keeps the log readable.
 
 ### What `--since auto` compares with
 

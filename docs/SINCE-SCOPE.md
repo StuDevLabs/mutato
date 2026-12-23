@@ -50,8 +50,10 @@ gone silently from a whole-target score to a diff score.
 - **The recorded base can be stale.** GitHub doesn't move `pull_request.base.sha` along with the
   branch, so a head that merged `main` since would be charged with `main`'s changes. The merge
   commit's first parent has no such lag. A fork's head checkout does get the recorded base, because
-  `origin` may be the fork, whose own `main` can hold part of the change: too much in scope beats
-  too little.
+  `origin` may be the fork, whose own `main` can hold part of the change. If that commit is stale,
+  the scope takes in the base branch's changes, and misses a line the head merged from the base
+  branch and then put back to what it was at the recorded commit. The default merge checkout has
+  neither problem.
 - **Refusing is the default when unsure.** Too little history, a payload that can't be read or a
   checkout that isn't the event's commit ends the run with exit 1 and the fix, before any build.
 - **The payload is untrusted.** Up to 32 MB of it is read, hashes must be 40 hex digits, and a

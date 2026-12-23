@@ -689,6 +689,10 @@ public class GitScopeTests
         Git(dir, "update-ref", "refs/remotes/origin/auto", commits["tracked"]);
 
         await Assert.That(GitScope.Compute(since, dir).BaseSha).IsEqualTo(commits[commit]);
+
+        // A full name that isn't there isn't taken for the short name of a branch spelled like it.
+        Git(dir, "branch", "refs/tags/gone", commits["local"]);
+        await Refused(() => GitScope.Compute("refs/tags/gone", dir), "--since: unknown ref 'refs/tags/gone'");
     }
 
     [Test]

@@ -115,7 +115,8 @@ internal static class SinceAuto
     /// <summary>The merge base with the branch the pull request merges into, as it is now; else with the commit GitHub
     /// recorded. A branch that holds HEAD already (a job re-run after the merge) says nothing about what the change
     /// was. On a fork's pull request <c>origin</c> may be the fork, whose branch of that name can hold part of the
-    /// change, so only the recorded commit will do.</summary>
+    /// change, so only the recorded commit will do. It can be older than what the head has since merged, which puts the
+    /// base branch's changes in scope and leaves out a line the head put back to what it was at that commit.</summary>
     private static async Task<Picked> HeadCheckoutBaseAsync(Checkout checkout, PullRequestRef pr, string into)
     {
         var merged = false;
@@ -179,7 +180,11 @@ internal static class SinceAuto
     {
         var branch = HistoryStore.DefaultBranch(checkout.Root)
             ?? throw Refused("no default branch found (origin/HEAD, main or master). Name the base: --since <ref>");
-        var tip = await GitScope.ResolveCommitAsync(checkout.Repo, GitDirs.GitDirOf(checkout.Root), branch);
+        // By kind, not by name: a local branch may be called origin/main too.
+        var remote = branch.StartsWith("origin/", StringComparison.Ordinal);
+        var tip = await GitScope.BranchHeadAsync(checkout.Repo, branch, remote)
+            ?? throw Refused(
+                $"the default branch, {branch}, isn't in this clone. Fetch it, or name the base: --since <ref>");
         var mergeBase = await GitScope.FindMergeBaseAsync(checkout.Repo, tip, checkout.Head)
             ?? throw Refused($"no common ancestor with {branch}. Name the base: --since <ref>");
         return new Picked(new SinceBase(branch, mergeBase),
