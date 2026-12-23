@@ -413,7 +413,7 @@ A stale entry in a checked-in config stops every run until it is fixed.
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
 | `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). A `--since` run is [excused one miss](#exit-codes). |
-| `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
+| `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by every clone and worktree of the repository). |
 | `--no-history` | Neither read nor write the run history. |
 | `--reuse` | Report [steady verdicts](#run-history) from the run history without re-running them. Off by default. |
 | `--no-reuse` | Take nothing from the run history but which test runs first (overrides `--reuse` and `"reuse": true`). |
@@ -601,8 +601,10 @@ commit.
 **Where it lives.** In your user cache, not the repo: `~/.cache/mutato` on
 Linux (or `$XDG_CACHE_HOME/mutato`), `~/Library/Caches/mutato` on macOS,
 `%LOCALAPPDATA%\mutato` on Windows. Set `MUTATO_CACHE_DIR` to move it. There
-is one file per project per clone, and every worktree of the clone shares it,
-so a new `git worktree` starts with what the others learned. It's protobuf,
+is one file per project per repository, named after the `origin` remote, so a new
+`git worktree` or a second clone starts with what the others learned. A
+repository without an `origin` has one per clone. A verdict is only reused on the
+operating system and processor it was seen on. It's protobuf,
 about 30 bytes a mutant, and it isn't meant to be committed: it changes every
 run.
 
@@ -618,21 +620,29 @@ else. `--no-history` skips it for one run.
 
 ### In CI
 
-Point `MUTATO_CACHE_DIR` at a directory your CI caches. On GitHub Actions (the
-rest of the workflow is in [Running in CI](/docs/ci/)):
+A pull request job doesn't need the history. `--since` limits it to the changed
+lines, and on the projects we measured a restored cache saved it two seconds or
+less.
+
+A job that scores the whole target gains more, if it passes `--reuse`. Run it on
+the default branch, and cache only the `history` folder, which is small. On
+GitHub Actions (the rest of the workflow is in [Running in CI](/docs/ci/)):
 
 ```yaml
+on:
+  schedule:
+    - cron: "0 3 * * 2-6" # Tuesday to Saturday, 03:00 UTC
+
+# ... then, after checkout:
       - name: Restore mutato history
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/mutato-cache
-          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
-          restore-keys: |
-            mutato-history-${{ runner.os }}-${{ github.ref_name }}-
-            mutato-history-${{ runner.os }}-
+          path: ${{ runner.temp }}/mutato-cache/history
+          key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
+          restore-keys: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-
 
       - name: Mutation test
-        run: mutato --since origin/main --plain
+        run: mutato --reuse --plain
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 
@@ -640,20 +650,21 @@ rest of the workflow is in [Running in CI](/docs/ci/)):
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/mutato-cache
-          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/mutato-cache/history
+          key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
 ```
 
-A GitHub cache can't be overwritten, so each run saves under its own key and
-the next restores the newest by prefix: this branch's own history first, else
-the default branch's (a pull request can read its base branch's caches). The
-save runs on `always()` so a run that fails `--threshold-break` still keeps what
-it learned. Any CI cache works the same way: restore the directory, run with
+A GitHub cache can't be overwritten, so each run saves under its own key and the
+next restores the newest by prefix. Replace `MyLib` with the project, and add any
+other matrix value, so that jobs don't restore each other's history. The save
+runs on `always()` so a run that fails `--threshold-break` still keeps what it
+learned. Any CI cache works the same way: restore the directory, run with
 `MUTATO_CACHE_DIR` pointing at it, save it.
 
-If your jobs pass `--reuse`, refresh the history now and then: run the same job
-on a schedule without `--reuse` and with no `--since`. It runs on the default
-branch and saves under that branch's key, which pull requests restore from:
+We suggest one full run a week. It re-runs every mutant, so whatever `--reuse`
+can't see is out of date for a week at most. Nothing enforces it. Use the same
+restore and save steps on a second schedule, with `--no-reuse`, which also
+overrides a `reuse` in the config:
 
 ```yaml
 on:
@@ -662,7 +673,7 @@ on:
 
 # ... the same restore and save steps as above, with:
       - name: Mutation test (full refresh)
-        run: mutato --plain
+        run: mutato --no-reuse --plain
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 ```

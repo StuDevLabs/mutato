@@ -118,7 +118,7 @@ internal static class RunObservations
         else
         {
             var bySuite = scored.Select(s => new SuiteObservation(
-                HistoryReuse.ObserveRecheck(s.History.TestBuild, s.Coverage.FirstTouch, s.Coverage.RecheckUnanswered,
+                HistoryReuse.ObserveRecheck(s.History.TestBuild, s.Coverage.Baseline.RecheckScope?.Mutants, s.Coverage.FirstTouch, s.Coverage.RecheckUnanswered,
                     history.Keys, s.History.Host, s.History.HistorySetup),
                 // A suite an aborted run never swept measured no lanes, and leaves its memory record as it was.
                 s.Sweep is { } sweep

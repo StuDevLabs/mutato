@@ -42,7 +42,8 @@ internal sealed record RecheckLeak(IReadOnlyList<(string Class, int Tests)> Clas
     /// <param name="covFile">The coverage pass's file, for which mutants each test covers and the tests' classes.</param>
     internal static RecheckLeak? Read(int firstPassed, RecheckResult? recheck, string? recheckFile, string? covFile)
     {
-        if (recheck is not { Unsupported: false, Failed: > 0 } r || r.Passed + r.Failed != firstPassed
+        if (recheck is not { Unsupported: false, Failed: > 0 } r
+            || r.Passed + r.Failed != r.ExpectedOf(firstPassed)
             || recheckFile is null || covFile is null || !File.Exists(recheckFile + ".failed") || !File.Exists(covFile))
         {
             return null;

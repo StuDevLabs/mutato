@@ -7,14 +7,17 @@ namespace Mutato.Cli;
 // read side as typed Parse methods, so producer and consumers cannot drift. The shapes:
 //
 //   commands (orchestrator -> worker):
-//     COVER <covfile> · RECHECK <covfile> · STATS · BYE
+//     COVER <covfile> · RECHECK <covfile> · RECHECKPART <covfile> · STATS · BYE
+//                                                  (RECHECKPART: only the tests <covfile>.part lists)
 //     RUN <id> <timeoutMs> <inactivityMs> <envelopeCeiling> [r]\t<uid[\x1f perTestBudgetMs[\x1f s]]>...
 //                                                  (r: clean-replay the killer inline;
 //                                                   s: the test skipped itself in the coverage pass)
 //   replies (worker -> orchestrator):
 //     READY <cases> PRG [<host>[\t<fallback reason>]]  (the host the worker really built; see ReadyLine)
 //     COVERED <mutantsCovered> <passed> <failed>   (ends a COVER pass)
-//     RECHECKED <mutantsCovered> <passed> <failed> (ends a RECHECK pass; -1 = host can't do it)
+//     RECHECKED <mutantsCovered> <passed> <failed> [<expected>]
+//                                                  (ends a RECHECK or RECHECKPART pass; -1 = host can't do it;
+//                                                   expected: see RecheckResult, after RECHECKPART only)
 //     RES <mutantId> <passed> <failed> <cancelled(0|1|2)> <carriedFrom> [<runMs> <testMs> [<messageHash>
 //         [<skipped> [<passedTests> [<reach> [<cleanReplay>]]]]]]
 //         [\t<killedByUid>\t<detail>[\t<snapshotFile>]]
@@ -357,10 +360,19 @@ internal readonly record struct CoverageResult(int MutantsCovered, int Passed, i
 /// <see cref="CoverageResult"/>, kept distinct so a reader cannot confuse the authoritative
 /// coverage pass with the throwaway comparison pass. <see cref="MutantsCovered"/> is -1 when
 /// the host does not implement a second pass, which the orchestrator reports rather than
-/// treating as "nothing was covered" (that would flag every mutant as first-touch-only).</summary>
-internal readonly record struct RecheckResult(int MutantsCovered, int Passed, int Failed)
+/// treating as "nothing was covered" (that would flag every mutant as first-touch-only).
+/// <see cref="Expected"/> is how many results the coverage pass passed in the tests a RECHECKPART pass was given; null
+/// for a pass over the whole suite, which is held to all of them.</summary>
+internal readonly record struct RecheckResult(int MutantsCovered, int Passed, int Failed, int? Expected = null)
 {
     public bool Unsupported => MutantsCovered < 0;
+
+    /// <summary>How many results the pass should have passed, given the coverage pass's count.</summary>
+    public int ExpectedOf(int firstPassed) => Expected ?? firstPassed;
+
+    /// <summary>Whether the tests ran as they did in the coverage pass, which passed <paramref name="firstPassed"/>
+    /// results over the whole suite.</summary>
+    public bool Reproduced(int firstPassed) => !Unsupported && Failed == 0 && Passed >= ExpectedOf(firstPassed);
 
     public static RecheckResult? Parse(string? line)
     {
@@ -374,7 +386,8 @@ internal readonly record struct RecheckResult(int MutantsCovered, int Passed, in
             && int.TryParse(f[1], out var covered)
             && int.TryParse(f[2], out var passed)
             && int.TryParse(f[3], out var failed)
-            ? new RecheckResult(covered, passed, failed)
+            ? new RecheckResult(covered, passed, failed,
+                f.Length > 4 && int.TryParse(f[4], out var expected) ? expected : null)
             : null;
     }
 }
@@ -435,8 +448,8 @@ internal static class WorkerProtocol
 
     public static string FormatCovered(int mutantsCovered, int passed, int failed) =>
         $"COVERED {mutantsCovered} {passed} {failed}";
-    public static string FormatRechecked(int mutantsCovered, int passed, int failed) =>
-        $"RECHECKED {mutantsCovered} {passed} {failed}";
+    public static string FormatRechecked(int mutantsCovered, int passed, int failed, int? expected = null) =>
+        $"RECHECKED {mutantsCovered} {passed} {failed}{(expected is { } e ? $" {e}" : "")}";
     public static string FormatBind(int count, string assembly) => $"BIND {count} {assembly}";
 
     /// <summary>FNV-1a over the full failure message: short, stable between runs, and it loads nothing
@@ -574,6 +587,14 @@ internal static class WorkerProtocol
             }
         }
     }
+
+    /// <summary>The tests a RECHECKPART pass runs, one uid a line beside its coverage file.</summary>
+    public static void WritePart(string file, IEnumerable<string> uids) => File.WriteAllLines(
+        file + ".part",
+        uids,
+        Utf8);
+
+    public static IReadOnlyList<string> ReadPart(string file) => File.ReadAllLines(file + ".part");
 
     /// <summary>The second pass's files: which mutants ran, the failures' details (<c>.fail</c>), and each failed
     /// test with the class its host gave it, if any (<c>.failed</c>, <c>RecheckLeak</c>).</summary>

@@ -230,6 +230,8 @@ See [The break on a diff](/docs/configuration/#the-break-on-a-diff).
 
 ### Keeping the run history
 
-Mutato remembers each mutant's verdict between runs, which makes the next run
-faster. A CI runner starts empty, so cache the history directory between
-runs: see [the run history in CI](/docs/configuration/#in-ci).
+Mutato remembers each mutant's verdict between runs, which speeds up jobs that
+score the whole target with `--reuse`. A CI runner starts empty, so those jobs
+need to cache the history directory: see
+[the run history in CI](/docs/configuration/#in-ci). Pull request jobs don't
+need it.

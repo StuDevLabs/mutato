@@ -78,13 +78,16 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
     /// must pass before anything is scored against it. Null when the run goes on (under --baseline-only, to
     /// <see cref="ReportBaselineOnly"/>; for a suite the selection leaves nothing, <see cref="Suite.Skipped"/>);
     /// otherwise the exit code it ends with, after saying why.</summary>
-    public async Task<int?> CoverAsync(RunUi ui, Activity? run, AbortSignal abort)
+    /// <param name="mutants">The run's mutants, which a run of part of the target checks its second pass against.</param>
+    public async Task<int?> CoverAsync(RunUi ui, Activity? run, AbortSignal abort, IReadOnlyList<Mutant> mutants)
     {
         var plan = suite.Plan;
+        // --baseline-only asks about the suite, whatever part of the target it is given.
+        var scored = plan.ScopesMutants && !plan.BaselineOnly ? mutants.Select(m => m.Id).ToHashSet() : null;
         // A red baseline stays red on every host. Retrying it on another host would only hide a test
         // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
         if (await SuiteBaseline.RunAsync(suite.Pool, ui, suite.TestDir, plan.Recheck, run, attempt: 1,
-                history.RememberedRecheck, (plan.TestsProject, plan.Selection), abort.Token) is not { } baseline)
+                history.RememberedRecheck(scored), (plan.TestsProject, plan.Selection), scored, abort.Token) is not { } baseline)
         {
             if (!abort.Aborted)
             {
@@ -115,7 +118,8 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         // or not this run goes on to mutate anything.
         RecheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile,
             baseline.RememberedRecheck,
-            RecheckLeak.Read(baseline.Passed, baseline.Recheck, baseline.RecheckFile, baseline.CovFile));
+            RecheckLeak.Read(baseline.Passed, baseline.Recheck, baseline.RecheckFile, baseline.CovFile),
+            baseline.RecheckScope);
         RecheckLeak.Discard(baseline.RecheckFile);
         FirstTouchScan.ReportIdempotence(ui, RecheckView);
         Baseline = baseline;
@@ -300,7 +304,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
                 .ToList();
         bool? idempotent = baseline.Recheck is not { Unsupported: false } r
             ? null
-            : r.Failed == 0 && r.Passed >= baseline.Passed;
+            : r.Reproduced(baseline.Passed);
         return new BaselineDigest(
             suite.Name.Length > 0 ? suite.Name : Path.GetFileNameWithoutExtension(suite.Tests),
             baseline.Passed,
@@ -363,6 +367,8 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         history.Routed(Routes);
         RecheckUnanswered = ((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
                 q => q.Outcome != QuirkOutcome.Applied))
+            // No test reaches the run's mutants, so there was nothing to run twice.
+            && baseline.RecheckScope is not { Tests.Count: 0 }
             && !FirstTouch.Ran;
         if (RecheckUnanswered)
         {

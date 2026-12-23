@@ -198,7 +198,8 @@ internal static class HistoryReuse
     /// pass, no build fingerprint, or an answer taken from the history. A pass that was asked for and never answered
     /// restarts the build's clean streak, and so does a clean one whose first-touch mutants can't all be keyed, since
     /// the answer would then name too few.</summary>
-    public static RecheckObservation? ObserveRecheck(ulong? build, FirstTouchScan scan, bool unanswered,
+    /// <param name="mutants">The mutants the pass answers for, when it ran only the tests that reach them.</param>
+    public static RecheckObservation? ObserveRecheck(ulong? build, IReadOnlySet<int>? mutants, FirstTouchScan scan, bool unanswered,
         IReadOnlyDictionary<int, ulong> keys, string host, string setup)
     {
         if (build is not { } b)
@@ -226,7 +227,7 @@ internal static class HistoryReuse
                 firstTouch.Add(key);
             }
         }
-        return new RecheckObservation(b, VerdictEpoch.Engine, host, setup, a, firstTouch);
+        return new RecheckObservation(b, VerdictEpoch.Engine, host, setup, a, firstTouch, mutants);
     }
 
     /// <summary>What this run observed of each mutant, for the history (see <see cref="Save"/>). A reused verdict

@@ -99,6 +99,11 @@ public class RecheckLeakTests
         // More results the second time: not the suite the first pass ran.
         await Assert.That(RecheckLeak.Read(10, new RecheckResult(MutantsCovered: 6, Passed: 10, Failed: 1),
             RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNull();
+        // A pass over some of the tests is held to what those passed first, not to the whole suite.
+        await Assert.That(RecheckLeak.Read(10, new RecheckResult(MutantsCovered: 3, Passed: 2, Failed: 1, Expected: 3),
+            RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNotNull();
+        await Assert.That(RecheckLeak.Read(10, new RecheckResult(MutantsCovered: 3, Passed: 1, Failed: 1, Expected: 3),
+            RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNull();
         // Fewer tests ran the second time: the missing ones may be anywhere.
         await Assert.That(RecheckLeak.Read(12, Failed(1), RecheckFile($"{Time}.Fallback(False)\t"), cov)).IsNull();
         // A clean pass, or no list of failures (a worker that writes none).

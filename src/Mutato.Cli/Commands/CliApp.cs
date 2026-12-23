@@ -101,7 +101,7 @@ internal static class CliApp
         { Description = "per-mutant budget ceiling in seconds (default 10, at least 2)" };
         var recheck = new Option<bool>("--recheck")
         {
-            Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
+            Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. On a run scoped by --since, --files or --filter the default re-runs only the tests that reach its mutants; this flag re-runs them all. Costs one extra serial suite run, plus a cold run per rerouted mutant"
         };
         var noRecheck = new Option<bool>("--no-recheck")
         {
@@ -160,7 +160,7 @@ internal static class CliApp
         };
         var history = new Option<string?>("--history")
         {
-            Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every worktree of the clone; MUTATO_CACHE_DIR moves the cache)"
+            Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every clone and worktree of the repository; MUTATO_CACHE_DIR moves the cache)"
         };
         var noHistory = new Option<bool>("--no-history")
         { Description = "neither read nor write the run history" };
