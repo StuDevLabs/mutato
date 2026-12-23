@@ -1,25 +1,30 @@
 // What some mutations put on the mascot: a Santa hat, a crown, a rotor, shades, a space suit, a
-// party hat and blower, a jacket, and the marks of a regular potato. Each hangs under an empty the web viewer
-// (src/lib/mascot-hero/looks.ts) looks up by name, scales up from nothing about that empty, and
-// hides at rest:
+// party hat and blower, a jacket, a snowman's things, and the marks of a regular potato. Each hangs
+// under an empty the web viewer (src/lib/mascot-hero/looks.ts) looks up by name, scales up from
+// nothing about that empty, and hides at rest:
 //
 //   StalkPivot -> SantaMount -> SantaHat, SantaFluff (the drooped stalk eye is the hat's bobble)
 //              -> CrownMount -> Crown, CrownJewels
 //              -> RotorMount -> Rotor (spins about its own up axis), round the stalk
 //              -> PartyHatMount -> PartyHat, PartyHatFrill, PartyHatPom, PartyHatSpots
+//              -> TopHatMount -> TopHat, TopHatBand, TopHatSeam
 //              -> BubbleMount -> Bubble, BubbleRing: the space suit's second helmet,
 //                 round the stalk eye. Not under StalkTip, which squashes as the eye blinks
 //   Mascot     -> ShadesMount -> Shades, ShadesLens, ShadesGlint
 //              -> SpaceMount -> Helmet, HelmetRim, Visor, Backpack, Antenna, Beacon
 //              -> BlowerMount -> BlowerPipe, BlowerPaperA, BlowerPaperB
 //              -> JacketMount -> Jacket, JacketLapels, JacketSeams, JacketZips, JacketStuds
+//              -> CarrotMount -> Carrot, CarrotSeam
+//              -> ScarfMount -> Scarf, ScarfFringe, ScarfSeam
+//              -> SnowMount -> SnowBall, SnowButtons: at the snowball's foot
+//              -> TwigMount0, TwigMount1 -> Twig<i>, TwigSeam<i>
 //   LeafPivot2, LeafPivot3 -> Sleeve2, Sleeve3 -> SleeveArm<i>, SleeveZip<i>
 //   Body       -> SpudMarks
 
 import bpy from 'bpy';
 import { Vector } from 'mathutils';
 import { BODY_CENTER, SPROUTS, empty, faceAt, parentKeep, skinAt } from './mascot.js';
-import { COLORS, addOutline, bezier, boxesData, ellipsoid, meshObject, ringData, rng, sample, sphereData, svg, toonMaterial, tubeData } from './potato.js';
+import { COLORS, addOutline, bezier, boxesData, ellipsoid, latheData, lumpField, meshObject, ringData, rng, sample, sphereData, svg, toonMaterial, tubeData } from './potato.js';
 
 export function buildProps({ roles, collection }, { outline = true } = {}) {
   const col = bpy.data.collections.get(collection);
@@ -533,6 +538,165 @@ export function buildProps({ roles, collection }, { outline = true } = {}) {
       const zip = tubeData(sample((t) => bezier(...pts, 0.7 + 0.05 * t), 4), () => 0.117, 16);
       add(meshObject(`SleeveZip${i}`, zip.verts, zip.faces, mMetal, col), sleeve);
     }
+  }
+
+  // ---- snowman: the potato is its head, shrunk by the viewer, on a snowball under it. So all of this
+  // is built that much too big, and the snowball reaches far below the ground.
+  {
+    const mSnow = toonMaterial('Snow', COLORS.snow, { shadow: 0.88 });
+    const mCarrot = toonMaterial('Carrot', COLORS.carrot);
+    const mTwig = toonMaterial('Twig', COLORS.twig);
+    const mCoal = toonMaterial('Ink', COLORS.ink, { shadow: 1 });
+
+    // The snowball, hand rolled, so not quite round.
+    const lumps = lumpField(11, 26, 0.03);
+    const MIDDLE = [BODY_CENTER[0], 0.03, -0.78];
+    const RADII = [1.2, 1.05, 0.94];
+    const onBall = (d, lift = 0) => {
+      const k = 1 + lumps(d);
+      return d.map((v, i) => MIDDLE[i] + v * (RADII[i] * k + lift));
+    };
+    const inBall = (p) => {
+      const v = p.map((x, i) => (x - MIDDLE[i]) / RADII[i]);
+      const r = Math.hypot(...v);
+      return r < 1 + lumps(v.map((x) => x / r));
+    };
+    // The ink line where a part sinks into another: its own outline is hidden inside there.
+    // `path(a, t)` is a line on the part's surface at angle `a`, from buried (t = 0) to clear (1).
+    const seam = (path, buried, segs = 24) =>
+      sample((s) => {
+        const a = 2 * Math.PI * s;
+        const STEPS = 40;
+        let k = STEPS;
+        while (k > 0 && !buried(path(a, k / STEPS))) k--;
+        let lo = k / STEPS;
+        let hi = Math.min(1, (k + 1) / STEPS);
+        for (let i = 0; i < 20; i++) {
+          const mid = (lo + hi) / 2;
+          if (buried(path(a, mid))) lo = mid;
+          else hi = mid;
+        }
+        return path(a, hi);
+      }, segs + 1);
+    const addSeam = (name, loop, r, parent) => {
+      const { verts, faces } = tubeData(loop, () => r, 6);
+      add(meshObject(name, verts, faces, mCoal, col), parent, { line: false });
+    };
+    /** Two directions square to `d`, to go round it by. */
+    const round = (d) => {
+      const u = Vector([0, 0, 1]).cross(d).normalized();
+      const v = d.cross(u);
+      return (a) => u.mul(Math.cos(a)).add(v.mul(Math.sin(a)));
+    };
+    /** The way out of the ball's middle, `a` round from straight ahead and `up` from level. */
+    const toward = (a, up) => [Math.sin(a) * Math.cos(up), -Math.cos(a) * Math.cos(up), Math.sin(up)];
+    const m = mount('SnowMount', [MIDDLE[0], MIDDLE[1], MIDDLE[2] - RADII[2]], 'Mascot');
+    const ball = sphereData(24, 48, (d) => onBall(d));
+    add(meshObject('SnowBall', ball.verts, ball.faces, mSnow, col), m);
+    const coal = joined([0.42, 0.08, -0.26].map((up, i) => disc(onBall(toward(-0.04 + 0.05 * (i % 2), up)), toward(0, up), 0.09, 0.085, 0.05, [6, 9])));
+    add(meshObject('SnowButtons', coal.verts, coal.faces, mCoal, col), m, { line: false });
+
+    // Twigs for arms, each with two fingers off its end.
+    for (const [i, side] of [-1, 1].entries()) {
+      const root = onBall(toward(side * 1.45, 0.42), -0.22);
+      const to = (x, y, z) => [root[0] + side * x, root[1] + y, root[2] + z];
+      const twig = (points, r) => tubeData(points, (t) => r * (1 - 0.45 * t), 8);
+      const arm = joined([
+        twig([root, to(0.3, -0.06, 0.13), to(0.52, -0.1, 0.34), to(0.86, -0.14, 0.52)], 0.05),
+        twig([to(0.52, -0.1, 0.34), to(0.56, -0.12, 0.52), to(0.54, -0.14, 0.68)], 0.036),
+        twig([to(0.64, -0.11, 0.4), to(0.8, -0.13, 0.4), to(0.95, -0.14, 0.32)], 0.034),
+      ]);
+      const along = Vector([side * 0.3, -0.06, 0.13]);
+      const about = round(along.normalized());
+      const loop = seam((a, t) => Vector(root).add(along.mul(t)).add(about(a).mul(0.05 * (1 - 0.15 * t))).toArray(), inBall, 16);
+      // It waves about where it leaves the snow.
+      const shoulder = [0, 1, 2].map((k) => loop.slice(1).reduce((sum, p) => sum + p[k], 0) / (loop.length - 1));
+      const m = mount(`TwigMount${i}`, shoulder, 'Mascot');
+      add(meshObject(`Twig${i}`, arm.verts, arm.faces, mTwig, col), m);
+      addSeam(`TwigSeam${i}`, loop, 0.024, m);
+    }
+
+    // The scarf: a roll of wool where the head sits on the ball, and an end hanging down the front.
+    const NECK = [BODY_CENTER[0] - 0.02, 0.02, 0.05];
+    const scarf = mount('ScarfMount', NECK, 'Mascot');
+    const thick = (a) => 0.15 + 0.012 * Math.sin(5 * a);
+    const roll = ringData(0.6, 0.55, thick, { segs: 48, sides: 10 });
+    // Round the roll's underside, from its bottom to its outer edge.
+    const under = (a, t) => {
+      const b = ((t - 1) * Math.PI) / 2;
+      const out = thick(a) * Math.cos(b);
+      return [NECK[0] + (0.6 + out) * Math.cos(a), NECK[1] + (0.55 + out) * Math.sin(a), NECK[2] + thick(a) * Math.sin(b)];
+    };
+    addSeam('ScarfSeam', seam(under, inBall, 48), 0.022, scarf);
+    const HANG = 0.62;
+    /** A point on the hanging end: `t` down it, `w` across it (-1 to 1), `lift` off the ball. */
+    const hang = (t, w, lift) => onBall(toward(HANG + 0.1 * t + w * (0.13 + 0.03 * t), 0.86 - 0.78 * t), lift);
+    const ACROSS = 6;
+    const DOWN = 12;
+    const end = { verts: [], faces: [] };
+    const W = 2 * (ACROSS + 1);
+    for (let r = 0; r <= DOWN; r++) {
+      const bulge = (c) => 0.052 + 0.045 * (1 - (2 * (c / ACROSS) - 1) ** 2);
+      for (let c = 0; c <= ACROSS; c++) end.verts.push(hang(r / DOWN, (2 * c) / ACROSS - 1, bulge(c)));
+      // Clear of the snow by its outline's width, or the snow would hide the outline beside it.
+      for (let c = ACROSS; c >= 0; c--) end.verts.push(hang(r / DOWN, (2 * c) / ACROSS - 1, 0.032));
+    }
+    for (let r = 0; r < DOWN; r++)
+      for (let k = 0; k < W; k++) {
+        const n = (k + 1) % W;
+        end.faces.push([r * W + k, (r + 1) * W + k, (r + 1) * W + n, r * W + n]);
+      }
+    end.faces.push(Array.from({ length: W }, (_, k) => k), Array.from({ length: W }, (_, k) => (DOWN + 1) * W - 1 - k));
+    const wool = joined([{ verts: roll.verts.map((v) => v.map((x, i) => x + NECK[i])), faces: roll.faces }, end]);
+    add(meshObject('Scarf', wool.verts, wool.faces, mRed, col), scarf);
+    // Stripes across the end, and its fringe.
+    const across = (t, r) => tubeData(sample((w) => hang(t, 2 * w - 1, 0.055 + 0.045 * (1 - (2 * w - 1) ** 2)), 9), () => r, 8);
+    const fringe = [-0.8, -0.4, 0, 0.4, 0.8].map((w) => tubeData([hang(0.98, w, 0.045), hang(1.06, w, 0.05), hang(1.15, w * 1.06, 0.045)], () => 0.03, 6));
+    const trim = joined([across(0.66, 0.026), across(0.8, 0.026), ...fringe]);
+    add(meshObject('ScarfFringe', trim.verts, trim.faces, mGold, col), scarf);
+
+    // The carrot, between the eye and the smile, pointing off to one side so it shows from the front.
+    const nose = faceAt(126, 152, -0.03);
+    const BURIED = 0.14;
+    const point = Vector([0.62, -0.78, -0.05]).normalized();
+    /** Its middle line and its thickness, `t` from the end inside the head to the tip. */
+    const axis = (t) => Vector(nose).add(point.mul((0.44 + BURIED) * t - BURIED));
+    const girth = (t) => {
+      const out = Math.min(1, Math.max(0, ((0.44 + BURIED) * t - BURIED) / 0.44));
+      return 0.088 * (1 - out) ** 0.75 * (1 + 0.05 * Math.sin(out * 26)) + 0.01;
+    };
+    const carrot = tubeData(
+      sample((t) => axis(t).toArray(), 24),
+      girth,
+      20,
+    );
+    const face = mount('CarrotMount', nose, 'Mascot');
+    add(meshObject('Carrot', carrot.verts, carrot.faces, mCarrot, col), face);
+    // It sits half on the snow and half on the big eye.
+    const eye = at('EyeMount');
+    const inFace = (p) => {
+      const d = p.map((v, i) => v - BODY_CENTER[i]);
+      const r = Math.hypot(...d);
+      return r < Math.hypot(...skinAt(d.map((v) => v / r))) || Math.hypot(...p.map((v, i) => v - eye[i])) < 0.42;
+    };
+    const about = round(point);
+    addSeam('CarrotSeam', seam((a, t) => axis(t).add(about(a).mul(girth(t))).toArray(), inFace, 32), 0.034, face);
+
+    // The top hat: the stalk comes up through it, so its eye looks out over the top.
+    const hat = mount('TopHatMount', [0.05, 0.02, 1.46], 'StalkPivot');
+    hat.rotation_euler = [0.04, 0.07, 0];
+    bpy.context.view_layer.update();
+    const worn = (name, { verts, faces }, mat, options) => {
+      const ob = meshObject(name, verts, faces, mat, col);
+      ob.matrix_world = hat.matrix_world.copy();
+      return add(ob, hat, options);
+    };
+    const BRIM = -0.08;
+    worn('TopHat', latheData([[0.0, BRIM], [0.5, BRIM], [0.56, BRIM + 0.02], [0.58, 0], [0.56, 0.065], [0.5, 0.075], [0.4, 0.08], [0.375, 0.1], [0.37, 0.3], [0.395, 0.48], [0.39, 0.51], [0.36, 0.525], [0.0, 0.53]]), mLeather);
+    worn('TopHatBand', latheData([[0.37, 0.09], [0.395, 0.095], [0.395, 0.2], [0.37, 0.205]]), mRed);
+    // The ink line under the brim runs along its edge, not where it meets the head: the hat sways.
+    const edge = ringData(0.54, 0.54, () => 0.03, { segs: 48, sides: 6 });
+    worn('TopHatSeam', { verts: edge.verts.map(([x, y, z]) => [x, y, z + BRIM]), faces: edge.faces }, mCoal, { line: false });
   }
 
   // ---- a regular potato: the marks on its skin. They hang under the body itself, which the

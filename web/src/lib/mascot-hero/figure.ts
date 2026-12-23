@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { HOME_CAMERA } from './camera';
 import { createLooks, type Looks } from './looks';
-import { ease, INK, loadMascot, outlineMaterial, type Mascot } from './toon';
+import { ease, INK, SNOW, loadMascot, outlineMaterial, type Mascot } from './toon';
 
 export interface Figure {
   canvas: HTMLCanvasElement;
@@ -125,12 +125,13 @@ export async function createFigure(host: HTMLElement): Promise<Figure> {
   });
   const potato = skins[0]?.color.clone() ?? new THREE.Color();
   const russet = new THREE.Color(0xc18c50);
+  const snow = new THREE.Color(SNOW);
   const lime = new THREE.Color(0x9dff4a);
   const ink = new THREE.Color(INK);
   const neon = new THREE.Color(0x5dff2a);
-  const colourSkin = (t: number, plain: number) => {
+  const colourSkin = (t: number, plain: number, frozen: number) => {
     for (const skin of skins) {
-      skin.color.lerpColors(potato, russet, plain).lerp(lime, t);
+      skin.color.lerpColors(potato, russet, plain).lerp(snow, frozen).lerp(lime, t);
       skin.emissive.copy(neon);
       skin.emissiveIntensity = 0.55 * t;
     }

@@ -27,6 +27,9 @@ export const COLORS = {
   lens: '#2d3654',
   metal: '#aab6c6',
   glass: '#9fd8ff',
+  snow: '#f3f8ff',
+  carrot: '#ff8a2a',
+  twig: '#7d5532',
 };
 
 export const svg = (x, y, depth = 0) => [(x - 120) / 100, depth, (200 - y) / 100];
@@ -216,6 +219,20 @@ export function ringData(rx, ry, radius, { segs = 64, sides = 12 } = {}) {
   const idx = (i, s) => (i % segs) * sides + (s % sides);
   for (let i = 0; i < segs; i++)
     for (let s = 0; s < sides; s++) faces.push([idx(i, s), idx(i + 1, s), idx(i + 1, s + 1), idx(i, s + 1)]);
+  return { verts, faces };
+}
+
+// A surface of revolution round Z: `profile` is its [radius, height] points, from the bottom up.
+export function latheData(profile, segs = 48) {
+  const verts = profile.flatMap(([r, z]) =>
+    Array.from({ length: segs }, (_, s) => [r * Math.cos((2 * Math.PI * s) / segs), r * Math.sin((2 * Math.PI * s) / segs), z]),
+  );
+  const faces = [];
+  for (let i = 0; i + 1 < profile.length; i++)
+    for (let s = 0; s < segs; s++) {
+      const n = (s + 1) % segs;
+      faces.push([i * segs + s, i * segs + n, (i + 1) * segs + n, (i + 1) * segs + s]);
+    }
   return { verts, faces };
 }
 

@@ -20,6 +20,16 @@ test('the party comes first from New Year’s Eve to 7 January', () => {
   assert.ok(!looks(2027, 0, 8).includes('newYear'));
 });
 
+test('the snowman stays all winter, and comes first once the holidays are over', () => {
+  assert.ok(!looks(2026, 10, 30, 23, 59).includes('snowman'));
+  assert.ok(looks(2026, 11, 1).includes('snowman'));
+  assert.ok(looks(2027, 0, 1).includes('snowman'));
+  assert.equal(looks(2027, 0, 8)[0], 'snowman');
+  // In a leap year too.
+  assert.equal(looks(2028, 1, 29, 23, 59)[0], 'snowman');
+  assert.ok(!looks(2027, 2, 1).includes('snowman'));
+});
+
 test('every other mutation plays all year', () => {
   assert.equal(inSeason(new Date(2026, 6, 1)).length, MUTATIONS.filter((m) => !m.season).length);
 });
@@ -33,7 +43,7 @@ const seeded = (n) => {
     return seed / 2147483647;
   };
 };
-const days = { summer: new Date(2026, 6, 1), December: new Date(2026, 11, 20), 'New Year’s Eve': new Date(2026, 11, 31), January: new Date(2027, 0, 3) };
+const days = { summer: new Date(2026, 6, 1), December: new Date(2026, 11, 20), 'New Year’s Eve': new Date(2026, 11, 31), January: new Date(2027, 0, 3), February: new Date(2027, 1, 1) };
 
 for (const [name, date] of Object.entries(days))
   test(`the shuffle keeps things varied, lap after lap (${name})`, () => {
