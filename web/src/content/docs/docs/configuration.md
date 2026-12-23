@@ -605,7 +605,7 @@ Linux (or `$XDG_CACHE_HOME/mutato`), `~/Library/Caches/mutato` on macOS,
 `%LOCALAPPDATA%\mutato` on Windows. Set `MUTATO_CACHE_DIR` to move it. There
 is one file per project per clone, and every worktree of the clone shares it,
 so a new `git worktree` starts with what the others learned. It's protobuf,
-about 30 bytes a mutant, and it isn't meant to be committed: it changes every
+about 45 bytes a mutant, and it isn't meant to be committed: it changes every
 run.
 
 **What survives an edit.** Mutants are matched by their file, member, operator

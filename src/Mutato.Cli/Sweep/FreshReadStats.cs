@@ -61,10 +61,6 @@ internal struct FreshReadStats
         /// <summary>Kills not read a second time: the same test killed them last run.</summary>
         public int Trusted;
 
-        /// <summary>Survivors whose new and changed covering tests alone didn't decide them, so all of them ran.
-        /// </summary>
-        public int Widened;
-
         public readonly HistoryReads Plus(in HistoryReads o) => new()
         {
             Survivors = Survivors + o.Survivors,
@@ -73,7 +69,6 @@ internal struct FreshReadStats
             KillsOverturned = KillsOverturned + o.KillsOverturned,
             KillsToCold = KillsToCold + o.KillsToCold,
             Trusted = Trusted + o.Trusted,
-            Widened = Widened + o.Widened,
         };
 
         public readonly IEnumerable<string> Notes()

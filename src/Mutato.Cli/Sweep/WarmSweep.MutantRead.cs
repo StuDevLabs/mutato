@@ -172,7 +172,6 @@ internal sealed partial class WarmSweep
                 res?.Passed ?? 0, res?.Failed ?? 0);
             if (!aborting)
             {
-                Interlocked.Increment(ref sweep.Reads.History.Widened);
                 return AfterRead.RunAllTests;
             }
 
