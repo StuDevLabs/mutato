@@ -2023,6 +2023,8 @@ internal sealed class TestCodeFingerprint
 
     internal sealed class Module
     {
+        private static readonly Regex FileScoped = new(">F[0-9A-F]{64}__", RegexOptions.CultureInvariant);
+
         public readonly PEReader Pe;
         public readonly MetadataReader Md;
         public readonly string Name;
@@ -2030,15 +2032,26 @@ internal sealed class TestCodeFingerprint
         public readonly Dictionary<string, TypeDefinitionHandle> Types = new(StringComparer.Ordinal);
         public readonly Names Decoder;
 
+        /// <summary>The names several file-scoped types share once the hash of their path is blanked (two files of one
+        /// name in different directories). These keep the hash: another checkout then reuses nothing that reaches them,
+        /// where one name for all would hide a test moving from one to another.</summary>
+        private readonly HashSet<string> sharedNames = new(StringComparer.Ordinal);
+
         public Module(TestCodeFingerprint owner, string path)
         {
             FilePath = path;
             Pe = new PEReader(new MemoryStream(File.ReadAllBytes(path)));
             Md = Pe.GetMetadataReader();
             Name = Md.GetString(Md.GetAssemblyDefinition().Name);
+            var fileScoped = new HashSet<string>(StringComparer.Ordinal);
             foreach (var h in Md.TypeDefinitions)
             {
-                Types.TryAdd(RawTypeName(h), h);
+                var raw = RawTypeName(h);
+                Types.TryAdd(raw, h);
+                if (FileScoped.IsMatch(raw) && Normalize(raw) is var blanked && !fileScoped.Add(blanked))
+                {
+                    sharedNames.Add(blanked);
+                }
             }
             Decoder = new Names(owner, this);
         }
@@ -2056,7 +2069,12 @@ internal sealed class TestCodeFingerprint
             return ns.Length > 0 ? ns + "." + name : name;
         }
 
-        public string TypeName(TypeDefinitionHandle h) => Normalize(RawTypeName(h));
+        public string TypeName(TypeDefinitionHandle h)
+        {
+            var raw = RawTypeName(h);
+            var blanked = Normalize(raw);
+            return sharedNames.Contains(blanked) ? raw : blanked;
+        }
 
         public (string Assembly, string FullName) RefName(TypeReferenceHandle h)
         {

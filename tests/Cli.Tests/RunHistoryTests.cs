@@ -455,11 +455,13 @@ public class RunHistoryTests
             }
 
             var first = PathIn("one", "https://example.com/Acme/Widgets.git");
-            await Assert.That(PathIn("runner-7/work", "git@example.com:acme/widgets.git")).IsEqualTo(first);
+            await Assert.That(PathIn("runner-7/work", "git@example.com:Acme/Widgets.git")).IsEqualTo(first);
             await Assert.That(PathIn("three", "https://x-access-token:s3cret@example.com/Acme/Widgets")).IsEqualTo(
                 first);
-            await Assert.That(first).Contains(Path.DirectorySeparatorChar + "widgets-");
+            await Assert.That(first).Contains(Path.DirectorySeparatorChar + "Widgets-");
             await Assert.That(PathIn("fork", "https://example.com/someone/Widgets.git")).IsNotEqualTo(first);
+            // Some hosts tell repositories apart by case.
+            await Assert.That(PathIn("cased", "https://example.com/acme/widgets.git")).IsNotEqualTo(first);
             await Assert.That(PathIn("bare-a", null)).IsNotEqualTo(PathIn("bare-b", null));
             // The lock of a detached run is still each clone's own.
             await Assert.That(HistoryStore.CloneKey(Path.Combine(dir, "one")))
@@ -473,8 +475,8 @@ public class RunHistoryTests
     }
 
     [Test]
-    [Arguments("https://example.com/Acme/Widgets.git", "example.com/acme/widgets")]
-    [Arguments("https://user:token@example.com/Acme/Widgets/", "example.com/acme/widgets")]
+    [Arguments("https://Example.com/Acme/Widgets.git", "example.com/Acme/Widgets")]
+    [Arguments("https://user:token@example.com/Acme/Widgets/", "example.com/Acme/Widgets")]
     [Arguments("ssh://git@example.com:22/acme/widgets.git", "example.com/acme/widgets")]
     [Arguments("git@example.com:acme/widgets.git", "example.com/acme/widgets")]
     [Arguments("example.com:acme/widgets", "example.com/acme/widgets")]

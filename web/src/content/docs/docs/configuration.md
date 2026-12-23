@@ -657,7 +657,8 @@ learned. Any CI cache works the same way: restore the directory, run with
 
 We suggest one full run a week. It re-runs every mutant, so whatever `--reuse`
 can't see is out of date for a week at most. Nothing enforces it. Use the same
-restore and save steps on a second schedule, without `--reuse`:
+restore and save steps on a second schedule, with `--no-reuse`, which also
+overrides a `reuse` in the config:
 
 ```yaml
 on:
@@ -666,7 +667,7 @@ on:
 
 # ... the same restore and save steps as above, with:
       - name: Mutation test (full refresh)
-        run: mutato --plain
+        run: mutato --no-reuse --plain
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 ```

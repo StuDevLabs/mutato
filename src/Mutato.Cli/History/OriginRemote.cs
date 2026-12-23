@@ -71,9 +71,10 @@ internal static class OriginRemote
         return Path.IsPathFullyQualified(url) ? Local(url) : null;
     }
 
-    // Hosts read owner and repository names without case, and a person types them either way.
+    // The path keeps its case: some hosts tell repositories apart by it, and one spelled two ways only keeps two
+    // histories.
     private static string? Hosted(string host, string path) =>
-        WithoutGit(path) is { Length: > 0 } repo ? $"{host}/{repo}".ToLowerInvariant() : null;
+        WithoutGit(path) is { Length: > 0 } repo ? $"{host.ToLowerInvariant()}/{repo}" : null;
 
     private static string Local(string path) => PathCanon.Full(path).Replace('\\', '/').TrimEnd('/');
 

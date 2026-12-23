@@ -696,7 +696,8 @@ internal sealed class RunHistory
         + (runtime.Length == 0 ? "" : $";runtime={runtime}")
         + (platform.Length == 0 ? "" : $";platform={platform}");
 
-    /// <summary>The operating system and processor this run's tests run on, such as <c>linux-x64</c>.</summary>
+    /// <summary>The operating system and processor mutato runs on, such as <c>linux-x64</c>. Its workers share them,
+    /// unless PATH finds a <c>dotnet</c> built for another processor.</summary>
     public static string Platform
     {
         get;

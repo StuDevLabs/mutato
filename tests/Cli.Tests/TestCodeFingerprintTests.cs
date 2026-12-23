@@ -104,7 +104,7 @@ public class TestCodeFingerprintTests
         }
         """;
 
-    private static string Build(string dir, string name, string source)
+    private static string Build(string dir, string name, string source, params (string Path, string Text)[] more)
     {
         var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
@@ -113,7 +113,8 @@ public class TestCodeFingerprintTests
         var path = Path.Combine(dir, name + ".dll");
         var compilation = CSharpCompilation.Create(name,
             [CSharpSyntaxTree.ParseText(Framework, path: Path.Combine(dir, "Framework.cs")),
-                CSharpSyntaxTree.ParseText(source, path: Path.Combine(dir, "src", "Suite.cs"))], refs, opts);
+                CSharpSyntaxTree.ParseText(source, path: Path.Combine(dir, "src", "Suite.cs")),
+                .. more.Select(f => CSharpSyntaxTree.ParseText(f.Text, path: f.Path))], refs, opts);
         var result = compilation.Emit(path);
         if (!result.Success)
         {
@@ -185,6 +186,41 @@ public class TestCodeFingerprintTests
 
         await Assert.That(Of(suite)).IsEqualTo(Of(suite));
         await Assert.That(Of(suite)).IsNotEqualTo(Of(suite.Replace("Four => 4", "Four => 5")));
+    }
+
+    /// <summary>File-scoped types of one name in files of one name are told apart: a helper that moves from one to the
+    /// other uses a different field.</summary>
+    [Test]
+    public async Task File_scoped_types_that_share_a_name_are_told_apart()
+    {
+        const string local = "file static class Local { public static int Value; }\n";
+        const string a = "public static class A { public static int Next() => ++Local.Value; }\n";
+        const string b = "public static class B { public static int Next() => ++Local.Value; }\n";
+        var suite = Suite + "\npublic class PairTests { [Fact] public void Pair() => Check.Equal(A.Next() + B.Next(), 2); }";
+
+        string Of(string left, string right)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(dir, ".git"));
+            try
+            {
+                // One directory for both versions' sources, so that only the move can change the hash.
+                var dll = Build(
+                    dir,
+                    "Suite.Tests",
+                    suite,
+                    ("/src/left/Helpers.cs", left),
+                    ("/src/right/Helpers.cs", right));
+                return TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!.Of("PairTests.Pair");
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        await Assert.That(Of(local + a, local + b)).IsEqualTo(Of(local + a, local + b));
+        await Assert.That(Of(local + a + b, local)).IsNotEqualTo(Of(local + a, local + b));
     }
 
     [Test]
