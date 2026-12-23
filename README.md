@@ -319,8 +319,8 @@ leaves out their `commandLineOptions` (such as `report-trx`) and names them at s
 ### Run history
 
 Mutato stores per-mutant verdicts and killing tests in your user cache (`~/.cache/mutato`,
-`~/Library/Caches/mutato`, or `%LOCALAPPDATA%\mutato`), shared across worktrees of a clone so it
-never needs committing:
+`~/Library/Caches/mutato`, or `%LOCALAPPDATA%\mutato`), shared by every clone and worktree of a
+repository so it never needs committing:
 
 - **Faster reruns:** The next run tries each mutant's previous killer first (every kill is still
   re-observed in the current run). Pass `--no-history` to skip history for a single run.
@@ -331,31 +331,31 @@ never needs committing:
   when neither the code nor its covering tests changed — pointing straight at a flaky test or
   leftover worker state.
 
-In CI, preserve the history between runs by pointing `MUTATO_CACHE_DIR` at a cached directory. On
-GitHub Actions:
+In CI, pull request jobs don't need the history: `--since` already limits them to the changed lines. A
+scheduled job that scores the whole target can keep it, by pointing `MUTATO_CACHE_DIR` at a cached
+directory and passing `--reuse`. On GitHub Actions:
 
 ```yaml
 - uses: actions/cache/restore@v4
   with:
-    path: ${{ runner.temp }}/mutato-cache
-    key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
-    restore-keys: |
-      mutato-history-${{ runner.os }}-${{ github.ref_name }}-
-      mutato-history-${{ runner.os }}-
+    path: ${{ runner.temp }}/mutato-cache/history
+    key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
+    restore-keys: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-
 
-- run: mutato --since origin/main --plain
+- run: mutato --reuse --plain
   env:
     MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 
 - if: always()
   uses: actions/cache/save@v4
   with:
-    path: ${{ runner.temp }}/mutato-cache
-    key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+    path: ${{ runner.temp }}/mutato-cache/history
+    key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
 ```
 
-Each run saves under a unique key (GitHub caches are immutable) and the next restores the newest
-cache from its own branch, falling back to the default branch. See
+Each run saves under a unique key (GitHub caches are immutable) and the next restores the newest.
+Name the project and any matrix value in the key, so jobs don't restore each other's history. We
+suggest a weekly run with `--no-reuse`, which re-runs every mutant. See
 [mutato.dev/docs/configuration#run-history](https://mutato.dev/docs/configuration#run-history).
 
 ### GitHub Actions job summary

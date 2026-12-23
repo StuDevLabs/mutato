@@ -153,7 +153,7 @@ internal sealed class TestCodeFingerprint
                 {
                     continue;
                 }
-                sb.Append("; ").Append(Normalize(m.Md.GetString(f.Name))).Append(' ')
+                sb.Append("; ").Append(m.Written(m.Md.GetString(f.Name))).Append(' ')
                     .Append(((int)f.Attributes).ToString("x")).Append(' ').Append(f.DecodeSignature(m.Decoder, null));
                 if (constant)
                 {
@@ -1093,7 +1093,7 @@ internal sealed class TestCodeFingerprint
         PrimitiveTypeCode? found = null;
         foreach (var m in modules.Values)
         {
-            if (m.Types.TryGetValue(name, out var h) && ValueField(m.Md, h) is { } code)
+            if (m.ByAnyName(name) is { } h && ValueField(m.Md, h) is { } code)
             {
                 found = code;
                 break;
@@ -1452,15 +1452,13 @@ internal sealed class TestCodeFingerprint
             var afterSource = false;
             foreach (var arg in value.FixedArguments)
             {
-                afterSource = AppendArgument(sb, arg, afterSource);
+                afterSource = AppendArgument(m, sb, arg, afterSource);
             }
             foreach (var arg in value.NamedArguments)
             {
                 sb.Append(arg.Name).Append('=');
-                afterSource = AppendArgument(
-                    sb,
-                    new CustomAttributeTypedArgument<string>(arg.Type, arg.Value),
-                    afterSource);
+                // Written out in the source, so never a line number the compiler filled in.
+                AppendArgument(m, sb, new CustomAttributeTypedArgument<string>(arg.Type, arg.Value), false);
             }
             return sb.ToString();
         }
@@ -1477,11 +1475,11 @@ internal sealed class TestCodeFingerprint
 
     /// <summary>Appends one argument; returns whether it was a source path, so a caller-info line number after it is
     /// left out (an edit above a test moves it, and it decides nothing).</summary>
-    private bool AppendArgument(StringBuilder sb, CustomAttributeTypedArgument<string> arg, bool afterSource)
+    private bool AppendArgument(Module m, StringBuilder sb, CustomAttributeTypedArgument<string> arg, bool afterSource)
     {
-        sb.Append(arg.Type).Append(':');
+        sb.Append(m.Written(arg.Type)).Append(':');
         var sourcePath = false;
-        if (afterSource && arg.Value is int)
+        if (afterSource && arg is { Type: "Int32", Value: int })
         {
             sb.Append("line;");
             return false;
@@ -1492,12 +1490,12 @@ internal sealed class TestCodeFingerprint
                 sb.Append('[');
                 foreach (var item in items)
                 {
-                    AppendArgument(sb, item, false);
+                    AppendArgument(m, sb, item, false);
                 }
                 sb.Append(']');
                 break;
             case string s when arg.Type == "System.Type":
-                sb.Append(Normalize(s));
+                sb.Append(m.Written(s));
                 break;
             case string s:
                 s = Literal(s, out sourcePath);
@@ -1766,7 +1764,7 @@ internal sealed class TestCodeFingerprint
                             }
                         }
                     }
-                    return parent + "::" + Normalize(name) + " " + mr.DecodeFieldSignature(m.Decoder, null);
+                    return parent + "::" + m.Written(name) + " " + mr.DecodeFieldSignature(m.Decoder, null);
                 }
 
                 var sig = mr.DecodeMethodSignature(m.Decoder, null);
@@ -1801,7 +1799,7 @@ internal sealed class TestCodeFingerprint
                 {
                     next.AddRange(virtualsByName.GetValueOrDefault(name) ?? []);
                 }
-                return parent + "::" + Normalize(name) + Signature(sig);
+                return parent + "::" + m.Written(name) + Signature(sig);
             }
             case HandleKind.MethodSpecification:
             {
@@ -1816,7 +1814,7 @@ internal sealed class TestCodeFingerprint
                 var f = md.GetFieldDefinition((FieldDefinitionHandle)h);
                 m.Decoder.Seen?.Add(new TypeRef(m, f.GetDeclaringType()));
                 StaticInitOf(m, f, next);
-                return m.TypeName(f.GetDeclaringType()) + "::" + Normalize(md.GetString(f.Name)) + " "
+                return m.TypeName(f.GetDeclaringType()) + "::" + m.Written(md.GetString(f.Name)) + " "
                     + f.DecodeSignature(m.Decoder, null);
             }
             case HandleKind.StandaloneSignature:
@@ -2004,7 +2002,7 @@ internal sealed class TestCodeFingerprint
     /// (<c>&lt;M&gt;d__12</c>, the <c>5</c> of <c>&lt;M&gt;b__5_0</c>) and F#'s line (<c>clo@123-4</c>); they are blanked.
     /// A lambda's own ordinal within its method (the <c>0</c>) stays, so swapping two lambdas' bodies moves the hash.
     /// </summary>
-    internal static string Normalize(string name) =>
+    private static string Normalize(string name) =>
         name.Contains('<') || name.Contains('@') ? Ordinals.Replace(name, "#") : name;
 
     internal readonly record struct MethodRef(Module Module, MethodDefinitionHandle Handle)
@@ -2021,6 +2019,11 @@ internal sealed class TestCodeFingerprint
 
     internal sealed class Module
     {
+        /// <summary>A <c>file</c>-scoped type's name as the compiler writes it, <c>&lt;File&gt;F0123…__Type</c>: the number is
+        /// a hash of the source file's full path, which differs in every checkout.</summary>
+        private static readonly Regex FileScoped = new("(<[^>]*>F)([0-9A-F]{64})(__[^+.,`&*\\[\\]]*)",
+            RegexOptions.CultureInvariant);
+
         public readonly PEReader Pe;
         public readonly MetadataReader Md;
         public readonly string Name;
@@ -2028,15 +2031,34 @@ internal sealed class TestCodeFingerprint
         public readonly Dictionary<string, TypeDefinitionHandle> Types = new(StringComparer.Ordinal);
         public readonly Names Decoder;
 
+        /// <summary>The file-scoped types here that only the hash of their path tells apart, by file and type name (two
+        /// files of one name in different directories). They keep it: another checkout then reuses nothing that reaches
+        /// them, where one name for both would hide a test moving from one to the other. Without their namespaces, since not
+        /// every name that holds one is sure to have it: two that only the namespace tells apart keep theirs too.</summary>
+        private readonly HashSet<string> ambiguous = new(StringComparer.Ordinal);
+
+        private readonly Dictionary<string, TypeDefinitionHandle> byWrittenName = new(StringComparer.Ordinal);
+
         public Module(TestCodeFingerprint owner, string path)
         {
             FilePath = path;
             Pe = new PEReader(new MemoryStream(File.ReadAllBytes(path)));
             Md = Pe.GetMetadataReader();
             Name = Md.GetString(Md.GetAssemblyDefinition().Name);
+            var hashes = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (var h in Md.TypeDefinitions)
             {
                 Types.TryAdd(RawTypeName(h), h);
+                if (FileScoped.Match(Normalize(Md.GetString(Md.GetTypeDefinition(h).Name))) is { Success: true } name
+                    && !hashes.TryAdd(KeyOf(name), name.Groups[2].Value)
+                    && hashes[KeyOf(name)] != name.Groups[2].Value)
+                {
+                    ambiguous.Add(KeyOf(name));
+                }
+            }
+            foreach (var (raw, h) in Types)
+            {
+                byWrittenName.TryAdd(Written(raw), h);
             }
             Decoder = new Names(owner, this);
         }
@@ -2054,7 +2076,22 @@ internal sealed class TestCodeFingerprint
             return ns.Length > 0 ? ns + "." + name : name;
         }
 
-        public string TypeName(TypeDefinitionHandle h) => Normalize(RawTypeName(h));
+        public string TypeName(TypeDefinitionHandle h) => Written(RawTypeName(h));
+
+        /// <summary>Any name from this assembly's metadata as the hash sees it: <see cref="Normalize"/>, with the path hash
+        /// of a file-scoped type, wherever in the name it is, giving way to the assembly's name.</summary>
+        public string Written(string name) => name.Contains('<')
+            ? FileScoped.Replace(
+                Normalize(name),
+                m => m.Groups[1].Value + (ambiguous.Contains(KeyOf(m)) ? m.Groups[2].Value : "#") + "@" + Name
+                    + m.Groups[3].Value)
+            : Normalize(name);
+
+        /// <summary>A type by its metadata name, or by the one <see cref="Written"/> gives it.</summary>
+        public TypeDefinitionHandle? ByAnyName(string name) =>
+            Types.TryGetValue(name, out var h) || byWrittenName.TryGetValue(name, out h) ? h : null;
+
+        private static string KeyOf(Match fileScoped) => fileScoped.Groups[1].Value + fileScoped.Groups[3].Value;
 
         public (string Assembly, string FullName) RefName(TypeReferenceHandle h)
         {
@@ -2082,7 +2119,7 @@ internal sealed class TestCodeFingerprint
         public string MethodName(MethodDefinitionHandle h)
         {
             var d = Md.GetMethodDefinition(h);
-            return TypeName(d.GetDeclaringType()) + "::" + Normalize(Md.GetString(d.Name))
+            return TypeName(d.GetDeclaringType()) + "::" + Written(Md.GetString(d.Name))
                 + Signature(d.DecodeSignature(Decoder, null));
         }
     }
@@ -2110,7 +2147,7 @@ internal sealed class TestCodeFingerprint
             {
                 Seen.Add(t);
             }
-            return Normalize(full);
+            return module.Written(full);
         }
 
         public string GetTypeFromSpecification(MetadataReader reader, object? genericContext,

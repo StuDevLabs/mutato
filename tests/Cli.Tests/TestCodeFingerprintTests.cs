@@ -104,16 +104,19 @@ public class TestCodeFingerprintTests
         }
         """;
 
-    private static string Build(string dir, string name, string source)
+    private static string Build(string dir, string name, string source, IEnumerable<string>? references = null,
+        params (string Path, string Text)[] more)
     {
         var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Concat(references ?? [])
             .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
         var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
             optimizationLevel: OptimizationLevel.Release);
         var path = Path.Combine(dir, name + ".dll");
         var compilation = CSharpCompilation.Create(name,
             [CSharpSyntaxTree.ParseText(Framework, path: Path.Combine(dir, "Framework.cs")),
-                CSharpSyntaxTree.ParseText(source, path: Path.Combine(dir, "src", "Suite.cs"))], refs, opts);
+                CSharpSyntaxTree.ParseText(source, path: Path.Combine(dir, "src", "Suite.cs")),
+                .. more.Select(f => CSharpSyntaxTree.ParseText(f.Text, path: f.Path))], refs, opts);
         var result = compilation.Emit(path);
         if (!result.Success)
         {
@@ -171,6 +174,162 @@ public class TestCodeFingerprintTests
         // Caller-info arguments bake the source path and line into the code; each version here builds in its own
         // directory.
         await Assert.That(Moved(Suite, Suite.Replace("//ABOVE", "\n\n// a comment\n"))).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_file_scoped_type_moves_only_with_its_code()
+    {
+        // The compiler names a file-scoped type by a hash of its source file's full path, so each checkout names it
+        // differently.
+        var suite = Suite + "\nfile static class Local { public static int Four => 4; }"
+            + "\npublic class LocalTests { [Fact] public void UsesLocal() => Check.Equal(Lib.Twice(2), Local.Four); }";
+
+        string Of(string source) => Hashes(source, "LocalTests.UsesLocal").Values.Single();
+
+        await Assert.That(Of(suite)).IsEqualTo(Of(suite));
+        await Assert.That(Of(suite)).IsNotEqualTo(Of(suite.Replace("Four => 4", "Four => 5")));
+    }
+
+    /// <summary>File-scoped types of one name in files of one name are told apart: a helper that moves from one to the
+    /// other uses a different field.</summary>
+    [Test]
+    [Arguments("Local")]
+    [Arguments("Local__1_Name")]
+    public async Task File_scoped_types_that_share_a_name_are_told_apart(string name)
+    {
+        var local = $"file static class {name} {{ public static int Value; }}\n";
+        var a = $"public static class A {{ public static int Next() => ++{name}.Value; }}\n";
+        var b = $"public static class B {{ public static int Next() => ++{name}.Value; }}\n";
+        var suite = Suite + "\npublic class PairTests { [Fact] public void Pair() => Check.Equal(A.Next() + B.Next(), 2); }";
+
+        string Of(string left, string right)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(dir, ".git"));
+            try
+            {
+                // One directory for both versions' sources, so that only the move can change the hash.
+                var dll = Build(
+                    dir,
+                    "Suite.Tests",
+                    suite,
+                    null,
+                    ("/src/left/Helpers.cs", left),
+                    ("/src/right/Helpers.cs", right));
+                return TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!.Of("PairTests.Pair");
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        await Assert.That(Of(local + a, local + b)).IsEqualTo(Of(local + a, local + b));
+        await Assert.That(Of(local + a + b, local)).IsNotEqualTo(Of(local + a, local + b));
+    }
+
+    /// <summary>The same in two assemblies, each with one such type: a helper that moves between them uses a different
+    /// field. In place, another checkout still matches.</summary>
+    [Test]
+    public async Task File_scoped_types_that_share_a_name_across_assemblies_are_told_apart()
+    {
+        const string local = "file static class Local { public static int Value; }\n";
+        const string a = "public static class A { public static int Next() => ++Local.Value; }\n";
+        const string b = "public static class B { public static int Next() => ++Local.Value; }\n";
+        var suite = Suite + "\npublic class PairTests { [Fact] public void Pair() => Check.Equal(A.Next() + B.Next(), 2); }";
+
+        string Of(string first, string second)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(dir, ".git"));
+            try
+            {
+                string[] helpers =
+                [
+                    Build(dir, "First", "", null, (Path.Combine(dir, "first", "Helpers.cs"), first)),
+                    Build(dir, "Second", "", null, (Path.Combine(dir, "second", "Helpers.cs"), second)),
+                ];
+                var dll = Build(dir, "Suite.Tests", suite, helpers);
+                File.WriteAllText(Path.ChangeExtension(dll, ".deps.json"), """
+                    {"targets":{".NETCoreApp,Version=v10.0":{
+                      "Suite.Tests/1.0.0":{"runtime":{"Suite.Tests.dll":{}}},
+                      "First/1.0.0":{"runtime":{"First.dll":{}}},
+                      "Second/1.0.0":{"runtime":{"Second.dll":{}}}}},
+                     "libraries":{"Suite.Tests/1.0.0":{"type":"project"},"First/1.0.0":{"type":"project"},
+                      "Second/1.0.0":{"type":"project"}}}
+                    """);
+                return TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!.Of("PairTests.Pair");
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        await Assert.That(Of(local + a, local + b)).IsEqualTo(Of(local + a, local + b));
+        await Assert.That(Of(local + a + b, local)).IsNotEqualTo(Of(local + a, local + b));
+    }
+
+    /// <summary>So does the name of one inside an attribute's argument, on its own or as an array's element.</summary>
+    [Test]
+    [Arguments("typeof(Local)")]
+    [Arguments("typeof(Local[])")]
+    [Arguments("typeof(System.Collections.Generic.List<Local>)")]
+    public async Task A_file_scoped_type_named_by_an_attribute_is_told_apart(string argument)
+    {
+        const string left = "file enum Local { A = 1 }\n", right = "file enum Local { A = 2 }\n";
+        var data = $"[Tests.Uses({argument})] public class Data {{ public static int N() => 1; }}\n";
+        var suite = Suite + """
+
+            public class UsesAttribute(Type type) : Attribute { public Type Type => type; }
+            public class PairTests { [Fact] public void Pair() { new Data(); Check.Equal(typeof(Data).GetCustomAttributes(false).Length, Data.N()); } }
+            """;
+
+        string Of(string first, string second)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(dir, ".git"));
+            try
+            {
+                var dll = Build(dir, "Suite.Tests", suite, null, ("/src/left/Helpers.cs", first),
+                    ("/src/right/Helpers.cs", second));
+                return TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!.Of("PairTests.Pair");
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        await Assert.That(Of(left + data, right)).IsEqualTo(Of(left + data, right));
+        await Assert.That(Of(left, right + data)).IsNotEqualTo(Of(left + data, right));
+    }
+
+    /// <summary>An attribute that takes a file-scoped enum's value still decodes, so a source path beside it is written
+    /// from the checkout's root.</summary>
+    [Test]
+    [Arguments("Local.A")]
+    [Arguments("Named = Local.A")]
+    [Arguments("Boxed = Local.A")]
+    [Arguments("Several = new[] { Local.A }")]
+    public async Task A_file_scoped_enum_in_an_attribute_moves_nothing_in_another_checkout(string argument)
+    {
+        var suite = Suite + $$"""
+
+            file enum Local { A = 1, B = 2 }
+            file class LevelAttribute(Local level = default, [System.Runtime.CompilerServices.CallerFilePath] string file = "") : Attribute
+            {
+                public Local Level => level; public string File => file;
+                public Local Named { get; set; } public object Boxed { get; set; } public Local[] Several { get; set; }
+            }
+            public class LevelTests { [Fact, Level({{argument}})] public void Level() => Check.Equal(1, 1); }
+            """;
+
+        string Of(string source) => Hashes(source, "LevelTests.Level").Values.Single();
+
+        await Assert.That(Of(suite)).IsEqualTo(Of(suite));
+        await Assert.That(Of(suite)).IsNotEqualTo(
+            Of(suite.Replace($"Level({argument})", $"Level({argument.Replace("Local.A", "Local.B")})")));
     }
 
     [Test]
