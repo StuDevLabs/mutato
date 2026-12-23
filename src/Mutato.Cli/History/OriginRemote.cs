@@ -56,7 +56,7 @@ internal static class OriginRemote
             }
             return uri.IsFile ? Local(uri.LocalPath)
                 : Hosted(
-                    uri.IsDefaultPort || uri.Scheme == "ssh" ? uri.Host : $"{uri.Host}:{uri.Port}",
+                    uri.IsDefaultPort || uri is { Scheme: "ssh", Port: 22 } ? uri.Host : $"{uri.Host}:{uri.Port}",
                     uri.AbsolutePath);
         }
 
@@ -71,8 +71,8 @@ internal static class OriginRemote
         return Path.IsPathFullyQualified(url) ? Local(url) : null;
     }
 
-    // The path keeps its case: some hosts tell repositories apart by it, and one spelled two ways only keeps two
-    // histories.
+    // The path keeps its case and the host a port of its own, since either can tell two repositories apart. One repository
+    // reached both ways only keeps two histories.
     private static string? Hosted(string host, string path) =>
         WithoutGit(path) is { Length: > 0 } repo ? $"{host.ToLowerInvariant()}/{repo}" : null;
 
