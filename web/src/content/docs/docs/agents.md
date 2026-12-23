@@ -78,7 +78,9 @@ mutato status --json           # the run state, for a script
 it gives the outcome in words: what the [exit code](/docs/configuration/#exit-codes)
 means and what to do about it, such as *baseline red: the tests fail with no
 mutation at all … fix the failing tests first*. A failed run also shows the end
-of its log. A run whose process died without saying how it ended (killed, out of
+of its log. The score of a run limited to a diff comes with what it covers
+(*changed lines only, since origin/main (1a2b3c4d)*), and `--json` has the ref and
+commit under `diff`. A run whose process died without saying how it ended (killed, out of
 memory) reads as failed, with the signal when there was one.
 
 ## Read the survivors

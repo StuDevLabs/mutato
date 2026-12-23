@@ -126,6 +126,51 @@ public class SinceScopeTests
         await Assert.That(DiffIn(json)["label"]!.GetValue<string>()).StartsWith("Changed lines only, since HEAD (");
     }
 
+    /// <summary>One boundary no test checks, among five mutants: 80% is below the break, and still would pass with that
+    /// one killed, so the run exits 0 and says why.</summary>
+    [Test]
+    public async Task One_miss_on_a_diff_is_excused_and_said()
+    {
+        var dir = SetUpRepo("since-excused-miss");
+        File.AppendAllText(Path.Combine(dir, "SinceScope", "Calc.cs"), """
+
+            public static class Discount
+            {
+                public static int Percent(int items)
+                {
+                    if (items > 10)
+                    {
+                        return 20;
+                    }
+                    return items * 2;
+                }
+            }
+            """);
+        File.AppendAllText(Path.Combine(dir, "SinceScope.Tests", "CalcTests.cs"), """
+
+            public class DiscountTests
+            {
+                [Fact]
+                public void Many_items_get_the_most() => Assert.Equal(20, SinceScope.Discount.Percent(11));
+
+                [Fact]
+                public void Few_items_get_two_percent_each() => Assert.Equal(6, SinceScope.Discount.Percent(3));
+            }
+            """);
+        var json = Path.Combine(dir, "report.json");
+
+        var run = Mutate(dir, "--project", Target, "--test-project", Tests,
+            "--since", "HEAD", "--threshold-break", "99", "--json", json, "--no-html");
+
+        await Assert.That(run.TimedOut).IsFalse();
+        await Assert.That(Harness.ParseReport(json).Count(r => r.Status == "Survived")).IsEqualTo(1)
+            .Because(run.Merged);
+        await Assert.That(run.ExitCode).IsEqualTo(0).Because(run.Merged);
+        await Assert.That(run.StdOut).Contains("below break (99%), one miss excused on a diff");
+        await Assert.That(DiffIn(json)["breakExcused"]!.GetValue<string>())
+            .IsEqualTo("below break (99%), one miss excused on a diff");
+    }
+
     /// <summary>The changed file is excluded, so the build has nothing; the stop says why rather than blaming the
     /// changed lines alone.</summary>
     [Test]

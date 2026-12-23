@@ -595,7 +595,8 @@ internal static class DetachedRun
             : null;
         return exitCode switch
         {
-            ExitCodes.Completed => counts is not null ? $"completed: {counts}"
+            ExitCodes.Completed => counts is not null
+                ? last.BreakExcused is { } excused ? $"completed, {excused}: {counts}" : $"completed: {counts}"
                 : last.NothingToMutate is { } why
                     ? $"completed — {(last.Diff is null ? "no mutants in scope" : "nothing to mutate in the diff")} ({why})"
                     : "completed",

@@ -287,7 +287,7 @@ internal static class RunReport
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
                 outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
-                ctx.Tests, ctx.TargetOf, summary.Diff));
+                ctx.Tests, ctx.TargetOf, summary.Diff, breakExcused: summary.BreakExcused));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)
@@ -309,7 +309,8 @@ internal static class RunReport
                     : null,
                 high: plan.Config.Thresholds?.High,
                 thresholdBreak: plan.ThresholdBreak,
-                diff: summary.Diff));
+                diff: summary.Diff,
+                breakExcused: summary.BreakExcused));
             RunReporter.Current?.ReportWritten(hf);
         }
         if (ctx.GitHub is { } gh)
@@ -331,7 +332,7 @@ internal static class RunReport
         // Every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.
         return sweep.Runs.SystemicHardKills > 0 && !ctx.Aborted
             ? ExitCodes.NoResult
-            : ExitCode(outcome, ctx.Aborted, plan.ThresholdBreak);
+            : ExitCode(outcome, ctx.Aborted, plan.ThresholdBreak, onDiff: summary.Diff is not null);
 
         IReadOnlyList<TrustNote> TrustNotesOf() => TrustNotes.For(ctx.Audit, trustScan, ctx.Recovery,
             ctx.Sweep.Runs.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
@@ -341,11 +342,12 @@ internal static class RunReport
     }
 
     /// <summary>The exit code for a run that reached the report. An abort wins over the gate:
-    /// a partial score says nothing about whether the full run would have cleared it.</summary>
-    public static int ExitCode(RunOutcome outcome, bool aborted, int? thresholdBreak) =>
+    /// a partial score says nothing about whether the full run would have cleared it. <paramref name="onDiff"/>: a
+    /// <c>--since</c> run, which the gate excuses one mutant.</summary>
+    public static int ExitCode(RunOutcome outcome, bool aborted, int? thresholdBreak, bool onDiff = false) =>
         aborted ? ExitCodes.Aborted
             : ExitCodes.IsBelowBreak(outcome.Killed, outcome.Survived, outcome.NoCoverage, thresholdBreak,
-                outcome.LeftOut) ? ExitCodes.BelowBreak
+                outcome.LeftOut, onDiff) ? ExitCodes.BelowBreak
                 : ExitCodes.Completed;
 
     /// <summary>The survivors as annotations on their lines; the HTML report as an artifact of the workflow run, when

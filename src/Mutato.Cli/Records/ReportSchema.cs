@@ -56,7 +56,8 @@ internal static class ReportSchema
     /// files by path alone, so a source file compiled into several targets (a linked file) lists each target's mutants
     /// side by side, and each says which it is. <paramref name="diff"/> is what a <c>--since</c> run was compared with,
     /// carried in the schema's free-form <c>config</c>: the schema has no field for a partial report. When such a run had
-    /// nothing to mutate, <paramref name="nothingToMutate"/> says why the report is empty.</summary>
+    /// nothing to mutate, <paramref name="nothingToMutate"/> says why the report is empty; when it passed its break only by the
+    /// mutant a diff is excused, <paramref name="breakExcused"/> says so.</summary>
     public static string BuildReport(
         RunOutcome outcome,
         int? high = null, int? low = null,
@@ -64,7 +65,8 @@ internal static class ReportSchema
         ReportTests? tests = null,
         Func<Mutant, string>? targetOf = null,
         DiffScope? diff = null,
-        string? nothingToMutate = null)
+        string? nothingToMutate = null,
+        string? breakExcused = null)
     {
         var (reportHigh, reportLow) = Thresholds(high, low);
 
@@ -177,6 +179,10 @@ internal static class ReportSchema
             if (nothingToMutate is not null)
             {
                 scope["nothingToMutate"] = nothingToMutate;
+            }
+            if (breakExcused is not null)
+            {
+                scope["breakExcused"] = breakExcused;
             }
             report["config"] = new JsonObject { ["diff"] = scope };
         }

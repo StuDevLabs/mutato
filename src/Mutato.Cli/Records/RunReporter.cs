@@ -124,6 +124,7 @@ internal sealed class RunReporter : IDisposable
                 Score = Math.Round(SummaryRenderer.MeasuredScore(s).Score, 1),
             },
             Diff = s.Diff,
+            BreakExcused = s.BreakExcused,
             Eta = null,
         }, force: true);
     }

@@ -638,7 +638,8 @@ const optInFlags = [
               Set <code>thresholds.high</code> and <code>thresholds.break</code> to gate your
               mutation score. Clean exit codes keep
               pipelines unambiguous: <code>0</code> pass, <code>1</code> build/baseline error,
-              <code>2</code> below break threshold, <code>130</code> aborted.
+              <code>2</code> below break threshold, <code>130</code> aborted. On a
+              <code>--since</code> diff one missed mutant is excused, and the report says so.
             </p>
           </article>
         </div>

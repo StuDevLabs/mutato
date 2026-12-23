@@ -21,9 +21,21 @@ but on a large project a PR-scoped run is the difference between "runs on every 
   overlaps an added/modified line range. Deletion-only hunks contribute no range — a mutant
   *near* deleted code is not changed code. No context widening.
 - **Out-of-scope mutants are dropped, not reported.** Like `--files`, the report, score and
-  survivors exit-gate cover only the diff. There are no "Ignored" rows for unchanged code.
+  break gate cover only the diff. There are no "Ignored" rows for unchanged code.
+- **Every output says the score is partial.** The console summary, the HTML report, the GitHub job
+  summary and the Markdown on the pull request, `status` and `survivors` carry "Changed lines only,
+  since origin/main (1a2b3c4d)": the ref and the merge base. The Stryker JSON has it in `config.diff`
+  (`label`, `since`, `base`), since the schema has no field for a partial report and leaves `config`
+  free-form. Verdicts from earlier runs are never filled in for the rest of the target.
+- **The break excuses one miss.** The run exits 2 only if the score would still be below
+  `thresholds.break` with one undetected mutant (survived or uncovered) counted as killed: of 25 diffs
+  measured, 12 had fewer than 10 scored mutants, where one survivor decides the score. "No gate under
+  10 mutants" was rejected, since it passes a nine-mutant change with no tests. A pass by the excuse
+  reads "below break (80%), one miss excused on a diff", in amber. With nothing scored but mutants left
+  out of the score, one is excused and two fail. Whole-target runs are excused nothing.
 - **Empty diff = pass.** No changed `.cs` lines (docs-only PR) → a one-line explanation,
-  an empty-but-well-formed Stryker JSON when `--json` was asked for, exit 0, no build.
+  an empty-but-well-formed Stryker JSON when `--json` was asked for (its `config.diff.nothingToMutate`
+  says why), a "nothing to mutate in the diff" section in the GitHub job summary, exit 0, no build.
 - **Scoping, not verdict caching.** `--since` drops what's out of scope rather than
   reusing a verdict for it, so the report covers the diff only. Every mutant in scope is
   scored against today's suite; its own lines changed, so the run history (#501, #502)

@@ -77,6 +77,71 @@ public class ExitCodeTests
     }
 
     [Test]
+    [Arguments(2, 1, 0, 80, 0)] // 1 of 3 missed
+    [Arguments(2, 0, 1, 80, 0)] // an uncovered mutant is a miss like a survivor
+    [Arguments(1, 2, 0, 80, 2)]
+    [Arguments(0, 3, 0, 80, 2)] // 3 of 3 missed: a change with no tests
+    [Arguments(0, 0, 9, 80, 2)]
+    [Arguments(31, 9, 0, 80, 0)] // 9 of 40 missed, exactly on the line with one excused
+    [Arguments(30, 10, 0, 80, 2)]
+    [Arguments(0, 1, 0, 80, 0)] // the only mutant
+    [Arguments(99, 1, 0, 100, 0)]
+    [Arguments(98, 2, 0, 100, 2)]
+    [Arguments(3, 0, 0, 100, 0)]
+    public async Task A_diff_is_excused_one_undetected_mutant(int killed, int survived, int noCoverage, int brk,
+        int exit)
+    {
+        var o = Outcome(killed, survived, noCoverage);
+        var whole = 100.0 * killed / (killed + survived + noCoverage) < brk ? 2 : 0;
+
+        await Assert.That(RunReport.ExitCode(o, aborted: false, brk, onDiff: true)).IsEqualTo(exit);
+        // A whole-target run gets no such excuse, and neither an abort nor a run with no gate changes.
+        await Assert.That(RunReport.ExitCode(o, aborted: false, brk)).IsEqualTo(whole);
+        await Assert.That(RunReport.ExitCode(o, aborted: true, brk, onDiff: true)).IsEqualTo(130);
+        await Assert.That(RunReport.ExitCode(o, aborted: false, thresholdBreak: null, onDiff: true)).IsEqualTo(0);
+
+        // The summary's words and colour say which of the three it was.
+        var (color, verdict) = SummaryRenderer.ScoreStyle(
+            Summary(o, brk) with { Diff = new("origin/main", "1a2b3c4d5e6f") });
+        await Assert.That((color, verdict)).IsEqualTo(exit == 2 ? ("red", $"below break ({brk}%) · exit 2")
+            : whole == 2 ? ("gold", $"below break ({brk}%), one miss excused on a diff")
+                : ("green", $"at/above break ({brk}%)"));
+    }
+
+    [Test]
+    [Arguments(1, 0)]
+    [Arguments(2, 2)]
+    public async Task A_diff_with_only_unscored_mutants_is_excused_one_of_them(int leftOut, int exit)
+    {
+        // Each is at worst one miss, so one alone is what a diff is excused; two or more stand behind no score.
+        var ledger = new VerdictLedger();
+        var catalog = Enumerable.Range(1, leftOut).Select(M).ToList();
+        foreach (var m in catalog)
+        {
+            ledger.Record(m.Id, MutantStatus.Survived);
+        }
+        var o = ledger.Snapshot(catalog, catalog.Select(m => m.Id).ToHashSet());
+        var s = Summary(o, 60) with { Unverified = o.Unverified, Diff = new("origin/main", "1a2b3c4d5e6f") };
+
+        await Assert.That(o.LeftOut).IsEqualTo(leftOut);
+        await Assert.That(RunReport.ExitCode(o, aborted: false, 60, onDiff: true)).IsEqualTo(exit);
+        await Assert.That(RunReport.ExitCode(o, aborted: false, 60)).IsEqualTo(2);
+        await Assert.That(SummaryRenderer.ScoreStyle(s)).IsEqualTo(exit == 0
+            ? ("gold", "below break (60%), one unscored mutant excused on a diff · no verified score: all 1 survivor is "
+                + "unverified")
+            : ("red", "below break (60%) · no verified score: all 2 survivors are unverified · exit 2"));
+    }
+
+    [Test]
+    public async Task An_excused_partial_score_still_names_the_aborts_exit_code()
+    {
+        var s = Summary(Outcome(2, 1), 80) with { Aborted = true, Diff = new("origin/main", "1a2b3c4d5e6f") };
+
+        await Assert.That(SummaryRenderer.ScoreStyle(s).verdict)
+            .IsEqualTo("below break (80%), one miss excused on a diff · partial, exit 130");
+    }
+
+    [Test]
     public async Task An_abort_exits_130_even_below_break()
     {
         await Assert.That(RunReport.ExitCode(Outcome(10, 90), aborted: true, thresholdBreak: 80)).IsEqualTo(130);

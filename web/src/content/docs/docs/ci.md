@@ -131,6 +131,9 @@ the page a workflow run opens on. It has:
 
 - the score, graded the way the terminal grades it, and the exit code when it is
   below `thresholds.break`;
+- on a `--since` run, that the score covers the changed lines only, and the ref
+  and commit they were compared with. A pull request with nothing to mutate gets a
+  section that says so, with no score;
 - how many mutants were killed, survived and had no covering test, and how long
   the run took;
 - the surviving mutants, each linked to its line in the commit the job checked
@@ -220,6 +223,10 @@ job by themselves. To fail it below a score, set `thresholds.break` in
 [`.mutato/config.json`](/docs/configuration/#mutatoconfigjson) or pass
 `--threshold-break <n>`: below it the run exits `2`. See
 [Exit codes](/docs/configuration/#exit-codes).
+
+With `--since` the gate reads the score of the changed lines, and excuses one
+undetected mutant, so a small pull request doesn't fail over a single survivor.
+See [The break on a diff](/docs/configuration/#the-break-on-a-diff).
 
 ### Keeping the run history
 

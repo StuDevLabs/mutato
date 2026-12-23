@@ -31,7 +31,8 @@ internal static class HtmlReport
         string? noScore = null,
         int? high = null,
         int? thresholdBreak = null,
-        DiffScope? diff = null)
+        DiffScope? diff = null,
+        string? breakExcused = null)
     {
         tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
@@ -91,6 +92,11 @@ internal static class HtmlReport
                 w.WriteString("since", diff.Since);
                 w.WriteString("base", diff.ShortBase);
                 w.WriteEndObject();
+            }
+            // The run passed its break only by the mutant a diff is excused, so its score is no clean pass.
+            if (breakExcused is not null)
+            {
+                w.WriteString("breakExcused", breakExcused);
             }
             // Why the run gives no score: every warm run stuck with no test running, so the page shows no
             // percentage anywhere, as the console shows none, and its trust note says why.

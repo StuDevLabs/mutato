@@ -282,13 +282,13 @@ See the full mapping table at
 | --- | --- |
 | `--filter <selectors>` / `--files <glob>` | Scope by namespace, type or member (`--filter "MyLib.Parser.Parse(string)"`), or by source file, optionally to a line range (`--files "src/Parser.cs:120-180"`). An entry that names nothing stops the run with the nearest names. |
 | `--exclude-files <glob>` | Never mutate matching source files (checked-in generator output); not a scope, so it applies under any `--files`. |
-| `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
+| `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. The score is the changed lines', and every report says so. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
 | `--host <xunit\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Control report outputs. |
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
-| `--threshold-break <n>` | Exit `2` when the score falls below `n`% (overrides `thresholds.break`). |
+| `--threshold-break <n>` | Exit `2` when the score falls below `n`% (overrides `thresholds.break`). A `--since` run is [excused one miss](#exit-codes). |
 
 > [!TIP]
 > **When to override `--host`:** TUnit suites default to `tunit` (TUnit's in-process engine; `tunit-runner` still works as an older spelling).
@@ -376,6 +376,11 @@ of score unless a break threshold is set.
 | `1` | No trustworthy result: red or empty baseline, build/instrumentation failure, or invalid flag/config. |
 | `2` | Score fell below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
 | `130` | Aborted with `Ctrl-C`; partial results are still reported. |
+
+A `--since` run is excused one undetected mutant (survived or uncovered), because one can decide the score of a small
+diff: it exits `2` only if the score would still be below the break with one more mutant killed. At a break of 80, 1 of
+3 missed passes, and 3 of 3 fails. A run that passes only that way says so beside its score: `66.7% · below break
+(80%), one miss excused on a diff`.
 
 ## Trusting the score
 

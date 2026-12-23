@@ -146,6 +146,36 @@ public class DiffScopeTests
     }
 
     [Test, NotInParallel("run-reporter")]
+    public async Task A_pass_by_the_excused_miss_shows_beside_the_score_everywhere()
+    {
+        const string excused = "below break (80%), one miss excused on a diff";
+        var o = Outcome(2, 1);
+        var s = Summary(o, 80) with { Diff = Diff };
+
+        await Assert.That(Lines(s)[0]).EndsWith($"% · {excused}");
+        await Assert.That(StepSummary.Render(o, s, "Calc.dll", null, Gh, null, SummaryTip.None, 10_000)!)
+            .StartsWith($"### 🟡 Mutato: 66.7% · {excused} — Calc.dll");
+        using var html = ScoreSummaryTests.Payload(HtmlReport.Render(o, "Calc.dll", TimeProvider.System,
+            thresholdBreak: 80, diff: Diff, breakExcused: s.BreakExcused));
+        await Assert.That(html.RootElement.GetProperty("breakExcused").GetString()).IsEqualTo(excused);
+        var json = JsonNode.Parse(ReportSchema.BuildReport(o, diff: Diff, breakExcused: s.BreakExcused))!;
+        await Assert.That(json["config"]!["diff"]!["breakExcused"]!.GetValue<string>()).IsEqualTo(excused);
+
+        var runDir = StartedRun();
+        using (var reporter = RunReporter.Start(runDir, TimeProvider.System))
+        {
+            reporter.Summary(s);
+        }
+        DetachedRun.Finish(runDir, ExitCodes.Completed, cancelRequested: false, TimeProvider.System);
+        await Assert.That(RunStore.Read(runDir)!.Outcome).StartsWith($"completed, {excused}: score 66.7% (");
+
+        // Nothing is excused where nothing was missed, or where one excuse isn't enough, or off a diff.
+        await Assert.That((Summary(Outcome(3, 0), 80) with { Diff = Diff }).BreakExcused).IsNull();
+        await Assert.That((Summary(Outcome(1, 2), 80) with { Diff = Diff }).BreakExcused).IsNull();
+        await Assert.That(Summary(o, 80).BreakExcused).IsNull();
+    }
+
+    [Test, NotInParallel("run-reporter")]
     public async Task A_detached_run_with_an_empty_diff_says_nothing_was_there_to_mutate()
     {
         var runDir = StartedRun();

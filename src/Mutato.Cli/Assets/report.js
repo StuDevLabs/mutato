@@ -119,8 +119,9 @@
     const diff = R.diff
       ? `<div class="diff"><b>${esc(R.diff.title)}</b><dl><dt>since</dt><dd>${esc(R.diff.since)}</dd><dt>merge base</dt><dd>${esc(R.diff.base)}</dd></dl></div>`
       : "";
+    const excused = R.breakExcused ? `<div class="allscore excused">${esc(R.breakExcused)}</div>` : "";
     // No score is a caution only when mutants ran and measured nothing.
-    return `<div class="score${all ? " " + scoreCls(allPct) : R.noScore && ran ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + diff + uv + uc;
+    return `<div class="score${all ? " " + (R.breakExcused ? "warn" : scoreCls(allPct)) : R.noScore && ran ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + excused + diff + uv + uc;
   }
 
   // ── skeleton ──

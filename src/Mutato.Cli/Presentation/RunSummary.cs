@@ -46,6 +46,20 @@ internal sealed record RunSummary(
     /// <summary>The covered mutants the score leaves out.</summary>
     public int LeftOut => Unverified + Unconfirmed;
 
+    /// <summary>Whether the score fails the break gate, by the comparison the exit code makes.</summary>
+    public bool BelowBreak =>
+        ExitCodes.IsBelowBreak(Killed, Survived, NoCoverage, ThresholdBreak, LeftOut, Diff is not null);
+
+    /// <summary>What to say beside the score of a run that is below its break and passes only because a diff excuses
+    /// one mutant; null for any other run, one with no score to trust among them.</summary>
+    public string? BreakExcused =>
+        SystemicHardKills > 0
+            || !ExitCodes.PassesByExcuse(Killed, Survived, NoCoverage, ThresholdBreak, LeftOut, Diff is not null)
+            ? null
+            : $"below break ({ThresholdBreak}%), one "
+                + (ExitCodes.LeftOutOnly(Killed, Survived, NoCoverage, LeftOut) ? "unscored mutant" : "miss")
+                + " excused on a diff";
+
     /// <summary>Kills by timeout of any kind: cooperative, hard and a deadline guard's.</summary>
     public int Timeouts => TimeoutCoop + TimeoutHard + TimeoutGuard;
 
@@ -300,7 +314,7 @@ internal static class SummaryRenderer
         var (score, measured) = MeasuredScore(s);
         // The same test the exit code applies (exit 2), so the colour and the code agree. An
         // abort exits 130 whatever the partial score, so its line names that code instead.
-        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.LeftOut);
+        bool below = s.BelowBreak;
         string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
@@ -313,7 +327,9 @@ internal static class SummaryRenderer
             if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut))
             {
                 string why = RunOutcome.NoVerifiedScore(s.Unverified, s.Unconfirmed);
-                return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
+                return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}")
+                    : s.BreakExcused is { } unscored ? (Gold, $"{unscored} · {why}")
+                        : ("dim", why);
             }
             return ("dim", s.Diff is null ? "no mutants" : "no scored mutants in the diff");
         }
@@ -321,6 +337,12 @@ internal static class SummaryRenderer
         if (below)
         {
             return (Red, $"below break ({s.ThresholdBreak}%) · {exit}");
+        }
+
+        // It exits 0, but it is no clean pass: never the colour or the words of a score that cleared the break.
+        if (s.BreakExcused is { } excused)
+        {
+            return (Gold, s.Aborted ? $"{excused} · {exit}" : excused);
         }
 
         // The grades the HTML report and the JSON report's viewers read too, so every view colours a score alike.

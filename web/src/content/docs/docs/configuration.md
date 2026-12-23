@@ -366,6 +366,12 @@ too: either pastes back into `--filter`, the signature naming that one overload.
 (`MyLib.Parse.token`): F# selectors take no parameter types, and code in a class's
 `let` belongs to that `let`.
 
+A `--since` run's score is a score of the changed lines, not of the project. The
+summary and every report say so, and name what the run was compared with:
+`Changed lines only, since origin/main (1a2b3c4d)`, where the commit is the merge
+base. The JSON report carries it under `config.diff`. A diff with nothing to mutate
+says that instead of giving a score, and exits 0.
+
 Scopes intersect: `--since main --files "Parser.cs:120-180"` takes what changed in
 those lines. A survivor list narrows the same way: `mutato survivors --files
 "Parser.cs:120-180"`.
@@ -406,7 +412,7 @@ A stale entry in a checked-in config stops every run until it is fixed.
 | `--json <path>` | Write a Stryker-schema JSON report. |
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
-| `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
+| `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). A `--since` run is [excused one miss](#exit-codes). |
 | `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
 | `--no-history` | Neither read nor write the run history. |
 | `--reuse` | Report [steady verdicts](#run-history) from the run history without re-running them. Off by default. |
@@ -769,6 +775,27 @@ run exits 0 whatever its score unless you set a break threshold.
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
 | `2` | The score is below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
+
+### The break on a diff
+
+A `--since` run often has a handful of mutants, so a single one can decide its
+score, and that one may be an equivalent mutant no test can kill. So a `--since`
+run is excused one undetected mutant, survived or uncovered: it exits 2 only if
+the score would still be below the break with one more mutant killed. With a
+break of 80:
+
+| Missed | Score | Exit |
+| --- | --- | --- |
+| 1 of 3 | 66.7% | 0, one miss excused |
+| 3 of 3 | 0.0% | 2 |
+| 9 of 40 | 77.5% | 0, one miss excused |
+| 10 of 40 | 75.0% | 2 |
+
+A run that passes only because of it says so beside its score, in the summary
+and every report: `66.7% · below break (80%), one miss excused on a diff`. When
+every mutant of the diff was left out of the score (unverified survivors,
+unconfirmed kills), one such mutant is excused and two or more exit 2. A run
+without `--since` is excused nothing.
 
 ## NUnit host
 
