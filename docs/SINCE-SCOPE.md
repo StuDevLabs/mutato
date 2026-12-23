@@ -40,20 +40,19 @@ gone silently from a whole-target score to a diff score.
 | Where | Base |
 | --- | --- |
 | GitHub event with a pull request, HEAD is the merge of its head (`HEAD^2` = `pull_request.head.sha`) | `HEAD^1`. No walk, so `fetch-depth: 2` is enough. |
-| … HEAD is the pull request's head | Merge base with `origin/<base branch>`; when that is missing or already holds HEAD (a job re-run after the merge), or the pull request is from a fork, merge base with `pull_request.base.sha`. |
+| … HEAD is the pull request's head | Merge base with `origin/<base branch>`. Refused when the history or that branch is missing, when the branch already holds HEAD (a job re-run after the merge), or when the pull request is from a fork. |
 | … HEAD is neither (`pull_request_target`'s default checkout, a newer push) | Refused. |
 | `merge_group`, HEAD = `merge_group.head_sha` | Merge base with `merge_group.base_sha`, which is `HEAD^1` for a queue that merges or squashes. |
 | Any other GitHub event | None: the run covers unchanged code too, and says so. |
 | Another CI system (`CI`, `TF_BUILD`, `JENKINS_URL` or `TEAMCITY_VERSION` set) | Refused. The local rule would find no change on the default branch and pass with nothing tested. |
 | Not in CI | Merge base with the default branch: `origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`. |
 
-- **The recorded base can be stale.** GitHub doesn't move `pull_request.base.sha` along with the
-  branch, so a head that merged `main` since would be charged with `main`'s changes. The merge
-  commit's first parent has no such lag. A fork's head checkout does get the recorded base, because
-  `origin` may be the fork, whose own `main` can hold part of the change. If that commit is stale,
-  the scope takes in the base branch's changes, and misses a line the head merged from the base
-  branch and then put back to what it was at the recorded commit. The default merge checkout has
-  neither problem.
+- **The payload's base commit isn't used.** GitHub doesn't move `pull_request.base.sha` along with
+  the branch. Counting from a stale one charges a head that has since merged or been rebased onto
+  `main` with `main`'s changes, and misses a line it put back to what it was at that commit. The
+  merge commit's first parent has no such lag, so a head checkout that `origin/<base branch>` can't
+  answer for is told to drop `ref:` and take the merge commit. A fork's always is, because `origin`
+  may be the fork, whose own `main` can hold part of the change.
 - **Refusing is the default when unsure.** Too little history, a payload that can't be read or a
   checkout that isn't the event's commit ends the run with exit 1 and the fix, before any build.
 - **The payload is untrusted.** Up to 32 MB of it is read, hashes must be 40 hex digits, and a

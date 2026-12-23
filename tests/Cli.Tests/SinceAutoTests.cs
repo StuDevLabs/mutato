@@ -217,27 +217,23 @@ public class SinceAutoTests
         var origin = NewOrigin($"head-shallow-{depth}");
         var dir = CheckOut(origin, origin.Head, depth);
 
-        await Refused(dir, PullRequest(origin.Head, origin.Main), "fetch-depth: 0", "fetch-depth: 2");
+        await Refused(dir, PullRequest(origin.Head, origin.Main), "Drop ref:", "fetch-depth: 2");
     }
 
     [Test]
-    public async Task A_job_run_again_after_the_merge_is_compared_with_the_recorded_base()
+    public async Task A_head_checkout_run_again_after_the_merge_is_refused()
     {
+        // origin/main holds the whole change now, and an empty scope would pass with nothing tested.
         var origin = NewOrigin("head-merged");
         Git(origin.Dir, "merge", "--no-ff", "-m", "merged", "feature");
         var dir = CheckOut(origin, origin.Head, depth: 0);
 
-        var result = SinceAuto.Resolve(dir, PullRequest(origin.Head, origin.Main));
-
-        await Scoped(result, origin.ForkPoint, "Feature1.cs", "Feature2.cs");
-        await Assert.That(result.Scope!.SinceRef).IsEqualTo(origin.Main);
-
-        // With a recorded base that holds the head too, nothing says what the change was: no empty pass.
-        await Refused(dir, PullRequest(origin.Head, Sha(origin.Dir, "main")), "already holds it");
+        await Refused(dir, PullRequest(origin.Head, origin.Main), "origin/main already holds it", "Drop ref:",
+            "fetch-depth: 2");
     }
 
     [Test]
-    public async Task A_forks_own_base_branch_is_not_trusted()
+    public async Task A_forks_head_checkout_is_refused_whatever_its_base_branch_says()
     {
         // origin is the fork here, and its main took in half of the change.
         var origin = NewOrigin("fork-head");
@@ -246,9 +242,28 @@ public class SinceAutoTests
         Git(fork, "checkout", "-B", "main", "feature~1");
         var dir = CheckOut(origin, origin.Head, depth: 0, from: fork);
 
-        await Scoped(
-            SinceAuto.Resolve(dir, PullRequest(origin.Head, origin.ForkPoint, headRepo: "someone/calc")),
-            origin.ForkPoint, "Feature1.cs", "Feature2.cs");
+        await Refused(dir, PullRequest(origin.Head, origin.ForkPoint, headRepo: "someone/calc"), "from a fork",
+            "Drop ref:", "fetch-depth: 2");
+    }
+
+    [Test]
+    public async Task A_head_checkout_without_the_base_branch_is_refused_though_the_recorded_base_is_there()
+    {
+        var origin = NewOrigin("head-no-branch");
+        var dir = CheckOut(origin, origin.Head, depth: 0);
+        Git(dir, "update-ref", "-d", "refs/remotes/origin/main");
+        File.Delete(Path.Combine(dir, ".git", "FETCH_HEAD")); // the last fetch's record of the branch counts too
+
+        await Refused(dir, PullRequest(origin.Head, origin.ForkPoint), "without the history back", "Drop ref:");
+    }
+
+    [Test]
+    public async Task A_head_checkout_on_pull_request_target_is_not_told_to_check_out_the_base_branch()
+    {
+        var origin = NewOrigin("target-head-shallow");
+        var dir = CheckOut(origin, origin.Head, depth: 1);
+
+        await Refused(dir, PullRequest(origin.Head, origin.Main, "pull_request_target"), "on the pull_request event");
     }
 
     // ---- neither -------------------------------------------------------------------
@@ -380,15 +395,14 @@ public class SinceAutoTests
     {
         var sha = new string('A', 40);
 
-        PullRequestRef? Read(string head, string baseSha, string baseRef) => GitHubActionsRun.PullRequestOf(Payload(
-            $$"""{"pull_request":{"number":7,"head":{"sha":"{{head}}"},"base":{"sha":"{{baseSha}}","ref":"{{baseRef}}"} } }"""));
+        PullRequestRef? Read(string head, string baseRef) => GitHubActionsRun.PullRequestOf(Payload(
+            $$"""{"pull_request":{"number":7,"head":{"sha":"{{head}}"},"base":{"ref":"{{baseRef}}"} } }"""));
 
-        await Assert.That(Read(sha, sha, "release/1.0")).IsEqualTo(
-            new PullRequestRef(7, sha.ToLowerInvariant(), false, sha.ToLowerInvariant(), "release/1.0"));
-        await Assert.That(Read("main", sha, "main")).IsNull();
-        await Assert.That(Read(sha, "HEAD~1", "main")!.BaseSha).IsNull();
-        await Assert.That(Read(sha, sha, "main\\n::set-env")!.BaseRef).IsNull();
-        await Assert.That(Read(sha, sha, new string('b', 300))!.BaseRef).IsNull();
+        await Assert.That(Read(sha, "release/1.0")).IsEqualTo(
+            new PullRequestRef(7, sha.ToLowerInvariant(), false, "release/1.0"));
+        await Assert.That(Read("main", "main")).IsNull();
+        await Assert.That(Read(sha, "main\\n::set-env")!.BaseRef).IsNull();
+        await Assert.That(Read(sha, new string('b', 300))!.BaseRef).IsNull();
     }
 
     [Test]

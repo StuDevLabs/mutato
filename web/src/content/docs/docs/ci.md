@@ -86,7 +86,7 @@ says which base it picked:
 | The job | What the run covers |
 | --- | --- |
 | `pull_request`, default checkout | The pull request's changes. Needs `fetch-depth: 2`. |
-| `pull_request`, with the head commit checked out (`ref:`) | The changes since it left the base branch. Needs `fetch-depth: 0`. |
+| `pull_request`, with the head commit checked out (`ref:`) | The changes since it left the base branch. Needs `fetch-depth: 0`. Refused on a fork's pull request, or once the base branch holds the change: drop `ref:` instead. |
 | `merge_group` (a merge queue) | The changes since the commit the queue builds on. Needs `fetch-depth: 2`, or `0` for a queue that rebases. |
 | `pull_request_target`, default checkout | Refused: it checks out the base branch, which has none of the changes. |
 | `push`, `schedule`, `workflow_dispatch` and other events with no pull request | Everything, changed or not. |

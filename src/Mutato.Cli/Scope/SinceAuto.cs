@@ -8,7 +8,7 @@ namespace Mutato.Cli.Scope;
 
 /// <summary>
 /// <c>--since auto</c>: works out what a run's changes are counted from. On a pull request or a merge queue in GitHub
-/// Actions it is the base GitHub recorded, once the checkout is seen to hold that change; on any other GitHub event
+/// Actions it is what GitHub merged the change into, once the checkout is seen to hold that change; on any other GitHub event
 /// there is none, and the run covers unchanged code too; outside CI it is where the checkout left the default branch.
 /// A job whose changes it can't tell for certain is refused: a wrong base would score the wrong code, or pass a run
 /// that tested none.
@@ -92,7 +92,7 @@ internal static class SinceAuto
         var head = Hash.Parse(pr.HeadSha);
         if (checkout.Head.Hash.Equals(head))
         {
-            return await HeadCheckoutBaseAsync(checkout, pr, into);
+            return await HeadCheckoutBaseAsync(checkout, pr, into, eventName);
         }
 
         var parents = await GitScope.ParentHashesAsync(checkout.Repo, checkout.Head);
@@ -106,54 +106,44 @@ internal static class SinceAuto
         }
 
         throw Refused($"this job is for {into}, but HEAD ({Short(checkout.Head)}) is neither its head commit "
-            + $"({pr.HeadSha[..12]}) nor the merge of it. " + (eventName == "pull_request_target"
-                ? "pull_request_target checks out the base branch, which has none of the pull request's changes: run "
-                + "mutato on the pull_request event"
-                : "Leave actions/checkout to its default ref, with fetch-depth: 2, or name the base: --since <ref>"));
+            + $"({pr.HeadSha[..12]}) nor the merge of it. {MergeCheckout(eventName)}");
     }
 
-    /// <summary>The merge base with the branch the pull request merges into, as it is now; else with the commit GitHub
-    /// recorded. A branch that holds HEAD already (a job re-run after the merge) says nothing about what the change
-    /// was. On a fork's pull request <c>origin</c> may be the fork, whose branch of that name can hold part of the
-    /// change, so only the recorded commit will do. It can be older than what the head has since merged, which puts the
-    /// base branch's changes in scope and leaves out a line the head put back to what it was at that commit.</summary>
-    private static async Task<Picked> HeadCheckoutBaseAsync(Checkout checkout, PullRequestRef pr, string into)
+    /// <summary>The merge base with the branch the pull request merges into. Refused when that branch can't tell what
+    /// the change is. On a fork's pull request <c>origin</c> may be the fork, whose branch of that name can hold part of
+    /// the change; and a branch that holds HEAD already (a job re-run after the merge) holds all of it. The base commit
+    /// in the payload is no substitute: it can be older than what the head has since taken in, and a line the head put
+    /// back to what it was at that commit would be left out.</summary>
+    private static async Task<Picked> HeadCheckoutBaseAsync(Checkout checkout, PullRequestRef pr, string into,
+        string eventName)
     {
-        var merged = false;
-        if (pr is { FromFork: false, BaseRef: { } branch }
-            && await GitScope.BranchHeadAsync(checkout.Repo, $"origin/{branch}", remote: true) is { } tip
-            && await MergeBaseAsync(tip) is { } atTip)
+        if (pr.FromFork)
         {
-            return new Picked(new SinceBase($"origin/{branch}", atTip),
-                $"{into}, whose head commit is checked out, from where it left origin/{branch}");
+            throw CantTell("and it comes from a fork, so origin may not be the repository it merges into");
         }
 
-        if (pr.BaseSha is { } sha && await checkout.Repo.GetCommitAsync(Hash.Parse(sha)) is { } recorded
-            && await MergeBaseAsync(recorded) is { } atRecorded)
+        var branch = $"origin/{pr.BaseRef}";
+        var tip = pr.BaseRef is null ? null : await GitScope.BranchHeadAsync(checkout.Repo, branch, remote: true);
+        var mergeBase = tip is null ? null : await TryMergeBaseAsync(checkout, tip);
+        if (mergeBase is null)
         {
-            return new Picked(new SinceBase(sha, atRecorded),
-                $"{into}, whose head commit is checked out, from where it left the base GitHub recorded, {sha[..12]}");
+            throw CantTell("without the history back to the branch it merges into");
         }
 
-        throw Refused(merged
-            ? $"{into} has its head commit checked out, and the branch it merges into already holds it, so there is no "
-            + "change to find. Name the base: --since <ref>"
-            : $"{into} has its head commit checked out, without the history back to the branch it merges into. Set "
-            + "fetch-depth: 0 on actions/checkout, or drop its ref: to check out the merge commit, which needs only "
-            + "fetch-depth: 2");
+        return mergeBase.Hash.Equals(checkout.Head.Hash)
+            ? throw CantTell($"and {branch} already holds it, so there is no change to find")
+            : new Picked(new SinceBase(branch, mergeBase),
+                $"{into}, whose head commit is checked out, from where it left {branch}");
 
-        async Task<Commit?> MergeBaseAsync(Commit target)
-        {
-            var found = await TryMergeBaseAsync(checkout, target);
-            if (found is null || !found.Hash.Equals(checkout.Head.Hash))
-            {
-                return found;
-            }
-
-            merged = true;
-            return null;
-        }
+        ExitException CantTell(string why) =>
+            Refused($"{into} has its head commit checked out, {why}. {MergeCheckout(eventName)}");
     }
+
+    /// <summary>How a job gets the merge commit, whose first parent is always the right base.</summary>
+    private static string MergeCheckout(string eventName) => eventName == "pull_request_target"
+        ? "pull_request_target checks out the base branch, which has none of the pull request's changes: run mutato on "
+        + "the pull_request event"
+        : "Drop ref: from actions/checkout to check out the merge commit, with fetch-depth: 2";
 
     private static async Task<Picked> MergeGroupBaseAsync(Checkout checkout, MergeGroupRef group)
     {

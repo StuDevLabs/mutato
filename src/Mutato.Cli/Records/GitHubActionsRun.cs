@@ -4,10 +4,8 @@ namespace Mutato.Cli.Records;
 
 /// <summary>The pull request a job runs for, and the commit at its head: on a <c>pull_request</c> event the job checks
 /// out a merge commit that is neither. <paramref name="FromFork"/>: its head is in another repository (or in one since
-/// deleted). <paramref name="BaseSha"/> and <paramref name="BaseRef"/>: the branch it merges into, at the commit GitHub
-/// recorded, which that branch may have moved past since.</summary>
-internal sealed record PullRequestRef(int Number, string HeadSha, bool FromFork = false, string? BaseSha = null,
-    string? BaseRef = null);
+/// deleted). <paramref name="BaseRef"/>: the branch it merges into.</summary>
+internal sealed record PullRequestRef(int Number, string HeadSha, bool FromFork = false, string? BaseRef = null);
 
 /// <summary>The commit a merge queue is testing and the one it builds on, from a <c>merge_group</c> event.</summary>
 internal sealed record MergeGroupRef(string HeadSha, string BaseSha);
@@ -105,8 +103,7 @@ internal sealed record GitHubActionsRun(
             pr.TryGetProperty("number", out var number) && number.TryGetInt32(out var n) && n > 0
             && pr.TryGetProperty("head", out var head) && CommitOf(head, "sha") is { } headSha
                 ? new PullRequestRef(n, headSha, FromFork(head, pr),
-                    pr.TryGetProperty("base", out var @base) ? CommitOf(@base, "sha") : null,
-                    pr.TryGetProperty("base", out @base) ? BranchOf(@base, "ref") : null)
+                    pr.TryGetProperty("base", out var @base) ? BranchOf(@base, "ref") : null)
                 : null);
 
     /// <summary>The merge group in the payload of a <c>merge_group</c> event, or null as for
