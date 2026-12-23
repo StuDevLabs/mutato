@@ -268,6 +268,59 @@ public class TestCodeFingerprintTests
         await Assert.That(Of(local + a + b, local)).IsNotEqualTo(Of(local + a, local + b));
     }
 
+    /// <summary>So does the name of one inside an attribute's argument, on its own or as an array's element.</summary>
+    [Test]
+    [Arguments("typeof(Local)")]
+    [Arguments("typeof(Local[])")]
+    [Arguments("typeof(System.Collections.Generic.List<Local>)")]
+    public async Task A_file_scoped_type_named_by_an_attribute_is_told_apart(string argument)
+    {
+        const string left = "file enum Local { A = 1 }\n", right = "file enum Local { A = 2 }\n";
+        var data = $"[Tests.Uses({argument})] public class Data {{ public static int N() => 1; }}\n";
+        var suite = Suite + """
+
+            public class UsesAttribute(Type type) : Attribute { public Type Type => type; }
+            public class PairTests { [Fact] public void Pair() { new Data(); Check.Equal(typeof(Data).GetCustomAttributes(false).Length, Data.N()); } }
+            """;
+
+        string Of(string first, string second)
+        {
+            var dir = Path.Combine(Path.GetTempPath(), "cli-tests", "test-code", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(Path.Combine(dir, ".git"));
+            try
+            {
+                var dll = Build(dir, "Suite.Tests", suite, null, ("/src/left/Helpers.cs", first),
+                    ("/src/right/Helpers.cs", second));
+                return TestCodeFingerprint.TryOpen(dll, null, TextWriter.Null)!.Of("PairTests.Pair");
+            }
+            finally
+            {
+                Directory.Delete(dir, true);
+            }
+        }
+
+        await Assert.That(Of(left + data, right)).IsEqualTo(Of(left + data, right));
+        await Assert.That(Of(left, right + data)).IsNotEqualTo(Of(left + data, right));
+    }
+
+    /// <summary>An attribute that takes a file-scoped enum's value still decodes, so a source path beside it is written
+    /// from the checkout's root.</summary>
+    [Test]
+    public async Task A_file_scoped_enum_in_an_attribute_moves_nothing_in_another_checkout()
+    {
+        var suite = Suite + """
+
+            file enum Local { A = 1 }
+            file class LevelAttribute(Local level, [System.Runtime.CompilerServices.CallerFilePath] string file = "") : Attribute { public Local Level => level; public string File => file; }
+            public class LevelTests { [Fact, Level(Local.A)] public void Level() => Check.Equal(1, 1); }
+            """;
+
+        string Of(string source) => Hashes(source, "LevelTests.Level").Values.Single();
+
+        await Assert.That(Of(suite)).IsEqualTo(Of(suite));
+        await Assert.That(Of(suite)).IsNotEqualTo(Of(suite.Replace("Level(Local.A)", "Level((Local)2)")));
+    }
+
     [Test]
     public async Task A_caller_line_number_crossing_an_opcode_boundary_moves_nothing()
     {
