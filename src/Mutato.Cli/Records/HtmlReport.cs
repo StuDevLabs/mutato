@@ -30,7 +30,8 @@ internal static class HtmlReport
         ReportTests? tests = null,
         string? noScore = null,
         int? high = null,
-        int? thresholdBreak = null)
+        int? thresholdBreak = null,
+        DiffScope? diff = null)
     {
         tests ??= ReportTests.None;
         // CompileError mutants are engine artifacts (backstop-reverted), not test
@@ -82,6 +83,15 @@ internal static class HtmlReport
             w.WriteNumber("high", gradeHigh);
             w.WriteNumber("low", gradeLow);
             w.WriteEndObject();
+            // A --since run's score is the changed lines', and the page says so beside it.
+            if (diff is not null)
+            {
+                w.WriteStartObject("diff");
+                w.WriteString("title", DiffScope.Title);
+                w.WriteString("since", diff.Since);
+                w.WriteString("base", diff.ShortBase);
+                w.WriteEndObject();
+            }
             // Why the run gives no score: every warm run stuck with no test running, so the page shows no
             // percentage anywhere, as the console shows none, and its trust note says why.
             if (noScore is not null)

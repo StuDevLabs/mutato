@@ -588,6 +588,7 @@ internal static class DetachedRun
                 : $"score {c.Score:0.#}%")
               + $" ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
               + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
+              + (last.Diff is { } d ? $"; {char.ToLowerInvariant(d.Label[0])}{d.Label[1..]}" : "")
               + (c.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(c.Unverified)}" : "")
               + (c.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedNote(c.Unconfirmed)}" : "")
               + (c.Ignored > 0 ? $"; {c.Ignored} ignored by disable comments" : "")
@@ -595,7 +596,8 @@ internal static class DetachedRun
         return exitCode switch
         {
             ExitCodes.Completed => counts is not null ? $"completed: {counts}"
-                : last.NothingToMutate is { } why ? $"completed — no mutants in scope ({why})"
+                : last.NothingToMutate is { } why
+                    ? $"completed — {(last.Diff is null ? "no mutants in scope" : "nothing to mutate in the diff")} ({why})"
                     : "completed",
             ExitCodes.BelowBreak => $"completed, below the break threshold: {counts ?? "see the report"}",
             // A cancel that stopped the build ends it with the build's own failure, not 130.

@@ -39,7 +39,9 @@ internal sealed record RunSummary(
     // Kills a deadline guard made by stopping a wait: a failing test, but a timeout by another name.
     int TimeoutGuard = 0,
     // Kills the alone pass stopped before reading again; not in Killed or the score.
-    int Unconfirmed = 0)
+    int Unconfirmed = 0,
+    // What a --since run was compared with: its score covers only the changed lines. Null for any other run.
+    DiffScope? Diff = null)
 {
     /// <summary>The covered mutants the score leaves out.</summary>
     public int LeftOut => Unverified + Unconfirmed;
@@ -129,6 +131,11 @@ internal static class SummaryRenderer
     /// card, which draws the score its own way.</summary>
     internal static IEnumerable<(string Label, string Body)> HeadRows(RunSummary s, bool color)
     {
+        // First, because it says what the score is a score of.
+        if (s.Diff is { } diff)
+        {
+            yield return ("scope", Esc(color, diff.Label));
+        }
         // The covered score alone hides how much no test reaches. Past UntestedShare, name where they are: a test
         // that reaches those files is the next step.
         if (UntestedPercent(s) is >= UntestedShare and var pct)
@@ -308,7 +315,7 @@ internal static class SummaryRenderer
                 string why = RunOutcome.NoVerifiedScore(s.Unverified, s.Unconfirmed);
                 return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
             }
-            return ("dim", "no mutants");
+            return ("dim", s.Diff is null ? "no mutants" : "no scored mutants in the diff");
         }
 
         if (below)
@@ -335,11 +342,12 @@ internal static class SummaryRenderer
     {
         var (scol, verdict) = ScoreStyle(s);
         // No verified score is no number at all; a 0.0% would read as measured (the results card shows none).
-        if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut) || s.SystemicHardKills > 0)
+        var (score, measured) = MeasuredScore(s);
+        if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut) || s.SystemicHardKills > 0
+            || (s.Diff is not null && !measured))
         {
             return C(color, scol, verdict);
         }
-        var (score, _) = MeasuredScore(s);
         string words = verdict.Length == 0 ? "" : $" · {C(color, scol, verdict)}";
         return $"{C(color, $"bold {scol}", $"{score:F1}%")}{words}";
     }

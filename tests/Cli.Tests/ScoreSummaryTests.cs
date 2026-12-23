@@ -418,7 +418,7 @@ public class ScoreSummaryTests
         await Assert.That(none).DoesNotContain(l => l.Contains("unverified", StringComparison.Ordinal));
     }
 
-    private static JsonDocument Payload(string html)
+    internal static JsonDocument Payload(string html)
     {
         const string marker = "window.REPORT=";
         int start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;

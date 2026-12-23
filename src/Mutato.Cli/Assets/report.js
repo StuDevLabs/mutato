@@ -110,11 +110,17 @@
     // The run's counts (R.totals), the ones the gate reads: they include scored mutants with no source to list,
     // which the per-file counts don't.
     const t = { k: R.totals.killed, s: R.totals.survived, n: R.totals.noCoverage, u: R.totals.unverified || 0, q: R.totals.unconfirmed || 0 };
-    const all = R.noScore ? 0 : t.k + t.s + t.n;
+    const ran = t.k + t.s + t.n;
+    const all = R.noScore ? 0 : ran;
     const allPct = all ? 100 * t.k / all : 0;
     const uv = t.u ? `<div class="allscore uv" title="${esc(UV_TITLE)}"><b>${t.u}</b> unverified survivor${t.u > 1 ? "s" : ""} left out</div>` : "";
     const uc = t.q ? `<div class="allscore uv" title="${esc(UC_TITLE)}"><b>${t.q}</b> unconfirmed kill${t.q > 1 ? "s" : ""} left out</div>` : "";
-    return `<div class="score${all ? " " + scoreCls(allPct) : R.noScore ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + uv + uc;
+    // What a --since run's score is a score of: facts, not a warning.
+    const diff = R.diff
+      ? `<div class="diff"><b>${esc(R.diff.title)}</b><dl><dt>since</dt><dd>${esc(R.diff.since)}</dd><dt>merge base</dt><dd>${esc(R.diff.base)}</dd></dl></div>`
+      : "";
+    // No score is a caution only when mutants ran and measured nothing.
+    return `<div class="score${all ? " " + scoreCls(allPct) : R.noScore && ran ? " bad" : ""}" ${R.noScore ? `title="${esc(R.noScore)}"` : ""}>${all ? allPct.toFixed(1) + "%" : "–"}<small>${R.noScore ? "no score" : "mutation score"}</small></div>` + diff + uv + uc;
   }
 
   // ── skeleton ──
@@ -202,10 +208,12 @@
     // The run's count, as in the header: one with no source to list has no row below, but is unconfirmed all the same.
     const unconfirmed = R.totals.unconfirmed || 0;
     const hero = total.s === 0 && total.u === 0 && !unconfirmed && total.k > 0
-      ? `<div class="hero Killed">${icon()}<span>No surviving mutants — every covered mutant was killed.</span></div>`
+      ? `<div class="hero Killed">${icon()}<span>No surviving mutants${R.diff ? " in the changed lines" : ""} — every covered mutant was killed.</span></div>`
       : total.s > 0
         ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
-        : "";
+        : R.noScore && !(R.totals.killed + R.totals.survived + R.totals.noCoverage)
+          ? `<div class="hero none">${icon()}<span><b>Nothing to mutate${R.diff ? " in the diff" : ""}</b>: ${esc(R.noScore)}.</span></div>`
+          : "";
     // Their own line, as no cover has its own column: not test gaps until a fresh process decides them.
     const uvHero = total.u
       ? `<div class="hero u">${icon("FirstTouch")}<span><b>${total.u} survivor${total.u > 1 ? "s" : ""} not verified</b>: first touch, over the reroute budget. They are left out of the score and the survivors above: on the suites checked by hand most of them were really killed. Scope the run (<code>--filter</code>/<code>--files</code>) to decide them in a fresh process.</span></div>`
@@ -214,7 +222,7 @@
       ? `<div class="hero u">${icon("Unconfirmed")}<span><b>${unconfirmed} kill${unconfirmed > 1 ? "s" : ""} not confirmed</b>: read beside other lanes, where a busy machine can end a run, and not read again alone before that pass stopped. They are left out of the score. Scope the run (<code>--filter</code>/<code>--files</code>) with <code>--workers 1</code> to decide them.</span></div>`
       : "";
     document.getElementById("main").innerHTML = `<div class="pad">
-      <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants</div>
+      <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants${R.diff ? " · changed lines only" : ""}</div>
       ${hero}${uvHero}${ucHero}
       <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th>${total.q ? `<th class="r" title="${esc(UC_TITLE)}">Unconfirmed</th>` : ""}<th class="r">Survived</th>${total.u ? `<th class="r" title="${esc(UV_TITLE)}">Unverified</th>` : ""}<th class="r">No cover</th><th class="r">Mutants</th></tr>
       ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">

@@ -211,6 +211,11 @@ internal sealed record SurvivorsPage
     {
         get; init;
     }
+    /// <summary>What a <c>--since</c> run was compared with, which the totals and the lists are limited to.</summary>
+    public DiffScope? Diff
+    {
+        get; init;
+    }
     /// <summary>The run's trust notes: anything that qualifies how far its verdicts can be trusted.</summary>
     public IReadOnlyList<string> Trust
     {
@@ -435,6 +440,7 @@ internal static class RunQueries
             Totals = results.Totals,
             Guidance = Guidance,
             Aborted = results.Aborted,
+            Diff = results.Diff,
             Trust = results.Trust,
             Files = files,
             Groups = groups,
@@ -490,6 +496,10 @@ internal static class RunQueries
             + (t.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(t.Unverified)}, listed as untrusted" : "")
             + (t.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedNote(t.Unconfirmed)}, listed as untrusted" : "")
             + (t.Ignored > 0 ? $"; {t.Ignored} ignored by disable comments, not in the score" : "");
+        if (page.Diff is { } diff)
+        {
+            yield return $"  {diff.Label}";
+        }
         foreach (var note in page.Trust)
         {
             yield return $"  ! {note}";

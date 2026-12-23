@@ -69,7 +69,8 @@ internal sealed class RunReporter : IDisposable
     public void SelectorsChecked(string? files) =>
         Update(s => s with { SelectorsChecked = true, Files = files }, force: true);
 
-    public void NothingToMutate(string why) => Update(s => s with { NothingToMutate = why }, force: true);
+    public void NothingToMutate(string why, DiffScope? diff = null) =>
+        Update(s => s with { NothingToMutate = why, Diff = diff }, force: true);
 
     public void Catalog(int total) => Interlocked.Exchange(ref mutants, total);
 
@@ -122,6 +123,7 @@ internal sealed class RunReporter : IDisposable
                 Pending = s.Scored - s.Killed - s.Survived - s.NoCoverage - s.LeftOut,
                 Score = Math.Round(SummaryRenderer.MeasuredScore(s).Score, 1),
             },
+            Diff = s.Diff,
             Eta = null,
         }, force: true);
     }

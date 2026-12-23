@@ -82,7 +82,8 @@ internal static class RunReport
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
             SystemicHardKills: sweep.Runs.SystemicHardKills,
             Alone: sweep.Alone,
-            TimeoutGuard: sweep.Runs.GuardKilled);
+            TimeoutGuard: sweep.Runs.GuardKilled,
+            Diff: DiffScope.Of(plan));
         ui.Summary(summary);
         if (ctx.Audit is { Clean: false } bad)
         {
@@ -286,7 +287,7 @@ internal static class RunReport
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
                 outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
-                ctx.Tests, ctx.TargetOf));
+                ctx.Tests, ctx.TargetOf, summary.Diff));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)
@@ -307,7 +308,8 @@ internal static class RunReport
                     ? RunSummary.SystemicNoteFor(sweep.Runs.SystemicHardKills)
                     : null,
                 high: plan.Config.Thresholds?.High,
-                thresholdBreak: plan.ThresholdBreak));
+                thresholdBreak: plan.ThresholdBreak,
+                diff: summary.Diff));
             RunReporter.Current?.ReportWritten(hf);
         }
         if (ctx.GitHub is { } gh)
@@ -321,7 +323,10 @@ internal static class RunReport
                 Directory.GetCurrentDirectory(), reportedCoverage ??= ctx.ReportedCoverage(),
                 ctx.Baselines ?? new Dictionary<string, double>(), ctx.Tests ?? ReportTests.None,
                 [.. TrustNotesOf().Select(n => n.Text)], ctx.TargetOf, ctx.TargetFileName, sweep.Runs.TimeoutKilled + sweep.Runs.CrashKilled + sweep.Runs.GuardKilled,
-                ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()));
+                ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()) with
+            {
+                Diff = summary.Diff,
+            });
         }
         // Every warm run stuck with no test running, so nothing here is a result: 1, as an empty baseline exits.
         return sweep.Runs.SystemicHardKills > 0 && !ctx.Aborted
@@ -382,16 +387,35 @@ internal static class RunReport
         }
 
         var file = gh.StepSummary!;
-        var room = StepSummary.MaxBytes - (File.Exists(file) ? new FileInfo(file).Length : 0);
+        var room = StepSummary.RoomIn(file);
         var tip = gh.CouldPublishToPullRequest ? SummaryTip.PullRequest : SummaryTip.None;
         // The run's own copy opens for anyone who can read the repository; the pull request's, only for those who have
         // turned its preview on, so it leads only when it is the one there is.
         var reportUrl = uploadedUrl ?? pullRequestUrl;
-        var section = StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl, tip, room,
-            pullRequestUrl: uploadedUrl is null ? null : pullRequestUrl);
+        AppendSection(file, StepSummary.Render(outcome, summary, ctx.TargetFileName, ctx.TargetOf, gh, reportUrl, tip,
+            room, pullRequestUrl: uploadedUrl is null ? null : pullRequestUrl), ui.Report);
+    }
+
+    /// <summary>The job summary's section for a <c>--since</c> run that ended before the baseline with nothing to
+    /// mutate: without one, the job's page can't tell it from a run that never happened.</summary>
+    /// <param name="disabled">The mutants of the diff a disable comment took out, which the section lists.</param>
+    public static void WriteGitHubNothingToMutate(GitHubActionsRun? gh, DiffScope diff, string target, string why,
+        IReadOnlyList<Mutant> disabled, Action<string> report)
+    {
+        if (gh is not { WritesSummary: true, StepSummary: { } file })
+        {
+            return;
+        }
+
+        AppendSection(file, StepSummary.NothingToMutate(diff, target, why, disabled, gh, StepSummary.RoomIn(file)),
+            report);
+    }
+
+    private static void AppendSection(string file, string? section, Action<string> report)
+    {
         if (section is null)
         {
-            ui.Report("  note      : no room left in the GitHub job summary (1 MiB a step) for the run's section");
+            report("  note      : no room left in the GitHub job summary (1 MiB a step) for the run's section");
             return;
         }
 
@@ -401,7 +425,7 @@ internal static class RunReport
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            ui.Report($"  note      : couldn't write the GitHub job summary: {e.Message}");
+            report($"  note      : couldn't write the GitHub job summary: {e.Message}");
         }
     }
 

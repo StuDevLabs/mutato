@@ -94,6 +94,16 @@ tr.grp .caret { display: inline-block; width: 1em; color: var(--survived) }
 .allscore.uv { cursor: help }
 .allscore.uv b { color: var(--suspect) }
 
+/* What a --since run's score covers: information, so in the page's neutral colours. */
+.diff {
+  margin-top: 12px; padding: 8px 12px; border-radius: 8px;
+  background: var(--panel2); border: 1px solid var(--line); font-size: 12px;
+}
+.diff b { font-weight: 600 }
+.diff dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; margin: 4px 0 0 }
+.diff dt { color: var(--dim) }
+.diff dd { margin: 0; font: 12px/1.55 var(--mono); overflow-wrap: anywhere }
+
 .meter {
   height: 7px; border-radius: 4px; background: var(--ink);
   overflow: hidden; display: flex; margin: 12px 0 12px;
@@ -221,6 +231,9 @@ h2 { margin: 0; font: 650 18px var(--mono) }
   background: color-mix(in srgb, var(--survived) 6%, var(--panel));
   color: var(--survived);
 }
+
+/* A run that had nothing to mutate: neither a pass nor a warning. */
+.hero.none { border-color: var(--line); background: var(--panel); color: var(--fg); font-weight: 400 }
 
 /* Survivors not verified and kills not confirmed, shown apart from the ones that count. */
 .hero.u {

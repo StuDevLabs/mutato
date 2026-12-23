@@ -669,7 +669,8 @@ internal sealed class McpTools(string defaultDir, TimeProvider time)
             + "close), untrusted (never scored or timed out: don't write tests for these), noCoverage (no test runs "
             + "the code) and ignored (a disable comment took it out of the run: leave these alone). Each entry has a "
             + "handle that stays the same across runs, file:line, operator, the change, its member (and, for C#, the member's signature, which names one overload), both as start_run's filter "
-            + "takes them, and the covering tests. Totals and the score come first.",
+            + "takes them, and the covering tests. Totals and the score come first; with a diff beside them, they cover only "
+            + "the lines changed since its ref, not the project.",
         InputSchema = new InputSchema
         {
             Properties = new()

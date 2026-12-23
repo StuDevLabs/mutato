@@ -54,13 +54,17 @@ internal static class ReportSchema
     /// names the tests <c>killedBy</c> and <c>coveredBy</c> refer to, as the schema's <c>testFiles</c>.
     /// <paramref name="targetOf"/> names each mutant's target in a run with several (null with one): the schema keys
     /// files by path alone, so a source file compiled into several targets (a linked file) lists each target's mutants
-    /// side by side, and each says which it is.</summary>
+    /// side by side, and each says which it is. <paramref name="diff"/> is what a <c>--since</c> run was compared with,
+    /// carried in the schema's free-form <c>config</c>: the schema has no field for a partial report. When such a run had
+    /// nothing to mutate, <paramref name="nothingToMutate"/> says why the report is empty.</summary>
     public static string BuildReport(
         RunOutcome outcome,
         int? high = null, int? low = null,
         IReadOnlyDictionary<int, string[]>? coveredBy = null,
         ReportTests? tests = null,
-        Func<Mutant, string>? targetOf = null)
+        Func<Mutant, string>? targetOf = null,
+        DiffScope? diff = null,
+        string? nothingToMutate = null)
     {
         var (reportHigh, reportLow) = Thresholds(high, low);
 
@@ -162,6 +166,20 @@ internal static class ReportSchema
             ["thresholds"] = new JsonObject { ["high"] = reportHigh, ["low"] = reportLow },
             ["files"] = files,
         };
+        if (diff is not null)
+        {
+            var scope = new JsonObject
+            {
+                ["label"] = diff.Label,
+                ["since"] = diff.Since,
+                ["base"] = diff.Base,
+            };
+            if (nothingToMutate is not null)
+            {
+                scope["nothingToMutate"] = nothingToMutate;
+            }
+            report["config"] = new JsonObject { ["diff"] = scope };
+        }
         if (tests is { Files.Count: > 0 })
         {
             var testFiles = new JsonObject();
