@@ -180,7 +180,9 @@ public class TestCodeFingerprintTests
         // differently.
         var suite = Suite + "\nfile static class Local { public static int Four => 4; }"
             + "\npublic class LocalTests { [Fact] public void UsesLocal() => Check.Equal(Lib.Twice(2), Local.Four); }";
+
         string Of(string source) => Hashes(source, "LocalTests.UsesLocal").Values.Single();
+
         await Assert.That(Of(suite)).IsEqualTo(Of(suite));
         await Assert.That(Of(suite)).IsNotEqualTo(Of(suite.Replace("Four => 4", "Four => 5")));
     }

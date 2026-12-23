@@ -1,5 +1,5 @@
-using System.Runtime.InteropServices;
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Google.Protobuf;
@@ -697,7 +697,10 @@ internal sealed class RunHistory
         + (platform.Length == 0 ? "" : $";platform={platform}");
 
     /// <summary>The operating system and processor this run's tests run on, such as <c>linux-x64</c>.</summary>
-    public static string Platform { get; } =
+    public static string Platform
+    {
+        get;
+    } =
         (OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux")
         + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
 

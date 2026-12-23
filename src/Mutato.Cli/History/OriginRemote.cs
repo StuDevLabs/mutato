@@ -55,7 +55,9 @@ internal static class OriginRemote
                 return null;
             }
             return uri.IsFile ? Local(uri.LocalPath)
-                : Hosted(uri.IsDefaultPort || uri.Scheme == "ssh" ? uri.Host : $"{uri.Host}:{uri.Port}", uri.AbsolutePath);
+                : Hosted(
+                    uri.IsDefaultPort || uri.Scheme == "ssh" ? uri.Host : $"{uri.Host}:{uri.Port}",
+                    uri.AbsolutePath);
         }
 
         // git's short form, [user@]host:path. One letter before the colon is a Windows drive.

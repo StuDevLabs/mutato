@@ -448,13 +448,16 @@ public class RunHistoryTests
                 Directory.CreateDirectory(git);
                 File.WriteAllText(Path.Combine(git, "config"), "[core]\n\tbare = false\n[remote \"upstream\"]\n"
                     + "\turl = https://example.com/else/where.git\n"
-                    + (origin is null ? "" : $"[remote \"origin\"]\n\turl = {origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"));
+                    + (origin is null
+                        ? ""
+                        : $"[remote \"origin\"]\n\turl = {origin}\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n"));
                 return HistoryStore.DefaultPath(Path.Combine(dir, checkout, "src", "Lib", "Lib.csproj"));
             }
 
             var first = PathIn("one", "https://example.com/Acme/Widgets.git");
             await Assert.That(PathIn("runner-7/work", "git@example.com:acme/widgets.git")).IsEqualTo(first);
-            await Assert.That(PathIn("three", "https://x-access-token:s3cret@example.com/Acme/Widgets")).IsEqualTo(first);
+            await Assert.That(PathIn("three", "https://x-access-token:s3cret@example.com/Acme/Widgets")).IsEqualTo(
+                first);
             await Assert.That(first).Contains(Path.DirectorySeparatorChar + "widgets-");
             await Assert.That(PathIn("fork", "https://example.com/someone/Widgets.git")).IsNotEqualTo(first);
             await Assert.That(PathIn("bare-a", null)).IsNotEqualTo(PathIn("bare-b", null));
@@ -1168,12 +1171,16 @@ public class RunHistorySetupTests
     [Test]
     public async Task A_verdict_from_another_platform_is_not_reused()
     {
-        string On(string platform) => RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug",
+        string On(
+            string platform) => RunHistory.SetupOf("../tests/Unit/Unit.csproj", ".NETCoreApp,Version=v10.0", "Debug",
             platform: platform);
+
         var h = new RunHistory();
-        await Assert.That(h.CanReuse(Survivor(On("linux-x64")), 1, HistoryRoute.Warm, "xunit", 5, setup: On("linux-x64")))
+        await Assert.That(
+                h.CanReuse(Survivor(On("linux-x64")), 1, HistoryRoute.Warm, "xunit", 5, setup: On("linux-x64")))
             .IsTrue();
-        await Assert.That(h.CanReuse(Survivor(On("linux-x64")), 1, HistoryRoute.Warm, "xunit", 5, setup: On("macos-arm64")))
+        await Assert.That(
+                h.CanReuse(Survivor(On("linux-x64")), 1, HistoryRoute.Warm, "xunit", 5, setup: On("macos-arm64")))
             .IsFalse();
         await Assert.That(RunHistory.Platform).Contains("-");
     }
