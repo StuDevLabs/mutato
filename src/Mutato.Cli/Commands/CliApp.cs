@@ -160,7 +160,7 @@ internal static class CliApp
         };
         var history = new Option<string?>("--history")
         {
-            Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every worktree of the clone; MUTATO_CACHE_DIR moves the cache)"
+            Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every clone and worktree of the repository; MUTATO_CACHE_DIR moves the cache)"
         };
         var noHistory = new Option<bool>("--no-history")
         { Description = "neither read nor write the run history" };

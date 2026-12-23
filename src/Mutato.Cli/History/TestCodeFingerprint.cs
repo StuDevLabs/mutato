@@ -38,7 +38,7 @@ internal sealed class TestCodeFingerprint
     private static readonly Regex MappedRoot = new(@"^[/\\]_[0-9]*[/\\]", RegexOptions.CultureInvariant);
 
     private static readonly Regex Ordinals = new(
-        @"(?<=__|DisplayClass|\|)[0-9]+(?=_)|(?<=d__)[0-9]+|(?<=@)[0-9]+(-[0-9]+)?",
+        @"(?<=__|DisplayClass|\|)[0-9]+(?=_)|(?<=d__)[0-9]+|(?<=@)[0-9]+(-[0-9]+)?|(?<=>F)[0-9A-F]{64}(?=__)",
         RegexOptions.CultureInvariant);
 
     private static readonly string[] Lifecycle = [".ctor", ".cctor", "Dispose", "DisposeAsync", "InitializeAsync"];
@@ -2002,6 +2002,8 @@ internal sealed class TestCodeFingerprint
 
     /// <summary>Compiler-generated names carry ordinals that move when a method is added above: the method's
     /// (<c>&lt;M&gt;d__12</c>, the <c>5</c> of <c>&lt;M&gt;b__5_0</c>) and F#'s line (<c>clo@123-4</c>); they are blanked.
+    /// So is the hash of a source file's full path that names its <c>file</c>-scoped types
+    /// (<c>&lt;File&gt;F0123…__Type</c>), which differs in every checkout.
     /// A lambda's own ordinal within its method (the <c>0</c>) stays, so swapping two lambdas' bodies moves the hash.
     /// </summary>
     internal static string Normalize(string name) =>

@@ -174,6 +174,18 @@ public class TestCodeFingerprintTests
     }
 
     [Test]
+    public async Task A_file_scoped_type_moves_only_with_its_code()
+    {
+        // The compiler names a file-scoped type by a hash of its source file's full path, so each checkout names it
+        // differently.
+        var suite = Suite + "\nfile static class Local { public static int Four => 4; }"
+            + "\npublic class LocalTests { [Fact] public void UsesLocal() => Check.Equal(Lib.Twice(2), Local.Four); }";
+        string Of(string source) => Hashes(source, "LocalTests.UsesLocal").Values.Single();
+        await Assert.That(Of(suite)).IsEqualTo(Of(suite));
+        await Assert.That(Of(suite)).IsNotEqualTo(Of(suite.Replace("Four => 4", "Four => 5")));
+    }
+
+    [Test]
     public async Task A_caller_line_number_crossing_an_opcode_boundary_moves_nothing()
     {
         // The compiler writes a line up to 127 as ldc.i4.s and one past it as ldc.i4: every caller-info call here

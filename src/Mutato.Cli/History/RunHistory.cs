@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
@@ -682,14 +683,23 @@ internal sealed class RunHistory
     /// tests run (parallel collections or not); a suite without such files leaves them out.
     /// <paramref name="runtime"/> is <see cref="WorkerPool.RuntimeSetup"/>: the runtime the workers start on and the
     /// tests' runtimeconfig properties they carry, so an edit to those alone stops reuse, and a run whose workers
-    /// fell back to mutato's own config shares a setup with no other run.</summary>
+    /// fell back to mutato's own config shares a setup with no other run.
+    /// <paramref name="platform"/> is <see cref="Platform"/>: a history carried between machines, as a CI cache is, holds
+    /// no verdict for another operating system or processor.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,
-        TestSelection? selection = null, bool optimized = false, string runnerSettings = "", string runtime = "") =>
+        TestSelection? selection = null, bool optimized = false, string runnerSettings = "", string runtime = "",
+        string platform = "") =>
         $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}"
         + (selection is null ? "" : $";selection={selection.Key()}")
         + (optimized ? ";optimize" : "")
         + (runnerSettings.Length == 0 ? "" : $";runner={runnerSettings}")
-        + (runtime.Length == 0 ? "" : $";runtime={runtime}");
+        + (runtime.Length == 0 ? "" : $";runtime={runtime}")
+        + (platform.Length == 0 ? "" : $";platform={platform}");
+
+    /// <summary>The operating system and processor this run's tests run on, such as <c>linux-x64</c>.</summary>
+    public static string Platform { get; } =
+        (OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux")
+        + "-" + RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant();
 
     /// <summary>A hash of the runner settings files beside <paramref name="testDll"/> that the in-process hosts load
     /// (xUnit's xunit.runner.json and &lt;assembly&gt;.xunit.runner.json, and Microsoft.Testing.Platform's

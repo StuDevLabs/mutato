@@ -223,6 +223,8 @@ job by themselves. To fail it below a score, set `thresholds.break` in
 
 ### Keeping the run history
 
-Mutato remembers each mutant's verdict between runs, which makes the next run
-faster. A CI runner starts empty, so cache the history directory between
-runs: see [the run history in CI](/docs/configuration/#in-ci).
+Mutato remembers each mutant's verdict between runs, which speeds up jobs that
+score the whole target with `--reuse`. A CI runner starts empty, so those jobs
+need to cache the history directory: see
+[the run history in CI](/docs/configuration/#in-ci). Pull request jobs don't
+need it.
