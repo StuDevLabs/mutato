@@ -96,7 +96,7 @@ public class RecheckMemoryTests
             h.Next(new Dictionary<ulong, HistoryEntry>(), new HistorySource("", Engine, Host, 0), today,
                 [
                     new SuiteObservation(
-                        Saw(answer) with { Build = RecheckMemory.ObservedUnder(Build, mutants, answer) },
+                        Saw(answer) with { Mutants = mutants },
                         null)
                 ]);
 
@@ -114,6 +114,17 @@ public class RecheckMemoryTests
         await Assert.That(Taken(failed, null)).IsNull();
         await Assert.That(Taken(failed, some)).IsNull();
         await Assert.That(Taken(failed, others)).IsNull();
+
+        // Clean passes over many other scopes don't push the failure out of the capped records.
+        var churned = Enumerable.Range(10, RecheckMemory.MaxRecords + 1)
+            .Aggregate(failed, (h, id) => Then(h, new HashSet<int> { id }, RecheckAnswer.Clean));
+        var again = Then(Then(churned, some, RecheckAnswer.Clean), some, RecheckAnswer.Clean);
+        await Assert.That(Taken(again, some)).IsNull();
+
+        // A partial pass that never answered restarts the whole build's streak, and its own.
+        var unanswered = Then(whole, some, RecheckAnswer.NoAnswer);
+        await Assert.That(Taken(unanswered, null)).IsNull();
+        await Assert.That(Taken(unanswered, some)).IsNull();
     }
 
     [Test]

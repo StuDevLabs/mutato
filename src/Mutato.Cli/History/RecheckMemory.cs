@@ -37,14 +37,16 @@ internal enum RecheckAnswer
     NoAnswer,
 }
 
-/// <summary>What this run's second pass found, for the history to fold in.</summary>
+/// <summary>What this run's second pass found, for the history to fold in. <paramref name="Mutants"/>: the ones it
+/// answers for, when it ran only the tests that reach them.</summary>
 internal sealed record RecheckObservation(
     ulong Build,
     string Engine,
     string Host,
     string Setup,
     RecheckAnswer Answer,
-    IReadOnlyList<ulong> FirstTouch);
+    IReadOnlyList<ulong> FirstTouch,
+    IReadOnlySet<int>? Mutants = null);
 
 /// <summary>
 /// When a run can take the second unmutated pass's answer from the run history instead of running it again.
@@ -86,12 +88,6 @@ internal static class RecheckMemory
         return BinaryPrimitives.ReadUInt64LittleEndian(hash.GetHashAndReset());
     }
 
-    /// <summary>The build a pass that gave <paramref name="answer"/> is remembered under. One over part of the tests
-    /// answers for its own <paramref name="mutants"/> only, but its failure is the whole build's: those tests don't run
-    /// twice clean, whichever pass they are in.</summary>
-    public static ulong ObservedUnder(ulong build, IReadOnlySet<int>? mutants, RecheckAnswer answer) =>
-        mutants is null || answer == RecheckAnswer.Failed ? build : Scoped(build, mutants);
-
     /// <summary>The record a run can take instead of running the pass, or null: same build, engine, host and setup,
     /// never failed, clean <see cref="CleanStreakToSkip"/> times in a row, and run within the last <see cref="RunEvery"/>
     /// history runs and <see cref="RunHistory.RefreshDays"/> days. Histories read as one (several targets, ADR 0002) can
@@ -121,18 +117,29 @@ internal static class RecheckMemory
 
     /// <summary>The records after <paramref name="observed"/>, run at history run <paramref name="runs"/>: a clean pass
     /// extends the streak and replaces the first-touch set, a failure marks the build for good, and no answer restarts
-    /// the streak. Records no run has refreshed for <see cref="RunHistory.RetainDays"/> days age out.</summary>
+    /// the streak. Records no run has refreshed for <see cref="RunHistory.RetainDays"/> days age out.
+    /// <para>A pass over part of the tests answers for its own mutants only, but one that wasn't clean counts against the
+    /// whole build too: those tests are in the whole pass as well. Once a build has failed, a clean partial pass only keeps
+    /// that record fresh, so runs of many scopes can't push it past the cap.</para></summary>
     public static List<RecheckRecord> Fold(IEnumerable<RecheckRecord> before, RecheckObservation? observed, uint runs,
         int today)
     {
         var next = before.Where(r => today - r.SeenDay <= RunHistory.RetainDays).ToList();
-        if (observed is { } o)
+        if (observed is not { } o)
         {
-            var at = next.FindIndex(r => r.SameKey(o.Build, o.Engine, o.Host, o.Setup));
+            return Capped(next);
+        }
+        ulong[] builds = o.Mutants is not { } mutants
+            || next.Exists(r => r.Failed && r.SameKey(o.Build, o.Engine, o.Host, o.Setup)) ? [o.Build]
+            : o.Answer == RecheckAnswer.Clean ? [Scoped(o.Build, mutants)]
+                : [o.Build, Scoped(o.Build, mutants)];
+        foreach (var build in builds)
+        {
+            var at = next.FindIndex(r => r.SameKey(build, o.Engine, o.Host, o.Setup));
             var prior = at >= 0 ? next[at] : null;
             var failed = (prior?.Failed ?? false) || o.Answer == RecheckAnswer.Failed;
             var record = new RecheckRecord(
-                o.Build,
+                build,
                 o.Engine,
                 o.Host,
                 o.Setup,
@@ -150,7 +157,10 @@ internal static class RecheckMemory
                 next.Add(record);
             }
         }
-        return next.OrderByDescending(r => r.SeenRun).ThenByDescending(r => r.SeenDay).Take(MaxRecords).ToList();
+        return Capped(next);
+
+        static List<RecheckRecord> Capped(List<RecheckRecord> records) =>
+            records.OrderByDescending(r => r.SeenRun).ThenByDescending(r => r.SeenDay).Take(MaxRecords).ToList();
     }
 
     /// <summary>

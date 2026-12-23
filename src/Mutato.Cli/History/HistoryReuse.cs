@@ -227,13 +227,7 @@ internal static class HistoryReuse
                 firstTouch.Add(key);
             }
         }
-        return new RecheckObservation(
-            RecheckMemory.ObservedUnder(b, mutants, a),
-            VerdictEpoch.Engine,
-            host,
-            setup,
-            a,
-            firstTouch);
+        return new RecheckObservation(b, VerdictEpoch.Engine, host, setup, a, firstTouch, mutants);
     }
 
     /// <summary>What this run observed of each mutant, for the history (see <see cref="Save"/>). A reused verdict
