@@ -71,6 +71,19 @@ public class RecheckMemoryTests
         await Assert.That(Skippable(h, today, setup: Setup + "x")).IsNull();
     }
 
+    /// <summary>A pass over some of the tests is remembered for the same mutants of the same build, whatever order they
+    /// come in, and never as the whole suite's answer.</summary>
+    [Test]
+    public async Task A_partial_pass_is_remembered_apart_from_the_whole_suites()
+    {
+        var scoped = RecheckMemory.Scoped(Build, [3, 1, 2]);
+        await Assert.That(RecheckMemory.Scoped(Build, [1, 2, 3])).IsEqualTo(scoped);
+        await Assert.That(scoped).IsNotEqualTo(Build);
+        await Assert.That(RecheckMemory.Scoped(Build, [1, 2])).IsNotEqualTo(scoped);
+        await Assert.That(RecheckMemory.Scoped(Build, [12, 3])).IsNotEqualTo(RecheckMemory.Scoped(Build, [1, 23]));
+        await Assert.That(RecheckMemory.Scoped(Build + 1, [1, 2, 3])).IsNotEqualTo(scoped);
+    }
+
     [Test]
     public async Task The_pass_runs_again_every_fifth_run_and_after_the_refresh_period()
     {

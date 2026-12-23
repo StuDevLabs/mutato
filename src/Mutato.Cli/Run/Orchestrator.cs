@@ -295,7 +295,7 @@ internal static partial class Orchestrator
             {
                 ui.SuiteCovering(s.Name, s.Suite.Index, suites.Count);
             }
-            if (await s.Coverage.CoverAsync(ui, run, abort) is { } stopped)
+            if (await s.Coverage.CoverAsync(ui, run, abort, s.Suite.Mine(catalog)) is { } stopped)
             {
                 return stopped;
             }
@@ -323,7 +323,7 @@ internal static partial class Orchestrator
         // empty baseline is, --baseline-only too: a real run of it would not be trustworthy. Not in a run scoped by
         // --filter, --files or --since, which instruments only that scope: there, untested code is the likelier reading
         // (a change no test reaches), and its NoCoverage is the answer the run was asked for.
-        if (catalog.Count > 0 && plan is { Filter: null, Files: null, Since: null }
+        if (catalog.Count > 0 && !plan.ScopesMutants
             && scored.All(s => s.Coverage.Baseline.Failed == 0 && s.Coverage.ReachedNothing))
         {
             await SuiteCoverage.RefuseReachedNothingAsync(

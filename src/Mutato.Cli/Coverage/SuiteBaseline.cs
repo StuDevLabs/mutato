@@ -19,7 +19,21 @@ namespace Mutato.Cli.Coverage;
 internal sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
     RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
     bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0,
-    RecheckRecord? RememberedRecheck = null, int Cases = 0, long FirstPassPeakBytes = 0);
+    RecheckRecord? RememberedRecheck = null, int Cases = 0, long FirstPassPeakBytes = 0,
+    SecondPassScope? RecheckScope = null);
+
+/// <summary>What the second pass answers for on a run of part of the target (<c>--since</c>, <c>--files</c>,
+/// <c>--filter</c>): <paramref name="Mutants"/>, the ones the run scores, from <paramref name="Tests"/>, the tests that
+/// reach them. The warm lanes run no other test, so no other test's leaks or first touches can move a verdict.</summary>
+internal sealed record SecondPassScope(IReadOnlySet<int> Mutants, IReadOnlyList<string> Tests)
+{
+    /// <summary>The scope of a run that scores <paramref name="mutants"/>, from its coverage pass.</summary>
+    public static SecondPassScope Of(IReadOnlySet<int> mutants, IReadOnlyDictionary<int, string[]> coverage) =>
+        new(mutants, [.. mutants.SelectMany(id => coverage.GetValueOrDefault(id) ?? [])
+                .Where(uid => uid != CoverageMap.Sentinel)
+                .Distinct(StringComparer.Ordinal)
+                .Order(StringComparer.Ordinal)]);
+}
 
 /// <summary>The suite's unmutated run before the sweep: the coverage pass, the optional second pass, and what a red
 /// one tells the user.</summary>
@@ -119,11 +133,14 @@ internal static partial class SuiteBaseline
     /// crashes or hangs it; null too, saying nothing, when <paramref name="abort"/> ends the pass.</summary>
     /// <param name="remembered">The run history's answer for the second pass, by the host the worker reports:
     /// when it gives one, the default pass isn't run.</param>
+    /// <param name="mutants">The mutants a run of part of the target scores: the default second pass then runs only the
+    /// tests that reach them. Null for the whole suite, as --recheck and a run of the whole target have it.</param>
     /// <param name="abort">Kills the coverage worker: a pass that runs the whole suite can take minutes, and nothing
     /// it would find is kept once the run is stopped.</param>
     public static async Task<BaselineOutcome?> RunAsync(WorkerPool pool, RunUi ui, string testDir,
         RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null,
-        (string? Project, TestSelection? Selection) suite = default, CancellationToken abort = default)
+        (string? Project, TestSelection? Selection) suite = default, IReadOnlySet<int>? mutants = null,
+        CancellationToken abort = default)
     {
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
@@ -210,20 +227,36 @@ internal static partial class SuiteBaseline
                   + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
                   + " only execute on first touch may read as false survivors; --recheck runs it anyway");
         }
-        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 } && !abort.IsCancellationRequested)
+        SecondPassScope? scope = null;
+        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 } && mutants is not null
+            && recheckMode != RecheckMode.On)
         {
+            scope = SecondPassScope.Of(mutants, CoverageMap.Load(covFile).Map);
+        }
+        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 } && scope is not { Tests.Count: 0 }
+            && !abort.IsCancellationRequested)
+        {
+            var what = scope is null
+                ? "the suite"
+                : $"the {scope.Tests.Count:N0} test(s) that reach this run's mutants";
             ui.RecheckStarted(recheck
-                ? "  second unmutated pass (recheck; --no-recheck skips it): re-running the suite in the same process …"
-                : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking the suite can run twice in one process …");
+                ? $"  second unmutated pass (recheck; --no-recheck skips it): re-running {what} in the same process …"
+                : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking {what} can run twice in one process …");
             recheckFile = RunTemp.Current.NewFile("recheck");
             var secondPhase = RunTrace.Phase(run, "coverage.second", attempt: attempt);
             try
             {
-                await covWorker.SendAsync($"RECHECK {recheckFile}");
+                if (scope is not null)
+                {
+                    WorkerProtocol.WritePart(recheckFile, scope.Tests);
+                    secondPhase?.SetTag("tests", scope.Tests.Count);
+                }
+                await covWorker.SendAsync($"{(scope is null ? "RECHECK" : "RECHECKPART")} {recheckFile}");
                 var secondPassSilence = SuiteSilence.SecondPass(suiteWall);
                 var secondObserver = RunTrace.ObservePass(secondPhase, pool.Time);
                 var secondPass = await covWorker.ReadSuitePassAsync(
-                    RecheckResult.Parse, secondPassSilence, Progress,
+                    RecheckResult.Parse, secondPassSilence,
+                    done => ui.BaselineProgress(done, scope?.Tests.Count ?? covWorker.TestCount),
                     observe: secondObserver is null ? null : secondObserver.Line);
                 recheckResult = secondPass.Reply;
                 secondObserver?.Finish(secondPass, secondPassSilence, recheckResult?.Passed, recheckResult?.Failed,
@@ -271,6 +304,6 @@ internal static partial class SuiteBaseline
         }
         return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
             suiteWall.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
-            rememberedRecheck, covWorker.TestCount, afterFirst?.PeakBytes ?? 0);
+            rememberedRecheck, covWorker.TestCount, afterFirst?.PeakBytes ?? 0, scope);
     }
 }

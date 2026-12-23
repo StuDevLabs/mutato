@@ -76,6 +76,16 @@ internal static class RecheckMemory
 
     private const int MaxCount = 15;
 
+    /// <summary>The build a second pass over part of the tests is remembered under: <paramref name="build"/> and the
+    /// mutants it answers for, by this build's ids. Never the build itself, so the answer can't stand for the whole suite.
+    /// </summary>
+    public static ulong Scoped(ulong build, IEnumerable<int> mutants)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(Encoding.UTF8.GetBytes($"{build:x16}:{string.Join(',', mutants.Order())}"));
+        return BinaryPrimitives.ReadUInt64LittleEndian(hash.GetHashAndReset());
+    }
+
     /// <summary>The record a run can take instead of running the pass, or null: same build, engine, host and setup,
     /// never failed, clean <see cref="CleanStreakToSkip"/> times in a row, and run within the last <see cref="RunEvery"/>
     /// history runs and <see cref="RunHistory.RefreshDays"/> days. Histories read as one (several targets, ADR 0002) can

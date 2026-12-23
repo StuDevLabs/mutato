@@ -41,12 +41,7 @@ internal sealed class SuiteHistory(Suite suite)
     {
         get; private set;
     }
-    /// <summary>The second unmutated pass's answer the history holds for this build, by host; null when the run
-    /// takes none.</summary>
-    public Func<string?, RecheckRecord?>? RememberedRecheck
-    {
-        get; private set;
-    }
+    private RunHistory? historyFile;
 
     // ---- what the history holds for this suite's mutants -------------------------------------------------------
     public LoadedHistory? Loaded
@@ -110,25 +105,44 @@ internal sealed class SuiteHistory(Suite suite)
         HistorySetup = Setup(suite.Targets[suite.Reach[0]], suite.ReachesOptimized);
 
         TestBuild = historyFile is not null && plan.Recheck != RecheckMode.Off ? suite.BuiltFingerprint : null;
-        // Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
-        // again when the answer would be taken, every reached target's as at the start (the suite's records are in
-        // those), so a failed pass another run saved since the start still counts.
-        RememberedRecheck = TestBuild is { } builtTests && plan.Reuse != ReuseMode.None
-            && plan.Recheck == RecheckMode.Auto && plan.HistoryPaths is { } historyPaths
-            && suite.Reach.Select(k => historyPaths[k]).ToList() is var recheckPaths
-            ? host =>
-            {
-                RecheckRecord? Taken(
-                    RunHistory h) => RecheckMemory.Skippable(h, builtTests, VerdictEpoch.Engine,
-                    host ?? suite.EffHost, HistorySetup, RunHistory.Today(plan.Time));
-
-                return Taken(historyFile!) is null
-                    ? null
-                    : Taken(
-                        RunHistory.Union(recheckPaths.Select(p => RunHistory.Load(p, TextWriter.Null)).ToList()));
-            }
-        : null;
+        this.historyFile = historyFile;
     }
+
+    /// <summary>The second unmutated pass's answer the history holds for this build, by host; null when the run takes
+    /// none. Only the default recheck takes the history's answer: --recheck asks for the pass itself. The files are read
+    /// again when the answer would be taken, every reached target's as at the start (the suite's records are in
+    /// those), so a failed pass another run saved since the start still counts.</summary>
+    /// <param name="mutants">The mutants a run of part of the target scores: an answer for just those will do too.
+    /// </param>
+    public Func<string?, RecheckRecord?>? RememberedRecheck(IReadOnlySet<int>? mutants)
+    {
+        var plan = suite.Plan;
+        if (TestBuild is not { } build || historyFile is not { } atStart || plan.Reuse == ReuseMode.None
+            || plan.Recheck != RecheckMode.Auto || plan.HistoryPaths is not { } historyPaths)
+        {
+            return null;
+        }
+        var paths = suite.Reach.Select(k => historyPaths[k]).ToList();
+        ulong[] builds = mutants is null ? [build] : [build, RecheckMemory.Scoped(build, mutants)];
+        return host =>
+        {
+            RecheckRecord? Taken(RunHistory h) => builds
+                .Select(b => RecheckMemory.Skippable(h, b, VerdictEpoch.Engine, host ?? suite.EffHost, HistorySetup,
+                    RunHistory.Today(plan.Time)))
+                .FirstOrDefault(r => r is not null);
+
+            return Taken(atStart) is null
+                ? null
+                : Taken(RunHistory.Union(paths.Select(p => RunHistory.Load(p, TextWriter.Null)).ToList()));
+        };
+    }
+
+    /// <summary>The build this run's second pass is remembered under: its own, or the scoped one when the pass ran only
+    /// the tests that reach the run's mutants.</summary>
+    public ulong? RecheckBuildOf(
+        BaselineOutcome baseline) => TestBuild is { } build && baseline.RecheckScope is { } scope
+        ? RecheckMemory.Scoped(build, scope.Mutants)
+        : TestBuild;
 
     /// <summary>Once the coverage pass is in: what earlier runs learned about each of this suite's mutants, read
     /// before routing, whose first-touch scan takes the marks earlier runs left.</summary>

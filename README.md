@@ -403,6 +403,8 @@ Five checks measure warm-lane isolation instead of assuming it away:
   memos, `Lazy<T>`, one-time registration) are detected and rerouted to cold one-shot runs.
   - Because this adds one serial suite run, it stands down automatically (and prints why) when the
     coverage pass alone exceeds one minute.
+  - On a run scoped by `--since`, `--files` or `--filter`, the pass re-runs only the tests that reach the run's
+    mutants, since the warm lanes run no others. `--recheck` re-runs the whole suite.
   - Once two consecutive clean passes are recorded and the test output directory hasn't changed,
     Mutato reuses the [run history](#run-history)'s result and re-verifies every fifth run.
   - Skipping the pass saves time, but unrouted first-touch mutants (memos, `Lazy<T>`, dependency
