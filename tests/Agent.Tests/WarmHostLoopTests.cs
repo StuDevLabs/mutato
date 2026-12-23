@@ -652,6 +652,59 @@ public class WarmHostLoopTests
         }
     }
 
+    /// <summary>RECHECKPART runs the listed tests and no others, and says how many results those passed in the coverage
+    /// pass, so a suite's other tests can't make the pass look short.</summary>
+    [Test]
+    public async Task A_partial_recheck_runs_only_the_listed_tests_and_answers_what_they_should_have_passed()
+    {
+        var covFile = Path.GetTempFileName();
+        var recheckFile = Path.GetTempFileName();
+        try
+        {
+            var host = new FakeHost
+            {
+                OnRunAll = (sink, _) =>
+                {
+                    sink.Result("A", true, 1, null);
+                    sink.Result("A", true, 1, null); // a second row
+                    sink.Result("B", true, 1, null);
+                    sink.Result("C", true, 1, null);
+                    return Task.CompletedTask;
+                },
+                OnRunTests = (uids, _, _, sink, _) =>
+                {
+                    MutantContext.Hit(7);
+                    foreach (var uid in uids)
+                    {
+                        sink.Result(uid, true, 1, null);
+                    }
+                    return Task.FromResult(default(HostRunOutcome));
+                },
+            };
+            WorkerProtocol.WritePart(recheckFile, ["A", "B"]);
+
+            var lines = await Serve(host, "COVER " + covFile, "RECHECKPART " + recheckFile, "BYE");
+
+            await Assert.That(host.Calls.Single().Uids).IsEquivalentTo(new[] { "A", "B" });
+            await Assert.That(host.Calls.Single().FailFast).IsFalse();
+            await Assert.That(host.ActiveIdWhenRun).IsEqualTo(0);
+            // A passed one of its two rows this time: 2 of the 3 results A and B passed first.
+            var reply = lines.Select(RecheckResult.Parse).Single(r => r is not null)!.Value;
+            await Assert.That(reply).IsEqualTo(new RecheckResult(1, Passed: 2, Failed: 0, Expected: 3));
+            await Assert.That(File.ReadAllLines(recheckFile).Select(l => l.Split('\t')[0]).ToArray())
+                .IsEquivalentTo(new[] { "7" });
+        }
+        finally
+        {
+            MutantContext.ClearCoverage();
+            foreach (var f in new[] { "", ".time", ".names", ".classes", ".skip", ".part" })
+            {
+                File.Delete(covFile + f);
+                File.Delete(recheckFile + f);
+            }
+        }
+    }
+
     [Test]
     public async Task Cover_writes_the_coverage_file_and_timing_sidecar()
     {

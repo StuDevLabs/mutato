@@ -182,10 +182,13 @@ internal static class RunScope
             ? $"; {generated} changed file(s) were skipped as generated: pass --include-generated to mutate them"
             : "";
         var left = excluded is null ? "" : $": {excluded}";
-        Out.Say($"  --since {plan.Since}: {why} since merge-base {mergeBase}{left} — nothing to mutate{hint}.");
+        Out.Say(
+            $"  --since {plan.Since}: {why} since merge-base {mergeBase}{left} — nothing to mutate in the diff{hint}.");
         // A detached run's status says so too, or `status` reads a bare "completed".
-        RunReporter.Current?.NothingToMutate($"{why} since {plan.Since}, merge-base {mergeBase}{left}{hint}");
-        return WriteEmptyReport(plan, disabled ?? []);
+        RunReporter.Current?.NothingToMutate(
+            $"{why} since {plan.Since}, merge-base {mergeBase}{left}{hint}",
+            DiffScope.Of(plan));
+        return WriteEmptyReport(plan, $"{why}{left}{hint}", disabled ?? []);
     }
 
     /// <summary>What each target's compile skipped as generated. A target an earlier suite built is read again by a
@@ -236,19 +239,22 @@ internal static class RunScope
     private static int NothingToMutate(RunPlan plan, string why, IReadOnlyList<Mutant> disabled)
     {
         SetupLog.Urgent($"mutato: {why} — nothing to mutate, so the run stops before the baseline.");
-        RunReporter.Current?.NothingToMutate(why);
-        return WriteEmptyReport(plan, disabled);
+        RunReporter.Current?.NothingToMutate(why, DiffScope.Of(plan));
+        return WriteEmptyReport(plan, why, disabled);
     }
 
     // Nothing ran, so nothing scored: the JSON, when asked for, is well-formed and empty but for the mutants a disable
     // comment took out. Those are the one thing a report says here, so the HTML report is written only for them.
-    private static int WriteEmptyReport(RunPlan plan, IReadOnlyList<Mutant> disabled)
+    // A --since run also says so in the GitHub job summary, where its score would have been.
+    private static int WriteEmptyReport(RunPlan plan, string why, IReadOnlyList<Mutant> disabled)
     {
+        var diff = DiffScope.Of(plan);
         var outcome = RunOutcome.Empty with { Disabled = disabled };
         if (plan.Json is { } jf)
         {
             RunReport.WriteArtifact(jf,
-                ReportSchema.BuildReport(outcome, high: plan.Config.Thresholds?.High, low: plan.ThresholdBreak));
+                ReportSchema.BuildReport(outcome, high: plan.Config.Thresholds?.High, low: plan.ThresholdBreak,
+                    diff: diff, nothingToMutate: diff is null ? null : why));
             Out.Say($"  Stryker JSON: {jf}");
         }
 
@@ -263,9 +269,16 @@ internal static class RunScope
 
             RunReport.WriteArtifact(hf, HtmlReport.Render(outcome, Path.GetFileName(plan.Project), plan.Time,
                 noScore: "every mutant in scope is disabled by a comment, so none ran",
-                high: plan.Config.Thresholds?.High, thresholdBreak: plan.ThresholdBreak));
+                high: plan.Config.Thresholds?.High, thresholdBreak: plan.ThresholdBreak, diff: diff,
+                nothingToMutate: true));
             RunReporter.Current?.ReportWritten(hf);
             Out.Say($"  report: {hf}");
+        }
+
+        if (diff is not null)
+        {
+            RunReport.WriteGitHubNothingToMutate(GitHubActionsRun.Current(), diff,
+                SuiteBuild.DisplayName([.. plan.Projects.Select(p => Path.GetFileName(p))]), why, disabled, Out.Say);
         }
 
         return 0;

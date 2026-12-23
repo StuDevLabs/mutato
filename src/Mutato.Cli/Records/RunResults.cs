@@ -221,6 +221,12 @@ internal sealed record RunResults
     {
         get; init;
     }
+    /// <summary>What a <c>--since</c> run was compared with, which its totals and mutants are limited to; null for any
+    /// other run.</summary>
+    public DiffScope? Diff
+    {
+        get; init;
+    }
     public IReadOnlyList<ResultTest> Tests
     {
         get; init;

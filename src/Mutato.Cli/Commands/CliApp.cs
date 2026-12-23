@@ -81,7 +81,7 @@ internal static class CliApp
         };
         var since = new Option<string?>("--since")
         {
-            Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The report and score cover only the changed code. \"auto\" picks the base: a pull request's or a merge queue's own in GitHub Actions (fetch-depth: 2 is enough for the merge commit actions/checkout takes by default; a checked-out head commit needs fetch-depth: 0), the default branch outside CI, and no scope at all on a GitHub event without a pull request, such as a push; it says which, and stops with exit 1 when it can't tell. A ref named auto is refs/heads/auto"
+            Description = "only mutate code changed since this git ref (branch, tag, commit hash — full or abbreviated to 4+ digits — optional ~N/^N). Merge-base semantics like a PR diff: the working tree — uncommitted changes included — is compared against merge-base(<ref>, HEAD). The score covers only the changed lines, not the project, and every report says so. \"auto\" picks the base: a pull request's or a merge queue's own in GitHub Actions (fetch-depth: 2 is enough for the merge commit actions/checkout takes by default; a checked-out head commit needs fetch-depth: 0), the default branch outside CI, and no scope at all on a GitHub event without a pull request, such as a push; it says which, and stops with exit 1 when it can't tell. A ref named auto is refs/heads/auto"
         };
         var testClass = new Option<string[]>("--test-class")
         {
@@ -101,7 +101,7 @@ internal static class CliApp
         { Description = "per-mutant budget ceiling in seconds (default 10, at least 2)" };
         var recheck = new Option<bool>("--recheck")
         {
-            Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. Costs one extra serial suite run, plus a cold run per rerouted mutant"
+            Description = "run the unmutated suite a SECOND time at baseline and diff it: reports whether the suite is idempotent in-process, and reroutes mutants that only execute on first touch (static cache / Lazy / one-time init) to cold one-shot runs where they can be honestly evaluated. ON by default, except that the default stands down when the coverage pass alone takes over 60s; this flag forces it, and overrides \"recheck\": false in the config. On a run scoped by --since, --files or --filter the default re-runs only the tests that reach its mutants; this flag re-runs them all. Costs one extra serial suite run, plus a cold run per rerouted mutant"
         };
         var noRecheck = new Option<bool>("--no-recheck")
         {
@@ -156,11 +156,11 @@ internal static class CliApp
         { Description = "csc-mutato override (default: bundled beside mutato)" };
         var thresholdBreak = new Option<int?>("--threshold-break")
         {
-            Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100 (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
+            Description = "fail the run (exit 2) when the mutation score is below this percentage, 0-100. A --since run is excused one undetected mutant, since one can decide a small diff's score: it fails only if the score would still be below with one more killed (overrides thresholds.break in the config; Stryker's flag of the same name). Default: no gate — a completed run exits 0 whatever its score"
         };
         var history = new Option<string?>("--history")
         {
-            Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every worktree of the clone; MUTATO_CACHE_DIR moves the cache)"
+            Description = "the run history file: each mutant's last verdict and the test that killed it, read so a known killer runs first and merged back when the run ends (default: in the user's cache, shared by every clone and worktree of the repository; MUTATO_CACHE_DIR moves the cache)"
         };
         var noHistory = new Option<bool>("--no-history")
         { Description = "neither read nor write the run history" };
@@ -545,7 +545,8 @@ internal static class CliApp
         Exit codes:
           0    the run completed, whatever the score (survivors are not a failure)
           1    no trustworthy result: red or empty baseline, build/instrumentation failure, bad flag
-          2    the score is below the break threshold (--threshold-break, or thresholds.break in config)
+          2    the score is below the break threshold (--threshold-break, or thresholds.break in config);
+               a --since run is excused one undetected mutant, and the summary says when that is why it passed
           130  aborted with Ctrl-C; the partial results are still reported
 
         e.g.  mutato --project src/Polly.Core/Polly.Core.csproj \

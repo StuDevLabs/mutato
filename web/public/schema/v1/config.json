@@ -315,7 +315,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
-          "description": "Minimum score percentage required to pass; scores below this display as failing and exit with code 2 (useful as a CI gate). Overridden by --threshold-break."
+          "description": "Minimum score percentage required to pass; scores below this display as failing and exit with code 2 (useful as a CI gate). A run with since is excused one undetected mutant. Overridden by --threshold-break."
         }
       }
     }

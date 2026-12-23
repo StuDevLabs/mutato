@@ -39,10 +39,27 @@ internal sealed record RunSummary(
     // Kills a deadline guard made by stopping a wait: a failing test, but a timeout by another name.
     int TimeoutGuard = 0,
     // Kills the alone pass stopped before reading again; not in Killed or the score.
-    int Unconfirmed = 0)
+    int Unconfirmed = 0,
+    // What a --since run was compared with: its score covers only the changed lines. Null for any other run.
+    DiffScope? Diff = null)
 {
     /// <summary>The covered mutants the score leaves out.</summary>
     public int LeftOut => Unverified + Unconfirmed;
+
+    /// <summary>Whether the score fails the break gate, by the comparison the exit code makes. An aborted run isn't put to
+    /// the gate, so it is excused nothing: its partial score is below the break or it isn't.</summary>
+    public bool BelowBreak =>
+        ExitCodes.IsBelowBreak(Killed, Survived, NoCoverage, ThresholdBreak, LeftOut, Diff is not null && !Aborted);
+
+    /// <summary>What to say beside the score of a run that is below its break and passes only because a diff excuses
+    /// one mutant; null for any other run, an aborted one and one with no score to trust among them.</summary>
+    public string? BreakExcused =>
+        Aborted || SystemicHardKills > 0
+            || !ExitCodes.PassesByExcuse(Killed, Survived, NoCoverage, ThresholdBreak, LeftOut, Diff is not null)
+            ? null
+            : $"below break ({ThresholdBreak}%), one "
+                + (ExitCodes.LeftOutOnly(Killed, Survived, NoCoverage, LeftOut) ? "unscored mutant" : "miss")
+                + " excused on a diff";
 
     /// <summary>Kills by timeout of any kind: cooperative, hard and a deadline guard's.</summary>
     public int Timeouts => TimeoutCoop + TimeoutHard + TimeoutGuard;
@@ -129,6 +146,11 @@ internal static class SummaryRenderer
     /// card, which draws the score its own way.</summary>
     internal static IEnumerable<(string Label, string Body)> HeadRows(RunSummary s, bool color)
     {
+        // First, because it says what the score is a score of.
+        if (s.Diff is { } diff)
+        {
+            yield return ("scope", Esc(color, diff.Label));
+        }
         // The covered score alone hides how much no test reaches. Past UntestedShare, name where they are: a test
         // that reaches those files is the next step.
         if (UntestedPercent(s) is >= UntestedShare and var pct)
@@ -293,7 +315,7 @@ internal static class SummaryRenderer
         var (score, measured) = MeasuredScore(s);
         // The same test the exit code applies (exit 2), so the colour and the code agree. An
         // abort exits 130 whatever the partial score, so its line names that code instead.
-        bool below = ExitCodes.IsBelowBreak(s.Killed, s.Survived, s.NoCoverage, s.ThresholdBreak, s.LeftOut);
+        bool below = s.BelowBreak;
         string exit = s.Aborted ? "partial, exit 130" : "exit 2";
         if (!measured)
         {
@@ -306,14 +328,22 @@ internal static class SummaryRenderer
             if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut))
             {
                 string why = RunOutcome.NoVerifiedScore(s.Unverified, s.Unconfirmed);
-                return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}") : ("dim", why);
+                return below ? (Red, $"below break ({s.ThresholdBreak}%) · {why} · {exit}")
+                    : s.BreakExcused is { } unscored ? (Gold, $"{unscored} · {why}")
+                        : ("dim", why);
             }
-            return ("dim", "no mutants");
+            return ("dim", s.Diff is null ? "no mutants" : "no scored mutants in the diff");
         }
 
         if (below)
         {
             return (Red, $"below break ({s.ThresholdBreak}%) · {exit}");
+        }
+
+        // It exits 0, but it is no clean pass: never the colour or the words of a score that cleared the break.
+        if (s.BreakExcused is { } excused)
+        {
+            return (Gold, excused);
         }
 
         // The grades the HTML report and the JSON report's viewers read too, so every view colours a score alike.
@@ -335,11 +365,12 @@ internal static class SummaryRenderer
     {
         var (scol, verdict) = ScoreStyle(s);
         // No verified score is no number at all; a 0.0% would read as measured (the results card shows none).
-        if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut) || s.SystemicHardKills > 0)
+        var (score, measured) = MeasuredScore(s);
+        if (ExitCodes.LeftOutOnly(s.Killed, s.Survived, s.NoCoverage, s.LeftOut) || s.SystemicHardKills > 0
+            || (s.Diff is not null && !measured))
         {
             return C(color, scol, verdict);
         }
-        var (score, _) = MeasuredScore(s);
         string words = verdict.Length == 0 ? "" : $" · {C(color, scol, verdict)}";
         return $"{C(color, $"bold {scol}", $"{score:F1}%")}{words}";
     }

@@ -373,6 +373,12 @@ Actions](/docs/ci/#what---since-auto-compares-with), and on your machine the
 default branch (`origin/HEAD`, else `origin/main`, `origin/master`, `main` or
 `master`). To name a branch that is itself called `auto`, write `refs/heads/auto`.
 
+A `--since` run's score is a score of the changed lines, not of the project. The
+summary and every report say so, and name what the run was compared with:
+`Changed lines only, since origin/main (1a2b3c4d)`, where the commit is the merge
+base. The JSON report carries it under `config.diff`. A diff with nothing to mutate
+says that instead of giving a score, and exits 0.
+
 Scopes intersect: `--since main --files "Parser.cs:120-180"` takes what changed in
 those lines. A survivor list narrows the same way: `mutato survivors --files
 "Parser.cs:120-180"`.
@@ -413,8 +419,8 @@ A stale entry in a checked-in config stops every run until it is fixed.
 | `--json <path>` | Write a Stryker-schema JSON report. |
 | `--html <path>` | Write an HTML report. |
 | `--config <file>` | Read a specific config file. |
-| `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). |
-| `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by the clone's worktrees). |
+| `--threshold-break <n>` | Exit 2 when the score is below `n`% (overrides `thresholds.break`). A `--since` run is [excused one miss](#exit-codes). |
+| `--history <path>` | Where the [run history](#run-history) lives (default: in the user's cache, shared by every clone and worktree of the repository). |
 | `--no-history` | Neither read nor write the run history. |
 | `--reuse` | Report [steady verdicts](#run-history) from the run history without re-running them. Off by default. |
 | `--no-reuse` | Take nothing from the run history but which test runs first (overrides `--reuse` and `"reuse": true`). |
@@ -602,8 +608,10 @@ commit.
 **Where it lives.** In your user cache, not the repo: `~/.cache/mutato` on
 Linux (or `$XDG_CACHE_HOME/mutato`), `~/Library/Caches/mutato` on macOS,
 `%LOCALAPPDATA%\mutato` on Windows. Set `MUTATO_CACHE_DIR` to move it. There
-is one file per project per clone, and every worktree of the clone shares it,
-so a new `git worktree` starts with what the others learned. It's protobuf,
+is one file per project per repository, named after the `origin` remote, so a new
+`git worktree` or a second clone starts with what the others learned. A
+repository without an `origin` has one per clone. A verdict is only reused on the
+operating system and processor it was seen on. It's protobuf,
 about 30 bytes a mutant, and it isn't meant to be committed: it changes every
 run.
 
@@ -619,21 +627,29 @@ else. `--no-history` skips it for one run.
 
 ### In CI
 
-Point `MUTATO_CACHE_DIR` at a directory your CI caches. On GitHub Actions (the
-rest of the workflow is in [Running in CI](/docs/ci/)):
+A pull request job doesn't need the history. `--since` limits it to the changed
+lines, and on the projects we measured a restored cache saved it two seconds or
+less.
+
+A job that scores the whole target gains more, if it passes `--reuse`. Run it on
+the default branch, and cache only the `history` folder, which is small. On
+GitHub Actions (the rest of the workflow is in [Running in CI](/docs/ci/)):
 
 ```yaml
+on:
+  schedule:
+    - cron: "0 3 * * 2-6" # Tuesday to Saturday, 03:00 UTC
+
+# ... then, after checkout:
       - name: Restore mutato history
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/mutato-cache
-          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
-          restore-keys: |
-            mutato-history-${{ runner.os }}-${{ github.ref_name }}-
-            mutato-history-${{ runner.os }}-
+          path: ${{ runner.temp }}/mutato-cache/history
+          key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
+          restore-keys: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-
 
       - name: Mutation test
-        run: mutato --since auto --plain
+        run: mutato --reuse --plain
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 
@@ -641,20 +657,21 @@ rest of the workflow is in [Running in CI](/docs/ci/)):
         if: always()
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/mutato-cache
-          key: mutato-history-${{ runner.os }}-${{ github.ref_name }}-${{ github.run_id }}
+          path: ${{ runner.temp }}/mutato-cache/history
+          key: mutato-history-${{ runner.os }}-${{ runner.arch }}-MyLib-${{ github.run_id }}
 ```
 
-A GitHub cache can't be overwritten, so each run saves under its own key and
-the next restores the newest by prefix: this branch's own history first, else
-the default branch's (a pull request can read its base branch's caches). The
-save runs on `always()` so a run that fails `--threshold-break` still keeps what
-it learned. Any CI cache works the same way: restore the directory, run with
+A GitHub cache can't be overwritten, so each run saves under its own key and the
+next restores the newest by prefix. Replace `MyLib` with the project, and add any
+other matrix value, so that jobs don't restore each other's history. The save
+runs on `always()` so a run that fails `--threshold-break` still keeps what it
+learned. Any CI cache works the same way: restore the directory, run with
 `MUTATO_CACHE_DIR` pointing at it, save it.
 
-If your jobs pass `--reuse`, refresh the history now and then: run the same job
-on a schedule without `--reuse` and with no `--since`. It runs on the default
-branch and saves under that branch's key, which pull requests restore from:
+We suggest one full run a week. It re-runs every mutant, so whatever `--reuse`
+can't see is out of date for a week at most. Nothing enforces it. Use the same
+restore and save steps on a second schedule, with `--no-reuse`, which also
+overrides a `reuse` in the config:
 
 ```yaml
 on:
@@ -663,7 +680,7 @@ on:
 
 # ... the same restore and save steps as above, with:
       - name: Mutation test (full refresh)
-        run: mutato --plain
+        run: mutato --no-reuse --plain
         env:
           MUTATO_CACHE_DIR: ${{ runner.temp }}/mutato-cache
 ```
@@ -772,10 +789,31 @@ run exits 0 whatever its score unless you set a break threshold.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | The run completed (and the score cleared `thresholds.break`, if one is set). |
+| `0` | The run completed (and the score cleared `thresholds.break`, if one is set, or missed it by the one mutant [a diff is excused](#the-break-on-a-diff)). |
 | `1` | No trustworthy result: red or empty baseline, build or instrumentation failure, bad flag or config. |
-| `2` | The score is below `thresholds.break` / `--threshold-break` (only an empty run with no mutants passes unmeasured). |
+| `2` | The score is below `thresholds.break` / `--threshold-break` (only a run with no mutants, or a `--since` run with a single unscored one, passes unmeasured). |
 | `130` | Aborted with Ctrl-C; the partial results are still reported. |
+
+### The break on a diff
+
+A `--since` run often has a handful of mutants, so a single one can decide its
+score, and that one may be an equivalent mutant no test can kill. So a `--since`
+run is excused one undetected mutant, survived or uncovered: it exits 2 only if
+the score would still be below the break with one more mutant killed. With a
+break of 80:
+
+| Missed | Score | Exit |
+| --- | --- | --- |
+| 1 of 3 | 66.7% | 0, one miss excused |
+| 3 of 3 | 0.0% | 2 |
+| 9 of 40 | 77.5% | 0, one miss excused |
+| 10 of 40 | 75.0% | 2 |
+
+A run that passes only because of it says so beside its score, in the summary
+and every report: `66.7% · below break (80%), one miss excused on a diff`. When
+every mutant of the diff was left out of the score (unverified survivors,
+unconfirmed kills), one such mutant is excused and two or more exit 2. A run
+without `--since` is excused nothing.
 
 ## NUnit host
 

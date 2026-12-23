@@ -166,7 +166,7 @@ internal sealed class MutationConfig
     }
     /// <summary>The run history file: last run's verdicts and killers, read to try known killers first
     /// and merged back at the end. Default: in the user's cache (<see cref="HistoryStore.DefaultPath"/>), shared by
-    /// every worktree of the clone.</summary>
+    /// every clone and worktree of the repository.</summary>
     public string? History
     {
         get; set;
