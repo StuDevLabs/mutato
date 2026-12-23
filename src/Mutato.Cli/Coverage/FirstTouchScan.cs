@@ -54,7 +54,7 @@ internal sealed class FirstTouchScan
     private readonly List<Mutant> warm;
     private readonly List<Mutant> cold;
     private readonly RecheckResult? recheck;
-    private readonly int firstPassPassed;
+    private readonly SecondPassScope? scope;
     private readonly HashSet<int> firstTouchIds = new();
     private readonly HashSet<int> allFirstTouch = new();
     private readonly HashSet<int> rerouted = new();
@@ -128,7 +128,7 @@ internal sealed class FirstTouchScan
         this.warm = warm;
         this.cold = cold;
         recheck = baseline.Recheck;
-        firstPassPassed = baseline.Passed;
+        scope = baseline.Scope;
         Remembered = baseline.Remembered;
         Ran = recheck is not null || Remembered is not null;
         Unsupported = recheck is { } r0 && r0.Unsupported;
@@ -139,7 +139,7 @@ internal sealed class FirstTouchScan
         // on that evidence and say why — the idempotence failure is the more important finding.
         // The history only keeps an answer from clean passes.
         Idempotent = Remembered is not null
-            || (recheck is { } r && !r.Unsupported && r.Failed == 0 && r.Passed >= firstPassPassed);
+            || recheck?.Reproduced(baseline.Passed) == true;
         Leak = Idempotent ? null : baseline.Leak;
 
         // One cold mutant costs one full suite run in a fresh process (ColdBudget.EstimatedRunMs —
@@ -170,7 +170,9 @@ internal sealed class FirstTouchScan
                     pass2.Add(mid);
                 }
             }
-            allFirstTouch.UnionWith(pass1.Keys.Where(mid => !pass2.Contains(mid)));
+            // A pass over some of the tests says nothing of the mutants only the others reach.
+            allFirstTouch.UnionWith(pass1.Keys.Where(mid => !pass2.Contains(mid)
+                && scope?.Mutants.Contains(mid) != false));
         }
 
         // Only what this run covered: a mark on a mutant nothing reaches now has nothing to reroute.
@@ -207,15 +209,19 @@ internal sealed class FirstTouchScan
     /// </summary>
     public static void ReportIdempotence(RunUi ui, BaselineOutcomeView baseline)
     {
-        if (baseline.Recheck is not { } r || r.Unsupported || (r.Failed == 0 && r.Passed >= baseline.Passed))
+        if (baseline.Recheck is not { } r || r.Unsupported || r.Reproduced(baseline.Passed))
         {
             return;
         }
 
+        var again = baseline.Scope is { } part
+            ? $"a second unmutated run of the {part.Tests.Count:N0} test(s) that reach this run's mutants"
+            : "a second unmutated run";
+
         if (baseline.Leak is { } leak)
         {
             // Confined to a class or two: say which, and what it puts at risk, rather than disown the run.
-            ui.Note($"  ! --recheck: the suite is not idempotent in-process — a second unmutated run scored {r.Passed} passed, "
+            ui.Note($"  ! --recheck: the suite is not idempotent in-process — {again} scored {r.Passed} passed, "
                 + $"{r.Failed} failed, all in {leak.Named()}");
             ui.Note($"    The {leak.Mutants:N0} of {leak.Covered:N0} covered mutants those tests cover are the most at risk: a warm lane "
                 + "can fail the tests on its own, so their verdicts may not reproduce. No other test failed the second run.");
@@ -224,7 +230,7 @@ internal sealed class FirstTouchScan
         else
         {
             ui.Note(
-                $"  ! --recheck: the suite is NOT idempotent in-process — a second unmutated run scored {r.Passed} passed, {r.Failed} failed");
+                $"  ! --recheck: the suite is NOT idempotent in-process — {again} scored {r.Passed} passed, {r.Failed} failed");
             ui.Note(
                 "    State accumulates across runs, so every warm lane is drifting on its own and NO verdict in this");
             ui.Note("    run is reproducible. Fix the shared state (or scope the run) before trusting the score.");
@@ -289,7 +295,7 @@ internal sealed class FirstTouchScan
         else if (Found == 0)
         {
             ui.Note(
-                "  --recheck: unmutated suite ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit-percent N samples that");
+                $"  --recheck: {(scope is null ? "unmutated suite" : $"the {scope.Tests.Count:N0} test(s) that reach this run's mutants")} ran twice clean, no first-touch-only mutants. State a mutant leaves behind isn't covered; --audit-percent N samples that");
             return;
         }
 
@@ -322,9 +328,10 @@ internal sealed class FirstTouchScan
 /// <summary>The slice of the baseline outcome the scan needs, so <see cref="FirstTouchScan"/> does
 /// not have to live inside <c>Orchestrator</c> just to see its private record.
 /// <see cref="Remembered"/> is the run history's answer when the second pass wasn't run; <see cref="Leak"/> is
-/// the second pass's failures when they stay in a class or two.</summary>
+/// the second pass's failures when they stay in a class or two; <see cref="Scope"/> is what the pass answers for when it
+/// ran only some of the tests.</summary>
 internal sealed record BaselineOutcomeView(int Passed, RecheckResult? Recheck, string? RecheckFile,
-    RecheckRecord? Remembered = null, RecheckLeak? Leak = null);
+    RecheckRecord? Remembered = null, RecheckLeak? Leak = null, SecondPassScope? Scope = null);
 
 /// <summary>Whether the second unmutated pass runs. <see cref="Auto"/> is the default: on, unless the
 /// coverage pass alone was slow enough that running the suite again would be a cost nobody asked for.</summary>
