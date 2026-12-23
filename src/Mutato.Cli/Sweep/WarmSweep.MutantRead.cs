@@ -860,12 +860,13 @@ internal sealed partial class WarmSweep
                     Interlocked.Increment(ref sweep.Reads.Replay.Unreplayable);
                 }
 
-                killVouched = passesAlone = ok == true;
+                passesAlone = ok == true;
                 // Those runs built what the test caches with no mutant active: the worker goes before the next
                 // mutant finds it built.
                 poisonedBy ??= killer;
             }
 
+            killVouched = passesAlone;
             freshReadToCold = KillRecheckControlFails || !MutantDecision.KillRecheckStands(replayPassed, passesAlone);
             return true;
         }
