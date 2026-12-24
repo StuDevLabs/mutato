@@ -583,9 +583,7 @@ internal static class DetachedRun
     internal static string Outcome(RunStatus last, int exitCode, bool cancelRequested)
     {
         var counts = last.Totals is { } c
-            ? (ExitCodes.LeftOutOnly(c.Killed, c.Survived, c.NoCoverage, c.Unverified + c.Unconfirmed)
-                ? RunOutcome.NoVerifiedScore(c.Unverified, c.Unconfirmed)
-                : $"score {c.Score:0.#}%")
+            ? c.ScoreText
               + $" ({c.Killed} killed, {c.Survived} survived, {c.NoCoverage} with no coverage"
               + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
               + (last.Diff is { } d ? $"; {char.ToLowerInvariant(d.Label[0])}{d.Label[1..]}" : "")
@@ -621,7 +619,9 @@ internal static class DetachedRun
                         "no result: setup failed (a bad flag or config, or no target or test project found; see the log)",
                     RunPhase.Build =>
                         "no result: the build or instrumentation failed (see the log)",
-                    _ => "no result: nothing scored can be trusted (see the log)",
+                    _ => last.Totals?.NoScore is { } why
+                        ? $"{why}, so nothing scored can be trusted (see the log)"
+                        : "no result: nothing scored can be trusted (see the log)",
                 },
             },
             _ when !OperatingSystem.IsWindows() && exitCode > 128 =>

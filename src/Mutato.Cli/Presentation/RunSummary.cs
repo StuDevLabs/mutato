@@ -68,6 +68,9 @@ internal sealed record RunSummary(
     /// </summary>
     internal string SystemicNote => SystemicNoteFor(SystemicHardKills);
 
+    /// <summary><see cref="SystemicNote"/> for a run it is true of, for the reports; null for one that gives a score.</summary>
+    internal string? NoScore => SystemicHardKills > 0 ? SystemicNote : null;
+
     /// <summary><see cref="SystemicNote"/> for <paramref name="hardKills"/> such runs: the HTML report says it too.</summary>
     internal static string SystemicNoteFor(int hardKills) =>
         $"no score: all {hardKills} warm run(s) were hard-killed with no test running, in set-up or teardown";

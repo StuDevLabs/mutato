@@ -31,7 +31,11 @@ internal static class SuiteReports
             run.SetTag("survived", outcome.Survived);
             run.SetTag("no_coverage", outcome.NoCoverage);
             run.SetTag("pending", outcome.Pending);
-            run.SetTag("score", outcome.Score);
+            // A run stuck with no test running gives no score, so its span has none.
+            if (stats.Runs.SystemicHardKills == 0)
+            {
+                run.SetTag("score", outcome.Score);
+            }
             run.SetTag("aborted", aborted);
             run.SetTag("respawns", stats.Runs.Respawns);
             run.SetTag("hard_kills", stats.Runs.CrashKilled);

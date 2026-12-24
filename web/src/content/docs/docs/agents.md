@@ -80,7 +80,8 @@ means and what to do about it, such as *baseline red: the tests fail with no
 mutation at all … fix the failing tests first*. A failed run also shows the end
 of its log. The score of a run limited to a diff comes with what it covers
 (*changed lines only, since origin/main (1a2b3c4d)*), and `--json` has the ref and
-commit under `diff`. A run whose process died without saying how it ended (killed, out of
+commit under `diff`. When every warm run got stuck in the suite's set-up, there is no
+score: the outcome says why, and `--json` has it as `totals.noScore`. A run whose process died without saying how it ended (killed, out of
 memory) reads as failed, with the signal when there was one.
 
 ## Read the survivors
