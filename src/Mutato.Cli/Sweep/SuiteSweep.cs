@@ -578,7 +578,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             }
         }
 
-        if (resolved.Scan.Answer == RecheckAnswer.Failed && !abort.IsCancellationRequested)
+        if (resolved.Scan.Answer == RecheckAnswer.Failed)
         {
             var narrowedSurvivors = sweep.DecidedNarrowed()
                 .Where(id => warmById.ContainsKey(id) && ledger.StatusOf(id) == MutantStatus.Survived)

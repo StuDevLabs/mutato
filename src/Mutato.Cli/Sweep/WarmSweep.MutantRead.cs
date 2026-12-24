@@ -39,6 +39,7 @@ internal sealed partial class WarmSweep
         private readonly Lane lane;
         private readonly Mutant m;
         private readonly bool quietUi;
+        private readonly LaneQueue<Mutant> requeueQueue;
         private readonly string[] covering;
         // How many of its covering tests it leaves out, having survived them in an earlier run.
         private readonly int leftOut;
@@ -101,12 +102,14 @@ internal sealed partial class WarmSweep
 
         private TimeProvider Time => sweep.pool.Time;
 
-        public MutantRead(WarmSweep sweep, Lane lane, Mutant m, bool quietUi = false)
+        public MutantRead(WarmSweep sweep, Lane lane, Mutant m, bool quietUi = false,
+            LaneQueue<Mutant>? requeueQueue = null)
         {
             this.sweep = sweep;
             this.lane = lane;
             this.m = m;
             this.quietUi = quietUi || sweep.auditPass;
+            this.requeueQueue = requeueQueue ?? sweep.queue;
             covering = sweep.CoveringOf(m);
             leftOut = sweep.RunsNarrowed(m) ? sweep.allCovering(m).Length - covering.Length : 0;
             ranUids = covering;
@@ -1080,10 +1083,6 @@ internal sealed partial class WarmSweep
 
         private void SettleAnswered(RunResult r)
         {
-            if (leftOut == 0)
-            {
-                sweep.MarkDecidedFull(m.Id);
-            }
             Interlocked.Add(ref sweep.Runs.WarmMs, ReadMs);
             var settlement = MutantDecision.Settle(
                 new WarmReading(r, tests.Length, sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
@@ -1093,6 +1092,10 @@ internal sealed partial class WarmSweep
                     WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()), leftOut),
                 BesideSpin);
             settled = settlement;
+            if (leftOut == 0 && !settlement.Requeue)
+            {
+                sweep.MarkDecidedFull(m.Id);
+            }
             if (settlement.Hung)
             {
                 Interlocked.Increment(ref sweep.Runs.AloneHung);
@@ -1287,7 +1290,7 @@ internal sealed partial class WarmSweep
             // the honest state, and it is outside the score's denominator. Recorded
             // BEFORE the enqueue, so the only writer that can follow it is the rerun.
             sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
-            if (!sweep.auditPass)
+            if (!quietUi)
             {
                 sweep.ui.WarmRequeued(lane.Number, m);
                 if (Interlocked.Exchange(ref sweep.requeueWarned, 1) == 0)
@@ -1297,7 +1300,7 @@ internal sealed partial class WarmSweep
                 }
             }
 
-            sweep.queue.Enqueue(m);
+            requeueQueue.Enqueue(m);
         }
 
         // The drift watch. Budgets never move, so this

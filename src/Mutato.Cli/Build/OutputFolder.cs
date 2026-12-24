@@ -85,7 +85,7 @@ internal sealed class OutputFolder : IDisposable
 
     /// <summary>A copy for one process. Lane workers on a suite known not to write share one (<see cref="Shared"/>);
     /// everything else gets a fresh one.</summary>
-    public OutputFolderCopy For(bool lane) => lane && Writes is null && !WritesPending ? Shared() : Fresh();
+    public OutputFolderCopy For(bool lane) => lane && !WritesPending && Writes is null ? Shared() : Fresh();
 
     /// <summary>A copy no process has run in, removed when it is disposed.</summary>
     public OutputFolderCopy Fresh()

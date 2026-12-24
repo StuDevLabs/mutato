@@ -1186,6 +1186,12 @@ internal sealed partial class WarmSweep
             return;
         }
 
+        // Prepopulate covTests before starting parallel lanes so workers only read the dictionary.
+        foreach (var m in mutants)
+        {
+            covTests.TryAdd(m.Id, allCovering(m));
+        }
+
         var pending = new ConcurrentQueue<Mutant>(mutants.OrderBy(m => m.Id));
         var lanes = Math.Clamp(workers, 1, mutants.Count);
         await Task.WhenAll(Enumerable.Range(0, lanes).Select(async i =>
@@ -1196,7 +1202,6 @@ internal sealed partial class WarmSweep
             {
                 while (!abort.IsCancellationRequested && pending.TryDequeue(out var m))
                 {
-                    covTests.TryAdd(m.Id, allCovering(m));
                     var read = new MutantRead(this, lane, m, quietUi: true);
                     if (await read.DecideLateFirstTouchAsync() == AfterRead.EndLane)
                     {
@@ -1216,6 +1221,13 @@ internal sealed partial class WarmSweep
     /// recheck found the suite non-idempotent.</summary>
     public async Task RerunWidenedAsync(IReadOnlyList<Mutant> mutants, int workers)
     {
+        foreach (var m in mutants)
+        {
+            // Withdraw the narrowed Survived verdict up front so an abort or failed worker start leaves the mutant
+            // unscored rather than keeping a narrowed reading on a non-idempotent suite.
+            ledger.Record(m.Id, MutantStatus.Pending);
+        }
+
         if (mutants.Count == 0 || abort.IsCancellationRequested)
         {
             return;
@@ -1227,33 +1239,45 @@ internal sealed partial class WarmSweep
             covTests.TryAdd(m.Id, allCovering(m));
         }
 
-        var pending = new ConcurrentQueue<Mutant>(mutants.OrderBy(m => m.Id));
+        var rerunQueue = new LaneQueue<Mutant>(mutants.OrderBy(m => m.Id));
         var lanes = Math.Clamp(workers, 1, mutants.Count);
-        await Task.WhenAll(Enumerable.Range(0, lanes).Select(async i =>
+        var spawnFailed = false;
+
+        async Task DriveRerunAsync(int laneNumber)
         {
             var gap = new LaneGap(this);
-            var lane = new Lane(this, i + 1, gap, worker: null!);
+            var lane = new Lane(this, laneNumber, gap, worker: null!, rerunQueue);
             try
             {
-                while (!abort.IsCancellationRequested && pending.TryDequeue(out var m))
-                {
-                    if (!await lane.ReplaceWorkerAsync("widened-non-idempotent", midMutant: true))
+                await rerunQueue.ReadAsync(laneNumber, () => !abort.IsCancellationRequested && !Volatile.Read(
+                        ref spawnFailed),
+                    async m =>
                     {
-                        break;
-                    }
-                    var read = new MutantRead(this, lane, m, quietUi: true);
-                    if (await read.DecideAsync() == AfterRead.EndLane)
-                    {
-                        break;
-                    }
-                }
+                        if (lane.Worker is null || ReferenceEquals(lane.Worker, lane.LastSized))
+                        {
+                            if (!await lane.ReplaceWorkerAsync("widened-non-idempotent", midMutant: true))
+                            {
+                                Volatile.Write(ref spawnFailed, true);
+                                return false;
+                            }
+                        }
+
+                        var read = new MutantRead(this, lane, m, quietUi: true, requeueQueue: rerunQueue);
+                        var next = await read.DecideAsync();
+                        return next != AfterRead.EndLane
+                            && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
+                    });
             }
             finally
             {
                 lane.Worker?.Kill("widened-done");
                 gap.Close();
             }
-        }));
+        }
+
+        var rerunLanes = Enumerable.Range(0, lanes).Select(i => DriveRerunAsync(i + 1)).ToList();
+        await rerunQueue.RunAsync(rerunLanes, DriveRerunAsync,
+            () => !abort.IsCancellationRequested && !Volatile.Read(ref spawnFailed));
     }
 
     /// <summary>Samples each lane's worker every <see cref="SpinWatch.SampleMs"/> while the sweep runs, for the
@@ -1468,7 +1492,12 @@ internal sealed partial class WarmSweep
     }
 
     /// <summary>One lane: its worker, and what the lane knows of that worker across mutants.</summary>
-    private sealed class Lane(WarmSweep sweep, int number, LaneGap gap, Worker worker)
+    private sealed class Lane(
+        WarmSweep sweep,
+        int number,
+        LaneGap gap,
+        Worker worker,
+        LaneQueue<Mutant>? laneQueue = null)
     {
         public int Number => number;
 
@@ -1499,7 +1528,7 @@ internal sealed partial class WarmSweep
         /// (<see cref="SwapWorkerAsync"/>). False when none started, and the lane ends.</summary>
         public async Task<bool> ReplaceWorkerAsync(string why, bool midMutant, bool ownFolder = false)
         {
-            if (await sweep.SwapWorkerAsync(Worker, why, gap, number, midMutant, ownFolder) is not { } next)
+            if (await sweep.SwapWorkerAsync(Worker, why, gap, number, midMutant, ownFolder, laneQueue) is not { } next)
             {
                 return false;
             }
@@ -1520,11 +1549,11 @@ internal sealed partial class WarmSweep
     /// as does every swap on a sweep that gives each mutant a fresh worker (<see cref="FreshWorkerEach"/>).
     /// </param>
     private async Task<Worker?> SwapWorkerAsync(Worker? worker, string why, LaneGap gap, int lane, bool midMutant,
-        bool ownFolder = false)
+        bool ownFolder = false, LaneQueue<Mutant>? laneQueue = null)
     {
         gap.Open();
         worker?.Kill(why);
-        if (abort.IsCancellationRequested || (!midMutant && queue.IsEmpty))
+        if (abort.IsCancellationRequested || (!midMutant && (laneQueue ?? queue).IsEmpty))
         {
             return null;
         }
