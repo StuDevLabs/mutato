@@ -1,5 +1,8 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using Mutato.Cli.Infra;
 
 namespace Mutato.Cli.Build;
 
@@ -14,10 +17,12 @@ namespace Mutato.Cli.Build;
 /// </para>
 /// <para>
 /// A copy sits beside the folder, at the same depth (<c>bin/mutato-Debug/net8.0~mutato1234.5</c>), so a test that
-/// walks up from its own folder to find a fixture finds the same one. Files are copied with <see cref="File.Copy(string,
-/// string)"/>, which clones them on file systems that can (xfs, btrfs, APFS): there a copy takes milliseconds and no
-/// space. A copy goes when its process has exited, the rest when the run ends, and the copies of a run that didn't
-/// get to remove them when the next run starts.
+/// walks up from its own folder to find a fixture finds the same one. Compiled runtime binaries and host metadata
+/// declared by the suite's <c>.deps.json</c> are hard-linked (falling back to <see cref="File.Copy(string, string)"/>
+/// when linking isn't supported or a file is read-only on Windows) so copies stay fast and share page-cache pages even
+/// on file systems without copy-on-write; all other files — including data, config and binary fixtures — are copied so
+/// in-place writes stay isolated. A copy goes when its process has exited, the rest when the run ends, and the copies
+/// of a run that didn't get to remove them when the next run starts.
 /// </para>
 /// </summary>
 internal sealed class OutputFolder : IDisposable
@@ -25,6 +30,7 @@ internal sealed class OutputFolder : IDisposable
     const string Mark = "~mutato";
 
     readonly string fileName;
+    readonly HashSet<string>? linkable;
     readonly ConcurrentDictionary<string, byte> live = new(StringComparer.Ordinal);
     readonly object sharedGate = new();
     OutputFolderCopy? shared;
@@ -41,6 +47,7 @@ internal sealed class OutputFolder : IDisposable
         Dir = Path.GetDirectoryName(full)!;
         fileName = Path.GetFileName(full);
         Copies = copies;
+        linkable = copies ? LinkableFiles(Dir, fileName) : null;
         RemoveStale();
     }
 
@@ -90,7 +97,7 @@ internal sealed class OutputFolder : IDisposable
         try
         {
             live[path] = 0;
-            CopyTree(Dir, path);
+            CopyTree(Dir, path, linkable);
             return new OutputFolderCopy(path, fileName, this);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -222,13 +229,19 @@ internal sealed class OutputFolder : IDisposable
     }
 
     /// <summary>Copies <paramref name="from"/> into a new <paramref name="to"/>. A link is copied as a link, to the
-    /// same target, and a linked folder isn't entered.</summary>
-    internal static void CopyTree(string from, string to)
+    /// same target, and a linked folder isn't entered. Files in <paramref name="linkable"/> are hard-linked when
+    /// supported (excluding read-only files on Windows), falling back to <see cref="File.Copy(string, string)"/>; all
+    /// other files are copied.</summary>
+    internal static void CopyTree(string from, string to, HashSet<string>? linkable = null) =>
+        CopyTree(from, to, linkable, prefix: "");
+
+    private static void CopyTree(string from, string to, HashSet<string>? linkable, string prefix)
     {
         Directory.CreateDirectory(to);
         foreach (var e in new DirectoryInfo(from).EnumerateFileSystemInfos())
         {
             var dest = Path.Combine(to, e.Name);
+            var rel = prefix.Length == 0 ? e.Name : $"{prefix}/{e.Name}";
             if (e.LinkTarget is { } target)
             {
                 if (e is DirectoryInfo)
@@ -242,14 +255,155 @@ internal sealed class OutputFolder : IDisposable
             }
             else if (e is DirectoryInfo)
             {
-                CopyTree(e.FullName, dest);
+                CopyTree(e.FullName, dest, linkable, rel);
             }
-            else
+            else if (!CanHardLink(e.Attributes, rel, linkable, OperatingSystem.IsWindows())
+                || !TryHardLink(e.FullName, dest))
             {
                 File.Copy(e.FullName, dest);
             }
         }
     }
+
+    /// <summary>Whether a file at <paramref name="relativePath"/> with <paramref name="attributes"/> can safely be
+    /// hard-linked. On Windows, read-only files are copied instead so <see cref="ClearReadOnly"/> during cleanup never
+    /// clears the build output's attributes.</summary>
+    internal static bool CanHardLink(FileAttributes attributes, string relativePath, HashSet<string>? linkable,
+        bool isWindows) =>
+        linkable is not null
+        && linkable.Contains(relativePath)
+        && !(isWindows && attributes.HasFlag(FileAttributes.ReadOnly));
+
+    /// <summary>Relative paths (forward-slash separated) of compiled runtime binaries and host metadata declared by the
+    /// suite's <c>.deps.json</c> that are safe to hard-link across worker copies. Fixture files — including any
+    /// <c>.dll</c>, <c>.pdb</c>, <c>.exe</c> or <c>.xml</c> not declared by the build's dependency graph — are left out
+    /// so they stay copied independently.</summary>
+    internal static HashSet<string>? LinkableFiles(string dir, string fileName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var depsName = stem + ".deps.json";
+        var depsPath = Path.Combine(dir, depsName);
+        if (!File.Exists(depsPath))
+        {
+            return null;
+        }
+
+        var linkable = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            depsName,
+            stem + ".runtimeconfig.json",
+            stem + ".exe",
+        };
+
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(depsPath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            if (!doc.RootElement.TryGetProperty("targets", out var targets)
+                || targets.ValueKind != JsonValueKind.Object)
+            {
+                return linkable;
+            }
+
+            foreach (var target in targets.EnumerateObject())
+            {
+                if (target.Value.ValueKind != JsonValueKind.Object)
+                {
+                    continue;
+                }
+
+                foreach (var lib in target.Value.EnumerateObject())
+                {
+                    if (lib.Value.ValueKind != JsonValueKind.Object)
+                    {
+                        continue;
+                    }
+
+                    AddSection(lib.Value, "runtime", static p => Path.GetFileName(p), addXml: true);
+                    AddSection(lib.Value, "resources", static p => LastTwoSegments(p), addXml: false);
+                    AddSection(lib.Value, "native", static p => Path.GetFileName(p), addXml: false);
+                    AddSection(lib.Value, "runtimeTargets", static p => FromRuntimesOrFileName(p), addXml: false);
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+
+        return linkable;
+
+        void AddSection(JsonElement lib, string section, Func<string, string?> map, bool addXml)
+        {
+            if (!lib.TryGetProperty(section, out var entries) || entries.ValueKind != JsonValueKind.Object)
+            {
+                return;
+            }
+
+            foreach (var entry in entries.EnumerateObject())
+            {
+                var raw = entry.Name.Replace('\\', '/');
+                if (!IsBinaryExtension(raw) || map(raw) is not { Length: > 0 } rel)
+                {
+                    continue;
+                }
+
+                linkable.Add(rel);
+                if (rel.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    var withoutExt = rel[..^4];
+                    linkable.Add(withoutExt + ".pdb");
+                    if (addXml)
+                    {
+                        linkable.Add(withoutExt + ".xml");
+                    }
+                }
+            }
+        }
+
+        static bool IsBinaryExtension(string path) =>
+            Path.GetExtension(path) is var ext
+            && (ext.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".so", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".dylib", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".exe", StringComparison.OrdinalIgnoreCase));
+
+        static string? LastTwoSegments(string path)
+        {
+            var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            return parts.Length >= 2 ? $"{parts[^2]}/{parts[^1]}" : null;
+        }
+
+        static string FromRuntimesOrFileName(string path)
+        {
+            var idx = path.IndexOf("runtimes/", StringComparison.OrdinalIgnoreCase);
+            return idx >= 0 ? path[idx..] : Path.GetFileName(path);
+        }
+    }
+
+    internal static bool TryHardLink(string source, string dest)
+    {
+        try
+        {
+            return OperatingSystem.IsWindows()
+                ? CreateHardLinkW(dest, source, IntPtr.Zero)
+                : Posix.link(source, dest) == 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(
+        string lpFileName,
+        string lpExistingFileName,
+        IntPtr lpSecurityAttributes);
 }
 
 /// <summary>One process's folder (<see cref="OutputFolder"/>). Disposing it removes the copy, once its process has
