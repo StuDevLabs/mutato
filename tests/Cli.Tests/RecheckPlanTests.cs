@@ -14,7 +14,7 @@ public class RecheckPlanTests
     private static readonly string[] Own = ["T.A", "T.B"];
 
     private static KillReread ForKill(RunResult? res, MutantPriors p = default, bool carried = false,
-        bool aborting = false) => RecheckPlan.ForKill(res, p, carried, aborting);
+        bool ranFresh = false, bool aborting = false) => RecheckPlan.ForKill(res, p, carried, ranFresh, aborting);
 
     private static SurvivorPlan ForSurvivor(RunResult? res, MutantPriors p = default,
         SweepKind kind = SweepKind.Scoring, bool carried = false, bool ranFresh = false, bool aborting = false,
@@ -67,12 +67,19 @@ public class RecheckPlanTests
     }
 
     [Test]
-    public async Task A_pass_a_carried_reading_or_an_abort_gets_no_kill_reread()
+    public async Task A_pass_a_carried_reading_a_fresh_worker_or_an_abort_gets_no_kill_reread()
     {
         var all = new MutantPriors(WarmFirst: true, RereadKill: true, SurvivedLastRun: true);
 
         await Assert.That(ForKill(Passed, all)).IsEqualTo(KillReread.None);
         await Assert.That(ForKill(Failed, all, carried: true)).IsEqualTo(KillReread.None);
+        await Assert.That(ForKill(Failed, all, ranFresh: true)).IsEqualTo(KillReread.None);
+        await Assert.That(ForKill(TimedOut, all, ranFresh: true)).IsEqualTo(KillReread.None);
+        await Assert.That(ForKill(null, all, ranFresh: true)).IsEqualTo(KillReread.None);
+        await Assert.That(ForKill(Failed, new MutantPriors(RereadKill: true), ranFresh: true)).IsEqualTo(
+            KillReread.None);
+        await Assert.That(ForKill(Failed, new MutantPriors(SurvivedLastRun: true), ranFresh: true))
+            .IsEqualTo(KillReread.None);
         await Assert.That(ForKill(Failed, all, aborting: true)).IsEqualTo(KillReread.None);
     }
 

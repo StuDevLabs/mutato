@@ -76,9 +76,10 @@ public class VerdictReasonTests
 
     private static string WarmPath(SweepKind kind = SweepKind.Scoring, KillReread reread = KillReread.None,
         SurvivorRead survivor = SurvivorRead.None, bool cleanReplayed = false, bool sharedRedecided = false,
-        int carriedFrom = 0, bool fileReadVoided = false, bool trustedKill = false, bool requeued = false) =>
+        int carriedFrom = 0, bool fileReadVoided = false, bool trustedKill = false, bool requeued = false,
+        KillReread freshKill = KillReread.None) =>
         VerdictReason.WarmPath(kind, reread, survivor, cleanReplayed, sharedRedecided, carriedFrom, fileReadVoided,
-            trustedKill, requeued);
+            trustedKill, requeued, freshKill);
 
     [Test]
     public async Task A_warm_verdict_names_the_read_that_decided_it()
@@ -86,6 +87,12 @@ public class VerdictReasonTests
         await Assert.That(WarmPath()).IsEqualTo("warm lane");
         await Assert.That(WarmPath(reread: KillReread.WarmFirst))
             .IsEqualTo("fresh worker, a warm-first kill read a second time");
+        await Assert.That(WarmPath(freshKill: KillReread.WarmFirst))
+            .IsEqualTo("fresh worker, a warm-first kill");
+        await Assert.That(WarmPath(freshKill: KillReread.OffFlow))
+            .IsEqualTo("fresh worker, a kill hit off its test's flow");
+        await Assert.That(WarmPath(freshKill: KillReread.Survivor))
+            .IsEqualTo("fresh worker, a kill of last run's survivor");
         await Assert.That(WarmPath(survivor: SurvivorRead.LastRunKill))
             .IsEqualTo("fresh worker, a survivor of last run's kill read a second time");
         await Assert.That(WarmPath(carriedFrom: 12))

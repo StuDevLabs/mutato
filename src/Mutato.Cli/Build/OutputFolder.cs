@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using Mutato.Cli.Infra;
 
 namespace Mutato.Cli.Build;
 
@@ -14,10 +16,11 @@ namespace Mutato.Cli.Build;
 /// </para>
 /// <para>
 /// A copy sits beside the folder, at the same depth (<c>bin/mutato-Debug/net8.0~mutato1234.5</c>), so a test that
-/// walks up from its own folder to find a fixture finds the same one. Files are copied with <see cref="File.Copy(string,
-/// string)"/>, which clones them on file systems that can (xfs, btrfs, APFS): there a copy takes milliseconds and no
-/// space. A copy goes when its process has exited, the rest when the run ends, and the copies of a run that didn't
-/// get to remove them when the next run starts.
+/// walks up from its own folder to find a fixture finds the same one. Read-only binary and runtime files are
+/// hard-linked (falling back to <see cref="File.Copy(string, string)"/> when linking isn't supported) so copies stay
+/// sub-millisecond and share page-cache pages even on file systems without copy-on-write; data and config files are
+/// copied so in-place writes stay isolated. A copy goes when its process has exited, the rest when the run ends, and
+/// the copies of a run that didn't get to remove them when the next run starts.
 /// </para>
 /// </summary>
 internal sealed class OutputFolder : IDisposable
@@ -222,11 +225,24 @@ internal sealed class OutputFolder : IDisposable
     }
 
     /// <summary>Copies <paramref name="from"/> into a new <paramref name="to"/>. A link is copied as a link, to the
-    /// same target, and a linked folder isn't entered.</summary>
+    /// same target, and a linked folder isn't entered. Read-only binary and runtime files are hard-linked when
+    /// supported, falling back to <see cref="File.Copy(string, string)"/>; all other files are copied.</summary>
     internal static void CopyTree(string from, string to)
     {
         Directory.CreateDirectory(to);
-        foreach (var e in new DirectoryInfo(from).EnumerateFileSystemInfos())
+        var entries = new DirectoryInfo(from).GetFileSystemInfos();
+        HashSet<string>? dllStems = null;
+        foreach (var e in entries)
+        {
+            if (e is FileInfo && e.LinkTarget is null
+                && e.Extension.Equals(".dll", StringComparison.OrdinalIgnoreCase))
+            {
+                dllStems ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                dllStems.Add(Path.GetFileNameWithoutExtension(e.Name));
+            }
+        }
+
+        foreach (var e in entries)
         {
             var dest = Path.Combine(to, e.Name);
             if (e.LinkTarget is { } target)
@@ -244,12 +260,58 @@ internal sealed class OutputFolder : IDisposable
             {
                 CopyTree(e.FullName, dest);
             }
-            else
+            else if (!IsReadOnlyBinary(e.Name, dllStems) || !TryHardLink(e.FullName, dest))
             {
                 File.Copy(e.FullName, dest);
             }
         }
     }
+
+    /// <summary>Whether <paramref name="fileName"/> is a read-only compiled binary or .NET host metadata file that can
+    /// safely be hard-linked across worker copies.</summary>
+    internal static bool IsReadOnlyBinary(string fileName, HashSet<string>? dllStems = null)
+    {
+        if (fileName.EndsWith(".deps.json", StringComparison.OrdinalIgnoreCase)
+            || fileName.EndsWith(".runtimeconfig.json", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        var ext = Path.GetExtension(fileName);
+        if (ext.Equals(".dll", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".pdb", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".exe", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".so", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".dylib", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Compiler XML documentation files sit beside their assembly; arbitrary .xml files can be test fixtures.
+        return ext.Equals(".xml", StringComparison.OrdinalIgnoreCase)
+            && dllStems is not null
+            && dllStems.Contains(Path.GetFileNameWithoutExtension(fileName));
+    }
+
+    internal static bool TryHardLink(string source, string dest)
+    {
+        try
+        {
+            return OperatingSystem.IsWindows()
+                ? CreateHardLinkW(dest, source, IntPtr.Zero)
+                : Posix.link(source, dest) == 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or EntryPointNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateHardLinkW(
+        string lpFileName,
+        string lpExistingFileName,
+        IntPtr lpSecurityAttributes);
 }
 
 /// <summary>One process's folder (<see cref="OutputFolder"/>). Disposing it removes the copy, once its process has

@@ -75,6 +75,7 @@ internal sealed partial class WarmSweep
         private int carriedFrom;
         private bool seenBefore;
         private KillReread reread;
+        private KillReread freshKill;
         private SurvivorPlan survivor;
 
         // The warm pass a file read starts from, which stands again if the read's tests fail with no mutant active.
@@ -135,13 +136,13 @@ internal sealed partial class WarmSweep
             // Nothing ran in this worker before this mutant: what its tests find cached, the mutant built.
             var ranFresh = !ReferenceEquals(lane.Worker, lane.LastSized);
             SizeBefore();
-            res = await RunGatedAsync(cleanReplay: CanInlineReplayFirst());
+            res = await RunGatedAsync(cleanReplay: CanInlineReplayFirst(ranFresh));
             if (!await RedoCarriedFailureAsync())
             {
                 return AfterRead.EndLane;
             }
 
-            PlanKillReread();
+            PlanKillReread(ranFresh);
             if (!await RereadKillOfLastSurvivorAsync())
             {
                 return AfterRead.EndLane;
@@ -239,10 +240,10 @@ internal sealed partial class WarmSweep
 
         // Request an inline clean-replay on the first warm reading only when a clean kill here would actually be
         // replayed (not re-read fresh first, not already trusted by history, and no covering test known unreplayable).
-        private bool CanInlineReplayFirst() =>
+        private bool CanInlineReplayFirst(bool ranFresh) =>
             CleanReplayOn && sweep.sweepKind == SweepKind.Scoring
-            && !(priors.WarmFirst && !priors.TypeInitFirst)
-            && !priors.RereadKill && !priors.SurvivedLastRun
+            && (ranFresh || (!(priors.WarmFirst && !priors.TypeInitFirst)
+                && !priors.RereadKill && !priors.SurvivedLastRun))
             && !priors.TrustedKill && !sweep.replayTrusted.Contains(m.Id)
             && AllReplayable();
 
@@ -383,7 +384,7 @@ internal sealed partial class WarmSweep
             return true;
         }
 
-        private void PlanKillReread()
+        private void PlanKillReread(bool ranFresh)
         {
             seenBefore = RecheckPlan.SeenBefore(res, priors);
             if (seenBefore && (priors.RereadKill || priors.WarmFirst))
@@ -391,7 +392,12 @@ internal sealed partial class WarmSweep
                 Interlocked.Increment(ref sweep.Reads.History.Trusted);
             }
 
-            reread = RecheckPlan.ForKill(res, priors, carriedFrom > 0, sweep.abort.IsCancellationRequested);
+            reread = RecheckPlan.ForKill(res, priors, carriedFrom > 0, ranFresh, sweep.abort.IsCancellationRequested);
+            if (ranFresh && reread == KillReread.None)
+            {
+                freshKill = RecheckPlan.ForKill(res, priors, carriedFrom > 0, ranFresh: false,
+                    sweep.abort.IsCancellationRequested);
+            }
         }
 
         private async Task<bool> RereadKillOfLastSurvivorAsync()
@@ -918,7 +924,8 @@ internal sealed partial class WarmSweep
             // Which path decided this verdict, for the report's statusReason: a mutant
             // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
             path = VerdictReason.WarmPath(sweep.sweepKind, reread, survivor.Read, cleanReplayed, sharedRedecided,
-                carriedFrom, fileReadVoided, seenBefore || replaySkippedTrusted, sweep.requeuedOnce.ContainsKey(m.Id));
+                carriedFrom, fileReadVoided, seenBefore || replaySkippedTrusted, sweep.requeuedOnce.ContainsKey(m.Id),
+                freshKill);
 
             if (freshUnvetted)
             {

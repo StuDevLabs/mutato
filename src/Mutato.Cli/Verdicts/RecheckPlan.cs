@@ -95,10 +95,12 @@ internal static class RecheckPlan
     public static bool SeenBefore(RunResult? res, MutantPriors p) =>
         res is { Failed: > 0, Cancelled: false, KilledBy: { } by } && p.TrustsKillBy(by);
 
-    /// <summary>The fresh-worker read a reading that isn't a clean pass (a kill, a timeout, no answer) gets.</summary>
-    public static KillReread ForKill(RunResult? res, MutantPriors p, bool carried, bool aborting)
+    /// <summary>The fresh-worker read a reading that isn't a clean pass (a kill, a timeout, no answer) gets.
+    /// <paramref name="ranFresh"/> is whether the reading already ran first in a fresh worker, where nothing ran
+    /// before it.</summary>
+    public static KillReread ForKill(RunResult? res, MutantPriors p, bool carried, bool ranFresh, bool aborting)
     {
-        if (carried || aborting || res is { Failed: 0, Cancelled: false })
+        if (carried || ranFresh || aborting || res is { Failed: 0, Cancelled: false })
         {
             return KillReread.None;
         }

@@ -181,6 +181,82 @@ public class OutputFolderTests
     }
 
     [Test]
+    public async Task CopyTree_hard_links_read_only_binaries_and_copies_data_files()
+    {
+        var dir = Output();
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Tests.pdb"), "pdb");
+            File.WriteAllText(Path.Combine(dir, "Tests.xml"), "<doc/>");
+            File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), "{}");
+            File.WriteAllText(Path.Combine(dir, "Tests.runtimeconfig.json"), "{}");
+            File.WriteAllText(Path.Combine(dir, "appsettings.json"), "{\"k\":1}");
+            File.WriteAllText(Path.Combine(dir, "fixture.xml"), "<fixture/>");
+
+            using var folder = new OutputFolder(Path.Combine(dir, "Tests.dll"));
+            var copy = folder.Fresh();
+
+            // Data and config files (including standalone .xml with no matching .dll) are isolated copies.
+            File.WriteAllText(Path.Combine(copy.Dir, "appsettings.json"), "{\"k\":2}");
+            File.WriteAllText(Path.Combine(copy.Dir, "fixture.xml"), "<changed/>");
+            File.WriteAllText(Path.Combine(copy.Dir, "TestData", "input.txt"), "changed");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "appsettings.json"))).IsEqualTo("{\"k\":1}");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "fixture.xml"))).IsEqualTo("<fixture/>");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "TestData", "input.txt"))).IsEqualTo("input");
+
+            // Classification of read-only binaries vs data/config files.
+            var stems = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Tests" };
+            await Assert.That(OutputFolder.IsReadOnlyBinary("Tests.dll", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("Tests.pdb", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("Tests.exe", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("libfoo.so", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("libfoo.dylib", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("Tests.deps.json", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("Tests.runtimeconfig.json", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("Tests.xml", stems)).IsTrue();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("fixture.xml", stems)).IsFalse();
+            await Assert.That(OutputFolder.IsReadOnlyBinary("appsettings.json", stems)).IsFalse();
+
+            // On Unix, verify the binary files actually share an inode (hard-linked) while data files do not.
+            if (!OperatingSystem.IsWindows())
+            {
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Tests.dll")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "Tests.dll")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Tests.xml")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "Tests.xml")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Tests.deps.json")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "Tests.deps.json")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "fixture.xml")))
+                    .IsNotEqualTo(InodeOf(Path.Combine(dir, "fixture.xml")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "appsettings.json")))
+                    .IsNotEqualTo(InodeOf(Path.Combine(dir, "appsettings.json")));
+            }
+
+            // Removing the copy unlinks hard links without removing the build output's files.
+            copy.Dispose();
+            await Assert.That(Directory.Exists(copy.Dir)).IsFalse();
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "Tests.dll"))).IsEqualTo("tests");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "Tests.pdb"))).IsEqualTo("pdb");
+        }
+        finally
+        {
+            OutputFolder.DeleteTree(Path.GetFullPath(Path.Combine(dir, "..", "..", "..")));
+        }
+    }
+
+    private static string InodeOf(string path)
+    {
+        var psi = new ProcessStartInfo("stat") { RedirectStandardOutput = true, UseShellExecute = false };
+        psi.ArgumentList.Add(OperatingSystem.IsMacOS() ? "-f" : "-c");
+        psi.ArgumentList.Add("%i");
+        psi.ArgumentList.Add(path);
+        using var p = Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        return output;
+    }
+
+    [Test]
     public async Task A_copy_holding_a_read_only_file_is_still_removed()
     {
         var dir = Output();
