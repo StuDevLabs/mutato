@@ -72,4 +72,48 @@ public class LaneSizingTests
         await Assert.That(LaneSizing.Fits(9, 0, 8, Gb, 100 * Gb)).IsFalse();
         await Assert.That(LaneSizing.Fits(9, Gb, 8, 0, 100 * Gb)).IsFalse();
     }
+
+    [Test]
+    public async Task Initial_lanes_starts_at_target_when_pre_sweep_sizes_fit_the_budget()
+    {
+        const long worker = 150L << 20;
+        const long own = 100L << 20;
+        // 4 warm + 2 cold at 150 MB plus 100 MB own = 1 GB << 12.8 GB budget: start straight at 4.
+        await Assert.That(LaneSizing.InitialLanes(2, 4, worker, 2, worker, own, (long)(0.8 * 16 * Gb))).IsEqualTo(4);
+        // 16 warm + 8 cold at 150 MB plus 100 MB own = 3.7 GB << 21.6 GB budget: start straight at 16.
+        await Assert.That(LaneSizing.InitialLanes(8, 16, worker, 8, worker, own, (long)(0.8 * 27 * Gb))).IsEqualTo(16);
+    }
+
+    [Test]
+    public async Task Initial_lanes_stops_where_conservative_sizes_fill_the_budget_and_never_drops_below_base()
+    {
+        const long worker = 1L << 30;
+        const long own = 512L << 20;
+        // Budget 15 GB - 0.5 GB own = 14.5 GB; 4 cold = 4 GB -> room for 10 warm lanes of 16 upfront.
+        await Assert.That(LaneSizing.InitialLanes(4, 16, worker, 4, worker, own, 15 * Gb)).IsEqualTo(10);
+        // Tight budget: never below baseLanes.
+        await Assert.That(LaneSizing.InitialLanes(8, 16, 2 * Gb, 8, 2 * Gb, own, 12 * Gb)).IsEqualTo(8);
+        // Unknown sizes: stay at baseLanes until the sweep measures lanes.
+        await Assert.That(LaneSizing.InitialLanes(2, 4, 0, 2, worker, own, 16 * Gb)).IsEqualTo(2);
+        await Assert.That(LaneSizing.InitialLanes(2, 4, worker, 2, 0, own, 16 * Gb)).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Cold_admission_reserves_room_for_planned_initial_lanes_beyond_base_workers()
+    {
+        const long worker = 150L << 20;
+        var plan = MemoryPlan.Size(2, false, 16 * Gb, 100L << 20, worker, null);
+        var started = 0;
+        var gate = ColdAdmission.ForMachine(new ProcessCpuMeter(TimeProvider.System), plan.Lanes, plan,
+            () => new(started, 0), plannedLanes: 4);
+
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(4);
+        started = 3;
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(1);
+        started = 4;
+        await Assert.That(gate.UnstartedLanes).IsEqualTo(0);
+
+        await Assert.That(plan.LaneCeilingFor(4)).IsLessThan(plan.LaneCeilingFor(2));
+        await Assert.That(plan.LaneCeilingFor(4)).IsGreaterThanOrEqualTo(plan.ColdBytes);
+    }
 }

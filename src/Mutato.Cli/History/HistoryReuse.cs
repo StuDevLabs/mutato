@@ -26,6 +26,13 @@ internal sealed record LoadedHistory(string Path, RunHistory File, Dictionary<in
 internal sealed record ReuseOutcome(HashSet<int> Reused, int Survivors, int Hangs,
     Dictionary<int, HistoryVerdict> Rechecked, Dictionary<int, string[]> Narrowed);
 
+/// <summary>The test assembly and its project references opened and indexed for code hashing, before any test display
+/// names are looked up. Independent of the coverage pass, so it can run while that pass runs.</summary>
+internal sealed record OpenedTestCode(TestCodeFingerprint? Code, string? Diagnostic, TimeSpan Elapsed);
+
+/// <summary>What hashing a suite's covering tests produced, ready for the run's UI to note once awaited.</summary>
+internal sealed record HashedTestCode(TestCodeFingerprint? Code, string? Diagnostic, TimeSpan Elapsed);
+
 /// <summary>Reading the run history at the start of a run, taking the verdicts it allows, and writing back what the run
 /// observed.</summary>
 internal static class HistoryReuse
@@ -51,6 +58,62 @@ internal static class HistoryReuse
             .ToDictionary(kv => kv.Key, kv => kv.Value);
     }
 
+    /// <summary>Opens and indexes the test assembly and its project references without needing coverage data, so the
+    /// work can overlap the coverage pass.</summary>
+    public static OpenedTestCode OpenTestCode(string tests, IReadOnlyList<string> targetFileNames,
+        string? testsProjectDir, TimeProvider time)
+    {
+        var began = time.GetTimestamp();
+        var diag = new StringWriter();
+        var code = TestCodeFingerprint.TryOpen(tests, targetFileNames, diag, testsProjectDir);
+        var problem = diag.ToString().TrimEnd();
+        return new OpenedTestCode(code, problem.Length > 0 ? problem : null, time.GetElapsedTime(began));
+    }
+
+    /// <summary>Hashes every covering test's code against an already opened <see cref="TestCodeFingerprint"/>.</summary>
+    public static HashedTestCode HashTestNames(OpenedTestCode opened, CoverageData coverage, TimeProvider time)
+    {
+        if (opened.Code is not { } code)
+        {
+            return new HashedTestCode(null, opened.Diagnostic, opened.Elapsed);
+        }
+
+        var began = time.GetTimestamp();
+        foreach (var name in coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct().Select(coverage.Names.NameOf)
+            .Distinct(StringComparer.Ordinal))
+        {
+            code.Of(name);
+        }
+        return new HashedTestCode(code, opened.Diagnostic, opened.Elapsed + time.GetElapsedTime(began));
+    }
+
+    /// <summary>Reports what test-code hashing found on <paramref name="ui"/>, noting the wait when the work ran in the
+    /// background.</summary>
+    public static void NoteTestCode(HashedTestCode hashed, RunUi? ui, TimeSpan? wait = null)
+    {
+        if (ui is null)
+        {
+            return;
+        }
+        if (hashed.Diagnostic is { } problem)
+        {
+            ui.Note(problem);
+        }
+        if (hashed.Code is not { } code)
+        {
+            return;
+        }
+
+        var timing = wait is { } w
+            ? $"{hashed.Elapsed.TotalSeconds:F1}s ({w.TotalSeconds:F1}s wait)"
+            : $"{hashed.Elapsed.TotalSeconds:F1}s";
+        ui.Note($"  history   : test code hashed in {timing} — {code.ByOwnCode:N0} test(s) by their own code, "
+            + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
+            + (code.Unreadable > 0
+                ? $"; {code.Unreadable:N0} method(s) couldn't be read and are compared by their raw bytes"
+                : ""));
+    }
+
     /// <summary>Hashes every covering test's code once, so a reused verdict dies with an edit to a test and not
     /// only with a rename. Null when the test assembly can't be read.</summary>
     /// <param name="ui">Where to say what the hashing found; null to say nothing (a run with several targets hashes
@@ -59,29 +122,9 @@ internal static class HistoryReuse
         CoverageData coverage,
         RunUi? ui, string? testsProjectDir, TimeProvider time)
     {
-        var began = time.GetTimestamp();
-        var diag = new StringWriter();
-        var code = TestCodeFingerprint.TryOpen(tests, targetFileNames, diag, testsProjectDir);
-        if (diag.ToString().TrimEnd() is { Length: > 0 } problem)
-        {
-            ui?.Note(problem);
-        }
-        if (code is null)
-        {
-            return null;
-        }
-
-        foreach (var name in coverage.CaseMs.Keys.Concat(coverage.Names.Uids).Distinct().Select(coverage.Names.NameOf)
-            .Distinct(StringComparer.Ordinal))
-        {
-            code.Of(name);
-        }
-        ui?.Note($"  history   : test code hashed in {time.GetElapsedTime(began).TotalSeconds:F1}s — {code.ByOwnCode:N0} test(s) by their own code, "
-            + $"{code.ByAllCode:N0} by all the test code (a name not tied to one method)"
-            + (code.Unreadable > 0
-                ? $"; {code.Unreadable:N0} method(s) couldn't be read and are compared by their raw bytes"
-                : ""));
-        return code;
+        var hashed = HashTestNames(OpenTestCode(tests, targetFileNames, testsProjectDir, time), coverage, time);
+        NoteTestCode(hashed, ui);
+        return hashed.Code;
     }
 
     /// <summary>The history file as it is when the run starts; empty, after saying why, when it can't be read.
