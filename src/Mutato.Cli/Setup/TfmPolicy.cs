@@ -237,7 +237,7 @@ internal static class TfmPolicy
     // Without this, a warm-obj re-run derives a phantom obj/<requested-tf>/ path, can't delete
     // the real assembly, and the target's Csc is skipped as up-to-date -> "no mutant catalog".
     public static string Resolve(string[] targetTfms, string? requested, string? testsDll, string? pinned = null,
-        string? testsTf = null)
+        string? testsTf = null, bool quiet = false)
     {
         if (requested is null)
         {
@@ -248,8 +248,11 @@ internal static class TfmPolicy
             // assembly stays up-to-date -> the target's Csc is skipped -> "no mutant catalog".
             if (pinned is not null && targetTfms.Contains(pinned))
             {
-                Say($"  honouring the TFM the test pins on the target: {pinned} " +
-                    $"(target TFMs: {string.Join(";", targetTfms)})");
+                if (!quiet)
+                {
+                    Say($"  honouring the TFM the test pins on the target: {pinned} " +
+                        $"(target TFMs: {string.Join(";", targetTfms)})");
+                }
                 return pinned;
             }
             return Pick(targetTfms, testsDll, testsTf);
@@ -269,8 +272,11 @@ internal static class TfmPolicy
                      ?? targetTfms.Where(t => Ver(t) is not null).OrderBy(Ver).LastOrDefault()
                      ?? FirstNonFramework(targetTfms)
                      ?? targetTfms[0];
-        Say($"  ! target has no {requested} build; instrumenting its nearest TFM {actual} " +
-            $"(target TFMs: {string.Join(";", targetTfms)})");
+        if (!quiet)
+        {
+            Say($"  ! target has no {requested} build; instrumenting its nearest TFM {actual} " +
+                $"(target TFMs: {string.Join(";", targetTfms)})");
+        }
         return actual;
     }
 

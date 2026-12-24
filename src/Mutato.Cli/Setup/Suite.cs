@@ -124,7 +124,7 @@ internal sealed class Suite : IDisposable
     /// (<see cref="Build.Precompile"/>): 0 when it was off.</summary>
     public int Precompiled
     {
-        get; init;
+        get; set;
     }
 
     /// <summary>Whether <paramref name="m"/> is a mutant of a target this suite reaches.</summary>

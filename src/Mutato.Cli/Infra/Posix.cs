@@ -54,4 +54,9 @@ internal static partial class Posix
     /// name: the exclusive create Directory.CreateDirectory doesn't offer.</summary>
     [DllImport("libc", SetLastError = true)]
     public static extern int mkdir(string path, uint mode);
+
+    /// <summary>Creates a hard link <paramref name="newpath"/> to an existing file <paramref name="oldpath"/>; returns
+    /// 0 on success.</summary>
+    [DllImport("libc", SetLastError = true)]
+    public static extern int link(string oldpath, string newpath);
 }

@@ -187,7 +187,9 @@ internal sealed class DriftDetector
         Span<double> leverage = stackalloc double[Window];
         for (int i = 0; i < Window; i++)
         {
-            scores[i] = Score(xs[i].ElapsedMs, xs[i].PredictedMs);
+            // Faster-than-predicted runs (early-bail kills on wide sets, or steady-state speedup under
+            // LPT) sit below 0; clamping prevents a return from negative toward 0 from reading as growth.
+            scores[i] = Math.Max(0, Score(xs[i].ElapsedMs, xs[i].PredictedMs));
             leverage[i] = Leverage(xs[i].PredictedMs);
         }
 
