@@ -37,6 +37,7 @@ internal sealed class OutputFolder : IDisposable
     // Process-wide: two suites of a run can share one output folder, and their copies must not share a name.
     static int next;
     int failureSaid;
+    int writesPending;
 
     /// <param name="tests">The tests' assembly, in the folder to copy.</param>
     /// <param name="copies">False: every process starts in the build output itself (a host whose
@@ -70,6 +71,14 @@ internal sealed class OutputFolder : IDisposable
         get; set;
     }
 
+    /// <summary>Whether an overlapped second unmutated pass is still checking for writes into the folder: while true,
+    /// lane workers take private copies so a second-invocation write cannot pollute the shared copy.</summary>
+    public bool WritesPending
+    {
+        get => Volatile.Read(ref writesPending) != 0;
+        set => Volatile.Write(ref writesPending, value ? 1 : 0);
+    }
+
     /// <summary>Why a copy couldn't be made, the first time one couldn't: that process ran in the build output itself.
     /// Null while every copy has been made.</summary>
     public string? CopyFailure
@@ -81,9 +90,9 @@ internal sealed class OutputFolder : IDisposable
     /// </summary>
     public OutputFolderCopy Original => new(Dir, fileName, owner: null);
 
-    /// <summary>A copy for one process. Lane workers on a suite that doesn't write share one (<see cref="Shared"/>);
+    /// <summary>A copy for one process. Lane workers on a suite known not to write share one (<see cref="Shared"/>);
     /// everything else gets a fresh one.</summary>
-    public OutputFolderCopy For(bool lane) => lane && Writes is null ? Shared() : Fresh();
+    public OutputFolderCopy For(bool lane) => lane && !WritesPending && Writes is null ? Shared() : Fresh();
 
     /// <summary>A copy no process has run in, removed when it is disposed.</summary>
     public OutputFolderCopy Fresh()

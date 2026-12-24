@@ -261,9 +261,32 @@ internal sealed class FirstTouchScan
         }
     }
 
+    private bool planned;
+
     /// <summary>Move the affordable share of the first-touch mutants from the warm queue to the cold
-    /// one-shot phase, and report what happened either way.</summary>
-    public void Apply(RunUi ui)
+    /// one-shot phase without printing anything. Idempotent once run.</summary>
+    public List<Mutant> Plan()
+    {
+        if (planned || !Ran || Unsupported || !Idempotent || Found == 0)
+        {
+            planned = true;
+            return [];
+        }
+
+        planned = true;
+        // Deterministic order so two runs of the same catalog reroute the same mutants — an
+        // arbitrary subset would make the score depend on which half got the cold treatment.
+        var candidates = warm.Where(m => firstTouchIds.Contains(m.Id)).OrderBy(m => m.Id).ToList();
+        var take = candidates.Take(capacity).ToList();
+        var move = take.ToHashSet();
+        warm.RemoveAll(move.Contains);
+        cold.AddRange(take);
+        rerouted.UnionWith(take.Select(m => m.Id));
+        return take;
+    }
+
+    /// <summary>Report what the scan found and rerouted, once <see cref="Plan"/> has run.</summary>
+    public void Report(RunUi ui)
     {
         if (!Ran)
         {
@@ -299,15 +322,6 @@ internal sealed class FirstTouchScan
             return;
         }
 
-        // Deterministic order so two runs of the same catalog reroute the same mutants — an
-        // arbitrary subset would make the score depend on which half got the cold treatment.
-        var candidates = warm.Where(m => firstTouchIds.Contains(m.Id)).OrderBy(m => m.Id).ToList();
-        var take = candidates.Take(capacity).ToList();
-        var move = take.ToHashSet();
-        warm.RemoveAll(move.Contains);
-        cold.AddRange(take);
-        rerouted.UnionWith(take.Select(m => m.Id));
-
         ui.Note($"  --recheck: {Found} mutant(s) only execute on first touch (static cache / Lazy / one-time init)"
               + $" → {Rerouted} rerouted to cold full-suite runs");
         if (FromHistory > 0)
@@ -322,6 +336,14 @@ internal sealed class FirstTouchScan
                   + " budget allows on this suite. Their verdicts are NOT reproducible, and the reports mark each one \"first touch\";"
                   + " scope the run (--filter/--files) to isolate them.");
         }
+    }
+
+    /// <summary>Move the affordable share of the first-touch mutants from the warm queue to the cold
+    /// one-shot phase, and report what happened either way.</summary>
+    public void Apply(RunUi ui)
+    {
+        Plan();
+        Report(ui);
     }
 }
 

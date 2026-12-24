@@ -342,4 +342,49 @@ public class RecheckTests
         // The first pass is green, so --baseline-only's own contract still says success.
         await Assert.That(r.ExitCode).IsEqualTo(0);
     }
+
+    /// <summary>
+    /// A warm survivor reused from an earlier <c>--no-recheck</c> run must not keep its stale warm verdict when a later
+    /// run with <c>--recheck</c> finds it is first-touch only: the overlapped recheck withdraws the reuse and re-decides
+    /// it in a cold full-suite run.
+    /// </summary>
+    [Test]
+    public async Task A_reused_warm_survivor_found_first_touch_is_redecided_cold()
+    {
+        var root = Harness.CopyFixture("FirstTouchCache", "recheck-reused-firsttouch");
+        var scratch = Harness.ScratchDir("recheck-reused-firsttouch-out");
+        var history = Path.Combine(scratch, "history.bin");
+
+        ProcResult Run(string report, params string[] extra) => Harness.MutateIn(root,
+        [
+            "--project", Path.Combine(root, "FirstTouchCache", "FirstTouchCache.csproj"),
+            "--test-project", Path.Combine(root, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
+            "--json", report,
+            "--workers", "2",
+            "--history", history,
+            .. extra,
+        ]);
+
+        // Run 1 without recheck records warm verdicts (including false warm survivors behind the static cache).
+        var warmReport = Path.Combine(scratch, "warm.json");
+        var r1 = Run(warmReport, "--no-recheck");
+        await Assert.That(r1.TimedOut).IsFalse().Because(r1.Merged);
+        await Assert.That(File.Exists(warmReport)).IsTrue().Because(r1.Merged);
+
+        // Run 2 with --recheck and reuse enabled (default) must withdraw any reused first-touch warm survivors and
+        // match a fresh --no-reuse --recheck run.
+        var recheckReport = Path.Combine(scratch, "recheck.json");
+        var r2 = Run(recheckReport, "--recheck");
+        await Assert.That(r2.TimedOut).IsFalse().Because(r2.Merged);
+        await Assert.That(File.Exists(recheckReport)).IsTrue().Because(r2.Merged);
+
+        var freshReport = Path.Combine(scratch, "fresh.json");
+        var r3 = Run(freshReport, "--recheck", "--no-reuse");
+        await Assert.That(r3.TimedOut).IsFalse().Because(r3.Merged);
+
+        string Verdicts(string path) =>
+            string.Join("\n", Harness.ParseReport(path).Select(m => m.ToString()).Order(StringComparer.Ordinal));
+
+        await Assert.That(Verdicts(recheckReport)).IsEqualTo(Verdicts(freshReport)).Because(r2.Merged);
+    }
 }

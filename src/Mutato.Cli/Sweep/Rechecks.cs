@@ -82,7 +82,11 @@ internal static class Rechecks
     public static async Task SharedFailuresAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
         RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort, Activity? run)
     {
-        var suspects = sweep.SharedSuspects.DistinctBy(m => m.Id).OrderBy(m => m.Id).ToList();
+        var suspects = sweep.SharedSuspects
+            .Where(m => !sweep.ReroutedCold.ContainsKey(m.Id))
+            .DistinctBy(m => m.Id)
+            .OrderBy(m => m.Id)
+            .ToList();
         if (suspects.Count == 0)
         {
             return;

@@ -113,10 +113,15 @@ internal abstract class RunUi : IAsyncDisposable
     /// <see cref="SweepStarted"/> follows, and counts from zero: each suite's sweep is its own.</summary>
     public virtual void SuiteSweeping(string suite, int index, int count) =>
         Note($"  suite     : {index + 1}/{count} {suite} — sweep");
-    /// <summary>The coverage pass is done and the second unmutated pass (the recheck) starts; its progress
-    /// arrives through <see cref="BaselineProgress"/> like the first pass's. <paramref name="line"/> is what a
-    /// line-oriented UI prints for it.</summary>
-    public virtual void RecheckStarted(string line) => Note(line);
+    /// <summary>The coverage pass is done and the second unmutated pass (the recheck) starts. When
+    /// <paramref name="overlapped"/> is false, its progress arrives through <see cref="BaselineProgress"/> like the
+    /// first pass's; when true, it runs beside the sweep and ends with <see cref="RecheckFinished"/>.
+    /// <paramref name="line"/> is what a line-oriented UI prints for it.</summary>
+    public virtual void RecheckStarted(string line, bool overlapped = false) => Note(line);
+    /// <summary>An overlapped second unmutated pass has finished.</summary>
+    public virtual void RecheckFinished()
+    {
+    }
     /// <summary>A cold mutant whose fresh-worker try (<see cref="ColdStarted"/>) didn't settle it starts its
     /// full-suite run, and with it the hard-kill clock. Display only: nothing counts it.</summary>
     public virtual void ColdSuiteStarted(Mutant m)

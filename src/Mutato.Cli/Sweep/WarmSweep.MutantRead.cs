@@ -38,6 +38,8 @@ internal sealed partial class WarmSweep
         private readonly WarmSweep sweep;
         private readonly Lane lane;
         private readonly Mutant m;
+        private readonly bool quietUi;
+        private readonly LaneQueue<Mutant> requeueQueue;
         private readonly string[] covering;
         // How many of its covering tests it leaves out, having survived them in an earlier run.
         private readonly int leftOut;
@@ -102,11 +104,14 @@ internal sealed partial class WarmSweep
 
         private TimeProvider Time => sweep.pool.Time;
 
-        public MutantRead(WarmSweep sweep, Lane lane, Mutant m)
+        public MutantRead(WarmSweep sweep, Lane lane, Mutant m, bool quietUi = false,
+            LaneQueue<Mutant>? requeueQueue = null)
         {
             this.sweep = sweep;
             this.lane = lane;
             this.m = m;
+            this.quietUi = quietUi || sweep.auditPass;
+            this.requeueQueue = requeueQueue ?? sweep.queue;
             covering = sweep.CoveringOf(m);
             leftOut = sweep.RunsNarrowed(m) ? sweep.allCovering(m).Length - covering.Length : 0;
             ranUids = covering;
@@ -164,6 +169,29 @@ internal sealed partial class WarmSweep
             return leftOut > 0 && !NarrowedStands() ? LeaveNarrowed() : await SettleAsync();
         }
 
+        /// <summary>First-touch fresh read for a mutant that already survived warm before an overlapped recheck
+        /// identified it as first-touch over budget. Skips spawning a worker when the read is off or shelved.</summary>
+        public async Task<AfterRead> DecideLateFirstTouchAsync()
+        {
+            Start();
+            res = new RunResult(m.Id, covering.Length, 0, Cancelled: false);
+            PlanSurvivorRead(ranFresh: false);
+            if (!FreshRead)
+            {
+                span?.Stop();
+                return AfterRead.NextMutant;
+            }
+
+            if (!await ReadSurvivorFreshAsync()
+                || !await ReplayKillerCleanAsync()
+                || !await VetFreshReadAsync())
+            {
+                return AfterRead.EndLane;
+            }
+
+            return await SettleAsync();
+        }
+
         private bool NarrowedStands() =>
             MutantDecision.NarrowedStands(res, tests.Length, FreshReadFlags().ToCold || cleanReplayToCold, killVouched);
 
@@ -202,7 +230,7 @@ internal sealed partial class WarmSweep
                 envelope,
                 covering.Length,
                 sweep.budget.PredictedMs(covering));
-            if (!sweep.auditPass)
+            if (!quietUi)
             {
                 sweep.ui.WarmStarted(lane.Number, m);
             }
@@ -327,7 +355,7 @@ internal sealed partial class WarmSweep
         // with no mutant active.
         private async Task<bool> MoveToFreshWorkerAsync(string why, bool runsMutant = true)
         {
-            if (ReferenceEquals(lane.Worker, sizedWorker))
+            if (sizedWorker is not null && ReferenceEquals(lane.Worker, sizedWorker))
             {
                 ObserveMutant();
             }
@@ -433,6 +461,10 @@ internal sealed partial class WarmSweep
         /// recheck moved the mutant.</param>
         private void PlanSurvivorRead(bool ranFresh)
         {
+            if (priors.FirstTouchLeftWarm)
+            {
+                sweep.FirstTouchReadAttempted.TryAdd(m.Id, 0);
+            }
             var firstTouchShelved = priors.FirstTouchLeftWarm && sweep.firstTouchShelf.IsShelved(FileOf(m));
             survivor = RecheckPlan.ForSurvivor(res, tests.Length, priors, sweep.sweepKind, carriedFrom > 0, ranFresh,
                 sweep.abort.IsCancellationRequested, UnreachedRecheckOn, FirstTouchReadOn, covering,
@@ -716,6 +748,10 @@ internal sealed partial class WarmSweep
             if (clean is null && !sweep.abort.IsCancellationRequested)
             {
                 await RefuseOnHostErrorAsync();
+                if (leftOut == 0)
+                {
+                    sweep.MarkDecidedFull(m.Id);
+                }
             }
 
             return clean is { Failed: 0, Cancelled: false } replayed
@@ -1066,6 +1102,10 @@ internal sealed partial class WarmSweep
             }
 
             await RefuseOnHostErrorAsync();
+            if (leftOut == 0)
+            {
+                sweep.MarkDecidedFull(m.Id);
+            }
 
             var unanswered = MutantDecision.SettleUnanswered(
                 new UnansweredReading(sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
@@ -1105,7 +1145,7 @@ internal sealed partial class WarmSweep
                     break;
             }
 
-            if (!sweep.auditPass && unanswered.Kind != Settled.NoTestTwice)
+            if (!quietUi && unanswered.Kind != Settled.NoTestTwice)
             {
                 sweep.ui.WarmFinished(lane.Number, m, unanswered.Verdict.Status, coopTimeout: false, hardKill: true,
                     guardKill: false);
@@ -1127,6 +1167,10 @@ internal sealed partial class WarmSweep
                     WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()), leftOut),
                 BesideSpin);
             settled = settlement;
+            if (leftOut == 0 && !settlement.Requeue)
+            {
+                sweep.MarkDecidedFull(m.Id);
+            }
             if (settlement.Hung)
             {
                 Interlocked.Increment(ref sweep.Runs.AloneHung);
@@ -1187,7 +1231,7 @@ internal sealed partial class WarmSweep
                     break;
             }
 
-            if (!sweep.auditPass)
+            if (!quietUi)
             {
                 sweep.ui.WarmFinished(lane.Number, m, status, r.Cancelled && !freshReadToCold, hardKill: false,
                     guardKill: settlement.CountsGuardKill);
@@ -1326,7 +1370,7 @@ internal sealed partial class WarmSweep
             // the honest state, and it is outside the score's denominator. Recorded
             // BEFORE the enqueue, so the only writer that can follow it is the rerun.
             sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
-            if (!sweep.auditPass)
+            if (!quietUi)
             {
                 sweep.ui.WarmRequeued(lane.Number, m);
                 if (Interlocked.Exchange(ref sweep.requeueWarned, 1) == 0)
@@ -1336,7 +1380,7 @@ internal sealed partial class WarmSweep
                 }
             }
 
-            sweep.queue.Enqueue(m);
+            requeueQueue.Enqueue(m);
         }
 
         // The drift watch. Budgets never move, so this

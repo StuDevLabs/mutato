@@ -39,7 +39,7 @@ internal sealed class SuiteRoutes
     /// those it moved cold.</summary>
     public required FirstTouchScan FirstTouch
     {
-        get; init;
+        get; set;
     }
 
     /// <summary>Warm mutants also hit outside any test, or under a type initializer: read warm on their named tests

@@ -10,6 +10,21 @@ using Mutato.Cli.Tracing;
 
 namespace Mutato.Cli.Coverage;
 
+/// <summary>What an overlapped second unmutated pass produced once its worker finished.</summary>
+internal sealed record RecheckOutcome(RecheckResult? Recheck, string? RecheckFile, long PeakBytes,
+    OutputFolderWrites? LateWrites, bool Aborted = false);
+
+/// <summary>A second unmutated pass running in the background on the coverage worker while the sweep starts.
+/// Disposing cancels the worker if the run stops before awaiting <see cref="Completion"/>.</summary>
+internal sealed class PendingRecheck(string startLine, Task<RecheckOutcome> completion, Action cancel) : IDisposable
+{
+    public string StartLine => startLine;
+    public Task<RecheckOutcome> Completion => completion;
+    public bool IsCompleted => completion.IsCompleted;
+    public void Cancel() => cancel();
+    public void Dispose() => cancel();
+}
+
 /// <param name="SuiteWallMs">Measured wall time of the first (coverage) pass — one whole suite
 /// run, unmutated. This is what a cold one-shot has to redo per mutant, so it is what
 /// <see cref="ColdBudget"/> is sized from; see there for why the sum of per-test durations is
@@ -20,7 +35,7 @@ internal sealed record BaselineOutcome(int Passed, int Failed, string CovFile,
     RecheckResult? Recheck, string? RecheckFile, double SuiteWallMs, IReadOnlyList<QuirkNotice> Quirks,
     bool RecheckSkipped = false, string? WorkerHost = null, TimeSpan SuiteCpu = default, long WorkerPeakBytes = 0,
     RecheckRecord? RememberedRecheck = null, int Cases = 0, long FirstPassPeakBytes = 0,
-    SecondPassScope? RecheckScope = null);
+    SecondPassScope? RecheckScope = null, PendingRecheck? PendingRecheck = null);
 
 /// <summary>What the second pass answers for on a run of part of the target (<c>--since</c>, <c>--files</c>,
 /// <c>--filter</c>): <paramref name="Mutants"/>, the ones the run scores, from <paramref name="Tests"/>, the tests that
@@ -137,173 +152,271 @@ internal static partial class SuiteBaseline
     /// tests that reach them. Null for the whole suite, as --recheck and a run of the whole target have it.</param>
     /// <param name="abort">Kills the coverage worker: a pass that runs the whole suite can take minutes, and nothing
     /// it would find is kept once the run is stopped.</param>
+    /// <param name="overlapRecheck">When true, launch the second unmutated pass in the background on the same
+    /// worker once pass 1 finishes green, returning immediately with <see cref="BaselineOutcome.PendingRecheck"/> so
+    /// routing and the warm sweep can start beside it.</param>
     public static async Task<BaselineOutcome?> RunAsync(WorkerPool pool, RunUi ui, string testDir,
         RecheckMode recheckMode, Activity? run, int attempt, Func<string?, RecheckRecord?>? remembered = null,
         (string? Project, TestSelection? Selection) suite = default, IReadOnlySet<int>? mutants = null,
-        CancellationToken abort = default)
+        CancellationToken abort = default, bool overlapRecheck = false)
     {
         ui.BaselineStarted();
         var firstPhase = RunTrace.Phase(run, "coverage.first", attempt: attempt);
         // What the coverage worker's own copy of the tests' folder holds before it starts: read again after the
         // pass, it says whether the suite writes there. The copy is held here, not by the worker, so a worker
         // killed mid-pass doesn't take it before it is read.
-        using var covFolder = pool.Folder.Fresh();
-        var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
-        var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder, abort: abort);
-        if (covWorker is null)
-        {
-            firstPhase?.Stop();
-            if (abort.IsCancellationRequested)
-            {
-                // Stopped while it started (a Ctrl-C at a terminal reaches the worker too): the caller says so.
-                return null;
-            }
-            await ui.StopAsync();
-            SetupLog.Refuse(WorkerPool.StartFailure(pool.LastStartStderr, suite.Project, suite.Selection,
-                Environment.CurrentDirectory));
-            return null;
-        }
-        using var stopOnAbort = abort.Register(() => covWorker.Kill("aborted"));
-        var covFile = RunTemp.Current.NewFile("coverage");
-        // Time the COVER round-trip only: this is the one honest measurement of "how long does this
-        // suite take to run once", and the cold phase's budgets are sized from it. Started after the
-        // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
-        // pass, so a second pass cannot double it.
-        var suiteBegan = pool.Time.GetTimestamp();
-        var cpuBefore = covWorker.Usage()?.Cpu;
+        var covFolder = pool.Folder.Fresh();
+        var ownsResources = true;
+        CancellationTokenRegistration stopOnAbort = default;
         try
         {
-            await covWorker.SendAsync($"COVER {covFile}");
-        }
-        catch when (abort.IsCancellationRequested)
-        {
-            // The abort killed the worker before the pass began: its pipe is closed.
-            firstPhase?.Stop();
-            return null;
-        }
-        // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
-        // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
-        // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
-        var quirks = new List<QuirkNotice>();
-
-        void Progress(int done) => ui.BaselineProgress(done, covWorker.TestCount);
-
-        var firstPassSilence = SuiteSilence.FirstPass;
-        var firstObserver = RunTrace.ObservePass(firstPhase, pool.Time);
-        var firstPass = await covWorker.ReadSuitePassAsync(
-            CoverageResult.Parse, firstPassSilence, Progress, quirks.Add, firstObserver is null
-                ? null
-                : firstObserver.Line);
-        var cov = firstPass.Reply;
-        var suiteWall = pool.Time.GetElapsedTime(suiteBegan);
-        // How busy the suite kept a core, which sizes the default lane count (LaneSizing).
-        var afterFirst = covWorker.Usage();
-        var suiteCpu = afterFirst is { } first && cpuBefore is { } before ? first.Cpu - before : default;
-        firstObserver?.Finish(firstPass, firstPassSilence, cov?.Passed, cov?.Failed, covFile + ".fail",
-            covWorker.ReportedHost, attempt);
-        // The second unmutated pass rides the SAME worker, before BYE: the point is a
-        // process that has already run the suite once, and a fresh worker would defeat that.
-        RecheckResult? recheckResult = null;
-        string? recheckFile = null;
-        // A suite quirk that could not be applied (SuiteQuirks: e.g. a Verify too old to relax its
-        // unique-prefix check) leaves the suite unable to run twice in one process — the failure the
-        // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
-        // falsely Killed with nothing on the page saying so.
-        var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != QuirkOutcome.Applied);
-        var recheck = RecheckPolicy.Runs(recheckMode, suiteWall);
-        var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
-        // A quirk that couldn't be applied always runs the pass: that is a suite this build may not be able to run twice.
-        var rememberedRecheck = recheck && unappliedQuirk is null && cov is { Failed: 0 } && remembered is not null
-            ? remembered(covWorker.ReportedHost)
-            : null;
-        if (rememberedRecheck is not null)
-        {
-            recheck = false;
-            run?.SetTag("recheck_remembered", rememberedRecheck.CleanStreak);
-        }
-        if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
-        {
-            ui.Note($"  ! recheck : skipped — the coverage pass took {suiteWall.TotalSeconds:F0}s, and the second pass would"
-                  + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
-                  + " only execute on first touch may read as false survivors; --recheck runs it anyway");
-        }
-        SecondPassScope? scope = null;
-        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 } && mutants is not null
-            && recheckMode != RecheckMode.On)
-        {
-            scope = SecondPassScope.Of(mutants, CoverageMap.Load(covFile).Map);
-        }
-        if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 } && scope is not { Tests.Count: 0 }
-            && !abort.IsCancellationRequested)
-        {
-            var what = scope is null
-                ? "the suite"
-                : $"the {scope.Tests.Count:N0} test(s) that reach this run's mutants";
-            ui.RecheckStarted(recheck
-                ? $"  second unmutated pass (recheck; --no-recheck skips it): re-running {what} in the same process …"
-                : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking {what} can run twice in one process …");
-            recheckFile = RunTemp.Current.NewFile("recheck");
-            var secondPhase = RunTrace.Phase(run, "coverage.second", attempt: attempt);
+            var folderBefore = OutputFolderPrint.Take(covFolder.Dir);
+            var covWorker = await pool.SpawnAsync(why: "coverage", folder: covFolder, abort: abort);
+            if (covWorker is null)
+            {
+                firstPhase?.Stop();
+                if (abort.IsCancellationRequested)
+                {
+                    // Stopped while it started (a Ctrl-C at a terminal reaches the worker too): the caller says so.
+                    return null;
+                }
+                await ui.StopAsync();
+                SetupLog.Refuse(WorkerPool.StartFailure(pool.LastStartStderr, suite.Project, suite.Selection,
+                    Environment.CurrentDirectory));
+                return null;
+            }
+            stopOnAbort = abort.Register(() => covWorker.Kill("aborted"));
+            var covFile = RunTemp.Current.NewFile("coverage");
+            // Time the COVER round-trip only: this is the one honest measurement of "how long does this
+            // suite take to run once", and the cold phase's budgets are sized from it. Started after the
+            // spawn (the worker's own startup is not suite time) and stopped before the optional --recheck
+            // pass, so a second pass cannot double it.
+            var suiteBegan = pool.Time.GetTimestamp();
+            var cpuBefore = covWorker.Usage()?.Cpu;
             try
             {
-                if (scope is not null)
-                {
-                    WorkerProtocol.WritePart(recheckFile, scope.Tests);
-                    secondPhase?.SetTag("tests", scope.Tests.Count);
-                }
-                await covWorker.SendAsync($"{(scope is null ? "RECHECK" : "RECHECKPART")} {recheckFile}");
-                var secondPassSilence = SuiteSilence.SecondPass(suiteWall);
-                var secondObserver = RunTrace.ObservePass(secondPhase, pool.Time);
-                var secondPass = await covWorker.ReadSuitePassAsync(
-                    RecheckResult.Parse, secondPassSilence,
-                    done => ui.BaselineProgress(done, scope?.Tests.Count ?? covWorker.TestCount),
-                    observe: secondObserver is null ? null : secondObserver.Line);
-                recheckResult = secondPass.Reply;
-                secondObserver?.Finish(secondPass, secondPassSilence, recheckResult?.Passed, recheckResult?.Failed,
-                    recheckFile + ".fail", covWorker.ReportedHost, attempt);
-                if (secondPass.Hung)
-                {
-                    covWorker.Kill("hung");
-                    ui.Note($"  ! second unmutated pass hung and its worker was killed: "
-                        + SuiteSilence.Describe(secondPassSilence, secondPass.Running));
-                }
+                await covWorker.SendAsync($"COVER {covFile}");
             }
-            catch { /* a dead worker on the second pass must not lose the first pass's coverage */ }
-            finally
+            catch when (abort.IsCancellationRequested)
             {
-                secondPhase?.Stop();
+                // The abort killed the worker before the pass began: its pipe is closed.
+                firstPhase?.Stop();
+                return null;
+            }
+            // The worker streams throttled "PRG <completed>" heartbeats while the suite runs —
+            // surface them as baseline progress (this pass runs the WHOLE suite; on slow suites
+            // it is minutes of otherwise-dead air). QUIRK lines arrive just before COVERED.
+            var quirks = new List<QuirkNotice>();
+
+            void Progress(int done) => ui.BaselineProgress(done, covWorker.TestCount);
+
+            var firstPassSilence = SuiteSilence.FirstPass;
+            var firstObserver = RunTrace.ObservePass(firstPhase, pool.Time);
+            var firstPass = await covWorker.ReadSuitePassAsync(
+                CoverageResult.Parse, firstPassSilence, Progress, quirks.Add, firstObserver is null
+                    ? null
+                    : firstObserver.Line);
+            var cov = firstPass.Reply;
+            var suiteWall = pool.Time.GetElapsedTime(suiteBegan);
+            // How busy the suite kept a core, which sizes the default lane count (LaneSizing).
+            var afterFirst = covWorker.Usage();
+            var suiteCpu = afterFirst is { } first && cpuBefore is { } before ? first.Cpu - before : default;
+            firstObserver?.Finish(firstPass, firstPassSilence, cov?.Passed, cov?.Failed, covFile + ".fail",
+                covWorker.ReportedHost, attempt);
+            // The second unmutated pass rides the SAME worker, before BYE: the point is a
+            // process that has already run the suite once, and a fresh worker would defeat that.
+            RecheckResult? recheckResult = null;
+            string? recheckFile = null;
+            // A suite quirk that could not be applied (SuiteQuirks: e.g. a Verify too old to relax its
+            // unique-prefix check) leaves the suite unable to run twice in one process — the failure the
+            // second pass exists to measure. Run it then even unasked: the alternative is warm verdicts
+            // falsely Killed with nothing on the page saying so.
+            var unappliedQuirk = quirks.FirstOrDefault(q => q.Outcome != QuirkOutcome.Applied);
+            var recheck = RecheckPolicy.Runs(recheckMode, suiteWall);
+            var recheckSkipped = recheckMode == RecheckMode.Auto && !recheck;
+            // A quirk that couldn't be applied always runs the pass: that is a suite this build may not be able to run twice.
+            var rememberedRecheck = recheck && unappliedQuirk is null && cov is { Failed: 0 } && remembered is not null
+                ? remembered(covWorker.ReportedHost)
+                : null;
+            if (rememberedRecheck is not null)
+            {
+                recheck = false;
+                run?.SetTag("recheck_remembered", rememberedRecheck.CleanStreak);
+            }
+            if (recheckSkipped && unappliedQuirk is null && cov is { Failed: 0 })
+            {
+                ui.Note($"  ! recheck : skipped — the coverage pass took {suiteWall.TotalSeconds:F0}s, and the second pass would"
+                      + $" add as much again (default runs it only under {RecheckPolicy.AutoCeiling.TotalSeconds:F0}s). Mutants that"
+                      + " only execute on first touch may read as false survivors; --recheck runs it anyway");
+            }
+            SecondPassScope? scope = null;
+            if ((recheck || unappliedQuirk is not null) && cov is { Failed: 0 } && mutants is not null
+                && recheckMode != RecheckMode.On)
+            {
+                scope = SecondPassScope.Of(mutants, CoverageMap.Load(covFile).Map);
+            }
+            var willRunRecheck = (recheck || unappliedQuirk is not null) && cov is { Failed: 0 }
+                && scope is not { Tests.Count: 0 } && !abort.IsCancellationRequested;
+            if (willRunRecheck)
+            {
+                var what = scope is null
+                    ? "the suite"
+                    : $"the {scope.Tests.Count:N0} test(s) that reach this run's mutants";
+                var startLine = recheck
+                    ? $"  second unmutated pass (recheck; --no-recheck skips it): re-running {what} in the same process …"
+                    : $"  second unmutated pass (as --recheck): {unappliedQuirk!.Detail} — checking {what} can run twice in one process …";
+
+                if (overlapRecheck && cov is { Passed: > 0 } cOk)
+                {
+                    // Pass 1 already ran the whole suite in covFolder: detect any first-pass writes now, and keep warm
+                    // workers in private copies until pass 2 confirms the suite does not write on a second invocation.
+                    var writesAfterFirst = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
+                    pool.Folder.Writes = writesAfterFirst;
+                    if (writesAfterFirst is null)
+                    {
+                        pool.Folder.WritesPending = true;
+                    }
+                    var firstPeak = afterFirst?.PeakBytes ?? 0;
+                    var cancelled = 0;
+                    var completion = Task.Run(() => RunOverlappedSecondPassAsync(covWorker, covFolder, folderBefore,
+                        writesAfterFirst is not null, pool, ui, run, attempt, suiteWall, scope, firstPeak, stopOnAbort,
+                        () => abort.IsCancellationRequested || Volatile.Read(ref cancelled) != 0));
+                    var pending = new PendingRecheck(startLine, completion, () =>
+                    {
+                        Interlocked.Exchange(ref cancelled, 1);
+                        covWorker.Kill("cancelled");
+                    });
+                    // Ownership of covFolder, stopOnAbort and covWorker has moved to the background pass.
+                    ownsResources = false;
+                    return new BaselineOutcome(cOk.Passed, cOk.Failed, covFile, null, null,
+                        suiteWall.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, firstPeak,
+                        rememberedRecheck, covWorker.TestCount, firstPeak, scope, pending);
+                }
+
+                ui.RecheckStarted(startLine);
+                (recheckResult, recheckFile) = await RunSecondPassAsync(covWorker, pool, ui, run, attempt, suiteWall,
+                    scope, reportProgress: true, () => abort.IsCancellationRequested);
+            }
+            if (firstPass.Hung)
+            {
+                covWorker.Kill("hung");
+            }
+
+            // Both passes have run in the worker's copy, so what they wrote is there to see.
+            if (cov is not null)
+            {
+                pool.Folder.Writes = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
+            }
+
+            // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
+            var peakBytes = Math.Max(afterFirst?.PeakBytes ?? 0, covWorker.Usage()?.PeakBytes ?? 0);
+            await covWorker.ByeAsync();
+            if (abort.IsCancellationRequested)
+            {
+                // The worker was killed, not crashed: the caller says the run stopped.
+                return null;
+            }
+            if (cov is not { } c)
+            {
+                await ui.StopAsync();
+                SetupLog.Refuse((firstPass.Hung
+                        ? $"coverage pass hung and its worker was killed: {SuiteSilence.Describe(firstPassSilence, firstPass.Running)}. Worker stderr:"
+                        : "coverage pass crashed — the warm host died running the suite. Worker stderr:")
+                    + Environment.NewLine + (await covWorker.StderrTailAsync() ?? "  (no stderr captured)"));
+                return null;
+            }
+            return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
+                suiteWall.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
+                rememberedRecheck, covWorker.TestCount, afterFirst?.PeakBytes ?? 0, scope);
+        }
+        finally
+        {
+            if (ownsResources)
+            {
+                stopOnAbort.Dispose();
+                covFolder.Dispose();
             }
         }
-        if (firstPass.Hung)
-        {
-            covWorker.Kill("hung");
-        }
+    }
 
-        // Both passes have run in the worker's copy, so what they wrote is there to see.
-        if (cov is not null)
+    private static async Task<(RecheckResult? Result, string? File)> RunSecondPassAsync(Worker covWorker,
+        WorkerPool pool, RunUi ui, Activity? run, int attempt, TimeSpan suiteWall, SecondPassScope? scope,
+        bool reportProgress, Func<bool> cancelled)
+    {
+        RecheckResult? recheckResult = null;
+        var recheckFile = RunTemp.Current.NewFile("recheck");
+        var secondPhase = RunTrace.Phase(run, "coverage.second", attempt: attempt);
+        try
         {
-            pool.Folder.Writes = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
+            if (scope is not null)
+            {
+                WorkerProtocol.WritePart(recheckFile, scope.Tests);
+                secondPhase?.SetTag("tests", scope.Tests.Count);
+            }
+            await covWorker.SendAsync($"{(scope is null ? "RECHECK" : "RECHECKPART")} {recheckFile}");
+            var secondPassSilence = SuiteSilence.SecondPass(suiteWall);
+            var secondObserver = RunTrace.ObservePass(secondPhase, pool.Time);
+            var secondPass = await covWorker.ReadSuitePassAsync(
+                RecheckResult.Parse, secondPassSilence,
+                reportProgress ? done => ui.BaselineProgress(done, scope?.Tests.Count ?? covWorker.TestCount) : null,
+                observe: secondObserver is null ? null : secondObserver.Line);
+            recheckResult = secondPass.Reply;
+            secondObserver?.Finish(secondPass, secondPassSilence, recheckResult?.Passed, recheckResult?.Failed,
+                recheckFile + ".fail", covWorker.ReportedHost, attempt);
+            if (secondPass.Hung && !cancelled())
+            {
+                covWorker.Kill("hung");
+                ui.Note($"  ! second unmutated pass hung and its worker was killed: "
+                    + SuiteSilence.Describe(secondPassSilence, secondPass.Running));
+            }
         }
+        catch { /* a dead worker on the second pass must not lose the first pass's coverage */ }
+        finally
+        {
+            secondPhase?.Stop();
+        }
+        return (recheckResult, recheckFile);
+    }
 
-        // Read after the first pass too: a second pass that hangs kills the worker, and its peak with it.
-        var peakBytes = Math.Max(afterFirst?.PeakBytes ?? 0, covWorker.Usage()?.PeakBytes ?? 0);
-        await covWorker.ByeAsync();
-        if (abort.IsCancellationRequested)
+    private static async Task<RecheckOutcome> RunOverlappedSecondPassAsync(Worker covWorker,
+        OutputFolderCopy covFolder, OutputFolderPrint folderBefore, bool writesAlreadyDetected, WorkerPool pool,
+        RunUi ui, Activity? run, int attempt, TimeSpan suiteWall, SecondPassScope? scope, long firstPeakBytes,
+        CancellationTokenRegistration stopOnAbort, Func<bool> cancelled)
+    {
+        try
         {
-            // The worker was killed, not crashed: the caller says the run stopped.
-            return null;
+            var (result, file) = await RunSecondPassAsync(covWorker, pool, ui, run, attempt, suiteWall, scope,
+                reportProgress: false, cancelled);
+            var peakBytes = Math.Max(firstPeakBytes, covWorker.Usage()?.PeakBytes ?? 0);
+            var wasAborted = cancelled();
+            OutputFolderWrites? lateWrites = null;
+            if (!writesAlreadyDetected && !wasAborted)
+            {
+                lateWrites = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
+                if (lateWrites is not null)
+                {
+                    // Set Writes before clearing WritesPending so no spawn observes both unset.
+                    pool.Folder.Writes = lateWrites;
+                }
+                if (result is not null)
+                {
+                    pool.Folder.WritesPending = false;
+                }
+            }
+            try
+            {
+                await covWorker.ByeAsync();
+            }
+            catch
+            {
+                covWorker.Kill("bye-failed");
+            }
+            return new RecheckOutcome(result, file, peakBytes, lateWrites, Aborted: wasAborted && result is null);
         }
-        if (cov is not { } c)
+        finally
         {
-            await ui.StopAsync();
-            SetupLog.Refuse((firstPass.Hung
-                    ? $"coverage pass hung and its worker was killed: {SuiteSilence.Describe(firstPassSilence, firstPass.Running)}. Worker stderr:"
-                    : "coverage pass crashed — the warm host died running the suite. Worker stderr:")
-                + Environment.NewLine + (await covWorker.StderrTailAsync() ?? "  (no stderr captured)"));
-            return null;
+            stopOnAbort.Dispose();
+            covFolder.Dispose();
         }
-        return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
-            suiteWall.TotalMilliseconds, quirks, recheckSkipped, covWorker.ReportedHost, suiteCpu, peakBytes,
-            rememberedRecheck, covWorker.TestCount, afterFirst?.PeakBytes ?? 0, scope);
     }
 }

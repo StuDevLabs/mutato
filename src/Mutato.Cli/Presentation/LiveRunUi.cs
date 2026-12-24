@@ -212,8 +212,29 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         // results than cases (xUnit theories): the line must not overshoot.
         Post(() => (_baselineDone, _baselineTotal) = (total > 0 ? Math.Min(done, total) : done, total));
 
-    public override void RecheckStarted(string line)
+    public override void RecheckStarted(string line, bool overlapped = false)
     {
+        if (overlapped)
+        {
+            Post(() =>
+            {
+                _recheckVisible.Value = true;
+                _recheckGlyph.Value = Dim("·");
+                _recheckRow.Value = Dim("running beside the sweep");
+                // A pass forced past --no-recheck says why (a suite quirk); keep that visible.
+                if (_liveFailed)
+                {
+                    Console.WriteLine(line);
+                }
+                else if (!line.Contains("--no-recheck skips it", StringComparison.Ordinal))
+                {
+                    AddNote(_prepNoteList, line);
+                    RebuildNotes(_prepNotes, _prepNoteList);
+                }
+            });
+            return;
+        }
+
         var coverageS = Since(_baselineBegan).TotalSeconds;
         Post(() =>
         {
