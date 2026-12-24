@@ -1108,7 +1108,7 @@ internal sealed partial class WarmSweep
             }
 
             var unanswered = MutantDecision.SettleUnanswered(
-                new UnansweredReading(sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
+                new UnansweredReading(sweep.sweepKind, priors.WarmFirst, FreshReadFlags(),
                     lane.Worker.Prg, lane.Worker.LastRunStarted, sweep.Runs.LanesMax > 1, path,
                     ReadMs),
                 MeasureHardKill, BesideSpin);
@@ -1116,7 +1116,7 @@ internal sealed partial class WarmSweep
             {
                 case Settled.ToCold:
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
-                    sweep.DeferToCold(m, unanswered.Verdict.Millis, ref sweep.ColdCounter(unanswered.Cold),
+                    sweep.DeferToCold(m, unanswered.Verdict.Millis, unanswered.Cold,
                         unanswered.ColdVerdict);
                     break;
                 case Settled.Held:
@@ -1160,7 +1160,7 @@ internal sealed partial class WarmSweep
         {
             Interlocked.Add(ref sweep.Runs.WarmMs, ReadMs);
             var settlement = MutantDecision.Settle(
-                new WarmReading(r, tests.Length, sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
+                new WarmReading(r, tests.Length, sweep.sweepKind, priors.WarmFirst, FreshReadFlags(),
                     cleanReplayToCold, lane.Worker.Prg, lane.Worker.LastRunStarted,
                     sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.Runs.LanesMax > 1,
                     path, tmo, ReadMs,
@@ -1199,7 +1199,7 @@ internal sealed partial class WarmSweep
                     sweep.DeferToCold(
                         m,
                         settlement.Verdict.Millis,
-                        ref sweep.ColdCounter(settlement.Cold),
+                        settlement.Cold,
                         settlement.ColdVerdict);
                     break;
                 case Settled.Held:

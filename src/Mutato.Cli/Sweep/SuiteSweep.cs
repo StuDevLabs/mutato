@@ -77,8 +77,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         var (plan, coverage, history, ledger) =
             (suite.Plan, covered.Data, suiteHistory.Loaded, suite.Ledger);
         var (warmCovered, cold, warmFirst, offFlow) = (covered.WarmCovered, covered.Cold, covered.WarmFirst, covered.OffFlow);
-        var (coldBudget, typeInitFirst, warmFirstRouted, memory) = (covered.ColdBudget,
-            covered.TypeInitFirst, covered.Routes.WarmFirstRouted, covered.Memory);
+        var (coldBudget, memory) = (covered.ColdBudget, covered.Memory);
         var (pool, effHost, tests, testDir, historyHost) = (suite.Pool, suite.EffHost, suite.Tests, suite.TestDir,
             suiteHistory.Host);
 
@@ -86,18 +85,11 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // any sweep workers so memory stays inside its budget.
         if (covered.PendingRecheck is { } earlyPending && (earlyPending.IsCompleted || (memory.Heavy && plan.Workers == 1)))
         {
-            var resolved = covered.ApplyRecheck(await earlyPending.Completion, ui, abort.Token.IsCancellationRequested);
-            if (resolved.ReroutedCold.Count > 0)
-            {
-                var move = resolved.ReroutedCold.Select(m => m.Id).ToHashSet();
-                warmCovered.RemoveAll(m => move.Contains(m.Id));
-                warmFirst.RemoveAll(m => move.Contains(m.Id));
-                offFlow.RemoveAll(m => move.Contains(m.Id));
-                cold.AddRange(resolved.ReroutedCold);
-            }
+            covered.ApplyRecheck(await earlyPending.Completion, ui, abort.Token.IsCancellationRequested);
         }
         var baseline = covered.Baseline;
         var firstTouch = covered.FirstTouch;
+        var typeInitFirst = covered.TypeInitFirst;
         var pendingRecheck = covered.PendingRecheck;
 
         // Every warm mutant in a source file, reused or not, lends its covering tests to that file's first-touch
@@ -160,7 +152,9 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             replayTrusted: killsSeenBefore,
             killedLastRun: killedLastRun,
             fileSiblings: fileSiblings,
-            narrowed: reuse?.Narrowed)
+            narrowed: reuse?.Narrowed,
+            // Which of these the first-touch scan decides instead, only the second pass can say.
+            awaitRecheck: pendingRecheck is null ? null : typeInitFirst)
         {
             // The host the workers really built, since a TUnit host can fall back to the MTP one.
             SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
@@ -296,7 +290,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // A mutant a warm lane sent on from a fresh worker says so: it isn't first-touch.
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit,
-            freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id), underTypeInit: typeInitFirst.Contains(m.Id));
+            freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id), underTypeInit: covered.TypeInitFirst.Contains(m.Id));
         var coldPhase = RunTrace.Phase(run, "cold");
         // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
         // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both: on a suite
@@ -354,7 +348,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 }
                 // A warm-first survivor already passed its covering tests; the probe would mostly
                 // rerun them to learn nothing, and its misses would shelve the probe for the rest.
-                if (warmFirstRouted.Contains(m.Id))
+                if (covered.Routes.WarmFirstRouted.Contains(m.Id))
                 {
                     span?.SetTag("probe", "warm-first");
                     return null;
@@ -402,7 +396,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                         ColdRunsLive = () => coldAdmission.Active + (pendingRecheck is { IsCompleted: false } ? 1 : 0),
                     }
                     : null,
-                pendingRecheck?.Completion,
+                recheckNotify,
                 reserveLane);
             if (pendingRecheck is not null)
             {
@@ -528,32 +522,26 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             }
         }
 
-        if (resolved.ReroutedCold.Count > 0)
+        foreach (var m in resolved.ReroutedCold)
         {
-            var reroutedIds = resolved.ReroutedCold.Select(m => m.Id).ToHashSet();
-            covered.WarmCovered.RemoveAll(m => reroutedIds.Contains(m.Id));
-            covered.WarmFirst.RemoveAll(m => reroutedIds.Contains(m.Id));
-            covered.OffFlow.RemoveAll(m => reroutedIds.Contains(m.Id));
-            foreach (var m in resolved.ReroutedCold)
+            sweep.ReroutedCold.TryAdd(m.Id, 0);
+            WithdrawReuse(m.Id);
+            if (sweep.SentToCold.ContainsKey(m.Id))
             {
-                sweep.ReroutedCold.TryAdd(m.Id, 0);
-                WithdrawReuse(m.Id);
-                if (sweep.SentToCold.ContainsKey(m.Id))
+                // Its cold run counts as the reroute's now, not as its warm read's.
+                sweep.UncountSentToCold(m.Id);
+                continue;
+            }
+            if (!sweep.QueuedByRecheck.ContainsKey(m.Id))
+            {
+                sweep.HeldForAlone.TryRemove(m.Id, out _);
+                sweep.SnapshotKills.TryRemove(m.Id, out _);
+                sweep.Unread.TryRemove(m.Id, out _);
+                if (!abort.IsCancellationRequested)
                 {
-                    continue;
-                }
-                covered.Cold.Add(m);
-                if (!sweep.QueuedByRecheck.ContainsKey(m.Id))
-                {
-                    sweep.HeldForAlone.TryRemove(m.Id, out _);
-                    sweep.SnapshotKills.TryRemove(m.Id, out _);
-                    sweep.Unread.TryRemove(m.Id, out _);
-                    if (!abort.IsCancellationRequested)
-                    {
-                        ledger.Record(m.Id, MutantStatus.Pending);
-                        ui.ColdQueued(m);
-                        coldQueue.TryWrite(m);
-                    }
+                    ledger.Record(m.Id, MutantStatus.Pending);
+                    ui.ColdQueued(m);
+                    coldQueue.TryWrite(m);
                 }
             }
         }

@@ -66,6 +66,15 @@ internal sealed partial class WarmSweep
     // unit-testable without a sweep — see SweepBudget.
     private readonly SweepBudget budget;
     private readonly LaneQueue<Mutant> queue;
+    // Mutants an overlapped recheck may still route another way, kept out of the queue until it lands: read before,
+    // their verdict would depend on how fast the pass was.
+    private readonly List<Mutant> waiting;
+    // Completes once `waiting` is in the queue.
+    private Task routesKnown = Task.CompletedTask;
+
+    // Nothing in the queue, and nothing still to come into it. In this order: the mutants go in before the task ends.
+    private bool NothingLeft => routesKnown.IsCompleted && queue.IsEmpty;
+
     private readonly CancellationToken abort;
     // Mutants also hit outside any test, and where the ones that get through their named
     // tests go next. Empty for a sweep with nothing to confirm, and for the audit.
@@ -209,7 +218,7 @@ internal sealed partial class WarmSweep
 
     /// <summary>Mutants this sweep deferred to the cold phase (warm-first, unreached, first-touch read, clean replay,
     /// or kill recheck).</summary>
-    public readonly ConcurrentDictionary<int, byte> SentToCold = new();
+    public readonly ConcurrentDictionary<int, ColdReason> SentToCold = new();
 
     /// <summary>Mutants an overlapped recheck claimed and queued cold mid-sweep before any warm lane started them.
     /// </summary>
@@ -419,7 +428,8 @@ internal sealed partial class WarmSweep
         IReadOnlySet<int>? killedLastRun = null,
         IReadOnlyList<Mutant>? fileSiblings = null,
         IReadOnlySet<int>? typeInitFirst = null,
-        IReadOnlyDictionary<int, string[]>? narrowed = null)
+        IReadOnlyDictionary<int, string[]>? narrowed = null,
+        IReadOnlySet<int>? awaitRecheck = null)
     {
         this.narrowed = narrowed ?? new Dictionary<int, string[]>();
         this.killedLastRun = killedLastRun ?? new HashSet<int>();
@@ -457,11 +467,15 @@ internal sealed partial class WarmSweep
         // the LPT drain-tail optimisation, which the audit (a fraction of the catalog, run
         // while the cold phase is still going) can afford.
         // The alone re-score keeps its caller's order, most doubtful first, since it may stop part way.
-        queue = new LaneQueue<Mutant>(kind == SweepKind.AloneRescore
-            ? warmCovered
-            : kind == SweepKind.Audit
-                ? warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id]))
-                : warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])));
+        IEnumerable<Mutant> ordered = kind switch
+        {
+            SweepKind.AloneRescore => warmCovered,
+            SweepKind.Audit => warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id])),
+            _ => warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])),
+        };
+        var held = ordered.ToLookup(m => awaitRecheck?.Contains(m.Id) == true);
+        waiting = [.. held[true]];
+        queue = new LaneQueue<Mutant>(held[false]);
 
         // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
         // the mutant last run goes first: bail then stops on it, where fastest-first would
@@ -1121,6 +1135,10 @@ internal sealed partial class WarmSweep
         bool reserveLaneForRecheck = false)
     {
         Runs.LanesMax = workers;
+        if (waiting.Count > 0)
+        {
+            recheckPending = routesKnown = QueueWaitingAsync(recheckPending ?? Task.CompletedTask);
+        }
         var holdOne = reserveLaneForRecheck && workers > 1 && recheckPending is { IsCompleted: false };
         var initialWorkers = holdOne ? workers - 1 : workers;
         measureLanes = growth is not null && growth.Target > workers;
@@ -1165,6 +1183,37 @@ internal sealed partial class WarmSweep
                      sharedFailures.Stopped ? SharedFailures<Mutant>.StopAfter : null))
         {
             ui.Note(note);
+        }
+    }
+
+    /// <summary>Queues the <see cref="waiting"/> mutants once the overlapped recheck has ended, however it did.
+    /// </summary>
+    private async Task QueueWaitingAsync(Task recheck)
+    {
+        await Task.WhenAny(recheck);
+        foreach (var m in waiting)
+        {
+            queue.Enqueue(m);
+        }
+    }
+
+    /// <summary>For a lane that found the queue empty: whether mutants waiting for the overlapped recheck have since
+    /// been queued. False when none waited, or the run is aborting.</summary>
+    private async Task<bool> MoreQueuedAsync()
+    {
+        if (waiting.Count == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            await routesKnown.WaitAsync(abort);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
         }
     }
 
@@ -1357,11 +1406,11 @@ internal sealed partial class WarmSweep
             // Only while a starting lane is still draining the queue: once they have all ended, early or
             // not, growth stops rather than waiting on work that
             // nothing will take. A lane that couldn't start a worker stops it too.
-            while (!abort.IsCancellationRequested && !queue.IsEmpty && !laneSpawnFailed
+            while (!abort.IsCancellationRequested && !NothingLeft && !laneSpawnFailed
                 && !allStarting.IsCompleted)
             {
                 await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(1), pool.Time, stopDelay.Token), allStarting);
-                if (abort.IsCancellationRequested || queue.IsEmpty || laneSpawnFailed || allStarting.IsCompleted)
+                if (abort.IsCancellationRequested || NothingLeft || laneSpawnFailed || allStarting.IsCompleted)
                 {
                     break;
                 }
@@ -1553,7 +1602,7 @@ internal sealed partial class WarmSweep
     {
         gap.Open();
         worker?.Kill(why);
-        if (abort.IsCancellationRequested || (!midMutant && (laneQueue ?? queue).IsEmpty))
+        if (abort.IsCancellationRequested || (!midMutant && (laneQueue?.IsEmpty ?? NothingLeft)))
         {
             return null;
         }
@@ -1582,14 +1631,14 @@ internal sealed partial class WarmSweep
     }
 
     /// <summary>Leaves <paramref name="m"/> Pending for the cold phase, whose full-suite run decides it, and counts
-    /// it in <paramref name="counter"/>. Recorded before the enqueue, so the only writer that can follow is that
+    /// it under <paramref name="why"/>. Recorded before the enqueue, so the only writer that can follow is that
     /// cold run, and a Ctrl-C leaves it unscored. A <paramref name="coldVerdict"/> is recorded in the history as
     /// cold (<see cref="KillRecheckCold"/>).</summary>
-    private void DeferToCold(Mutant m, long elapsedMs, ref int counter, bool coldVerdict)
+    internal void DeferToCold(Mutant m, long elapsedMs, ColdReason why, bool coldVerdict)
     {
         ledger.Record(m.Id, MutantStatus.Pending, elapsedMs);
-        Interlocked.Increment(ref counter);
-        SentToCold.TryAdd(m.Id, 0);
+        Interlocked.Increment(ref ColdCounter(why));
+        SentToCold.TryAdd(m.Id, why);
         if (coldVerdict)
         {
             KillRecheckCold.TryAdd(m.Id, 0);
@@ -1601,6 +1650,16 @@ internal sealed partial class WarmSweep
         }
 
         coldQueue!.TryWrite(m);
+    }
+
+    /// <summary>Takes <paramref name="id"/> out of the count <see cref="DeferToCold"/> put it in, once the second pass
+    /// routed it cold: a cold run is counted once, by what routed it.</summary>
+    public void UncountSentToCold(int id)
+    {
+        if (SentToCold.TryGetValue(id, out var why))
+        {
+            Interlocked.Decrement(ref ColdCounter(why));
+        }
     }
 
     /// <summary>The counter a mutant sent on to a cold run for <paramref name="why"/> is added to.</summary>
@@ -1641,14 +1700,23 @@ internal sealed partial class WarmSweep
 
     /// <summary>What the history and the routing say about <paramref name="m"/>, for <see cref="RecheckPlan"/>.</summary>
     private MutantPriors PriorsOf(Mutant m) =>
+        IsLeftToFirstTouch(m)
+            ? Priors(m) with { WarmFirst = false, TypeInitFirst = false, RereadKill = baseline.OffFlow.Contains(m.Id) }
+            : Priors(m);
+
+    private MutantPriors Priors(Mutant m) =>
         new(confirmCold.Contains(m.Id), rereadKills.Contains(m.Id), typeInitFirst.Contains(m.Id),
             trustedKills.Contains(m.Id), knownKillers.GetValueOrDefault(m.Id), survivedLastRun.Contains(m.Id),
             killedLastRun.Contains(m.Id), FirstTouchLeftWarm.Contains(m.Id));
 
+    // Warm-first for a type initializer when it was routed, and first-touch once the overlapped recheck landed: the
+    // first-touch read decides it, as SuiteRoutes.Settle routes it.
+    private bool IsLeftToFirstTouch(Mutant m) => typeInitFirst.Contains(m.Id) && FirstTouchLeftWarm.Contains(m.Id);
+
     private async Task DriveLaneAsync(int number, LaneGap gap)
     {
         // A worker started for an empty queue only holds up the sweep's end: a lane added as the queue drained.
-        if (queue.IsEmpty)
+        if (NothingLeft)
         {
             return;
         }
@@ -1665,34 +1733,40 @@ internal sealed partial class WarmSweep
         Interlocked.Increment(ref lanesStarted);
         var lane = new Lane(this, number, gap, first);
 
-        if (!await queue.ReadAsync(number, () => !abort.IsCancellationRequested && !stopAlone, async m =>
+        async Task<bool> ReadOneAsync(Mutant m)
+        {
+            // A mutant claimed warm stays warm across a timeout requeue; only one claimed cold by an overlapped
+            // recheck before its first warm run is skipped here.
+            if (mutantClaim.GetOrAdd(m.Id, ClaimWarm) == ClaimCold)
             {
-                // A mutant claimed warm stays warm across a timeout requeue; only one claimed cold by an overlapped
-                // recheck before its first warm run is skipped here.
-                if (mutantClaim.GetOrAdd(m.Id, ClaimWarm) == ClaimCold)
+                if (!auditPass)
                 {
-                    if (!auditPass)
-                    {
-                        ui.WarmFinished(number, m, MutantStatus.Pending, coopTimeout: false, hardKill: false,
-                            guardKill: false);
-                    }
-                    return true;
+                    ui.WarmFinished(number, m, MutantStatus.Pending, coopTimeout: false, hardKill: false,
+                        guardKill: false);
                 }
-                var read = new MutantRead(this, lane, m);
-                var next = await read.DecideAsync();
-                if (next == AfterRead.RunAllTests)
+                return true;
+            }
+            var read = new MutantRead(this, lane, m);
+            var next = await read.DecideAsync();
+            if (next == AfterRead.RunAllTests)
+            {
+                Widen(m);
+                if (!await lane.ReplaceWorkerAsync("narrowed-in-doubt", midMutant: true))
                 {
-                    Widen(m);
-                    if (!await lane.ReplaceWorkerAsync("narrowed-in-doubt", midMutant: true))
-                    {
-                        return false;
-                    }
-                    read = new MutantRead(this, lane, m);
-                    next = await read.DecideAsync();
+                    return false;
                 }
-                return next != AfterRead.EndLane
-                    && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
-            }))
+                read = new MutantRead(this, lane, m);
+                next = await read.DecideAsync();
+            }
+            return next != AfterRead.EndLane
+                && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
+        }
+
+        Task<bool> ReadQueueAsync() =>
+            queue.ReadAsync(number, () => !abort.IsCancellationRequested && !stopAlone, ReadOneAsync);
+
+        // Twice at most: what waited for the recheck goes into the queue once.
+        if (!await ReadQueueAsync() || (await MoreQueuedAsync() && !await ReadQueueAsync()))
         {
             return;
         }

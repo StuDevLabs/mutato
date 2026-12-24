@@ -218,6 +218,37 @@ public class OverlappedRecheckTests
     }
 
     [Test]
+    public async Task A_cold_run_the_warm_read_and_the_second_pass_both_asked_for_is_counted_once()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-overlap-count-");
+        try
+        {
+            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
+            File.WriteAllBytes(fakeTests, []);
+            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
+                selection: null, new FakeTimeProvider());
+            var coverage = new CoverageData(
+                new Dictionary<int, string[]> { [1] = ["T1"], [2] = ["T1"] },
+                new Dictionary<string, double> { ["T1"] = 10 },
+                new Dictionary<string, double>());
+            var sweep = new WarmSweep(pool, new CapturingUi(), coverage, [Mut(1), Mut(2)], timeoutSec: 10,
+                suiteWallMs: 100, CancellationToken.None, new VerdictLedger(),
+                confirmCold: (new HashSet<int> { 1, 2 }, Channel.CreateUnbounded<Mutant>().Writer));
+            sweep.DeferToCold(Mut(1), 5, ColdReason.WarmFirst, coldVerdict: false);
+            sweep.DeferToCold(Mut(2), 5, ColdReason.Unreached, coldVerdict: false);
+
+            sweep.UncountSentToCold(2);
+
+            await Assert.That(sweep.Runs.ColdConfirmations).IsEqualTo(1);
+            await Assert.That(sweep.Reads.ToCold).IsEqualTo(0);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task PendingRecheck_cancel_and_dispose_signal_worker_and_track_completion()
     {
         var tcs = new TaskCompletionSource<RecheckOutcome>();
@@ -288,47 +319,7 @@ public class OverlappedRecheckTests
 
             var time = new FakeTimeProvider();
             var targetProj = Path.Combine(dir.FullName, "Lib.csproj");
-            var plan = new RunPlan(
-                new MutationConfig(),
-                new BuildTooling(dir.FullName, null, true, time, false, "Debug"),
-                targetProj,
-                [targetProj],
-                null,
-                tests,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                null,
-                "xunit",
-                2,
-                false,
-                1,
-                10,
-                0,
-                RecheckMode.On,
-                false,
-                false,
-                new HashSet<GatedOperator>(),
-                false,
-                true,
-                false,
-                null,
-                null,
-                true,
-                null,
-                null,
-                ReuseMode.None,
-                true,
-                false,
-                false)
-            { Time = time };
+            var plan = Plan(dir.FullName, tests, targetProj, time);
             var target = new BuiltTarget(targetProj, "Lib.dll", 0, 10);
             using var suite = new Suite(plan, tests, idBases: null, [target], [0], name: "Fake.Tests");
             var ui = new CapturingUi();
@@ -358,6 +349,141 @@ public class OverlappedRecheckTests
         finally
         {
             dir.Delete(recursive: true);
+        }
+    }
+
+    private static RunPlan Plan(string dir, string tests, string targetProj, TimeProvider time) =>
+        new(
+            new MutationConfig(),
+            new BuildTooling(dir, null, true, time, false, "Debug"),
+            targetProj,
+            [targetProj],
+            null,
+            tests,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "xunit",
+            2,
+            false,
+            1,
+            10,
+            0,
+            RecheckMode.On,
+            false,
+            false,
+            new HashSet<GatedOperator>(),
+            false,
+            true,
+            false,
+            null,
+            null,
+            true,
+            null,
+            null,
+            ReuseMode.None,
+            true,
+            false,
+            false)
+        { Time = time };
+
+    /// <summary>Where one suite reads its mutants, with its second pass folded in before routing or after it.</summary>
+    private static async Task<SuiteCoverage> RoutedAsync(string dir, IReadOnlyList<Mutant> catalog, string[] pass1,
+        string[] pass2, bool landsFirst)
+    {
+        var tests = Path.Combine(dir, "Fake.Tests.dll");
+        File.WriteAllBytes(tests, []);
+        var covFile = Path.Combine(dir, "cov.tsv");
+        File.WriteAllLines(covFile, pass1);
+        var recheckFile = Path.Combine(dir, "recheck.tsv");
+        File.WriteAllLines(recheckFile, pass2);
+
+        var time = new FakeTimeProvider();
+        var targetProj = Path.Combine(dir, "Lib.csproj");
+        var plan = Plan(dir, tests, targetProj, time);
+        var suite = new Suite(plan, tests, idBases: null, [new BuiltTarget(targetProj, "Lib.dll", 0, 10)], [0],
+            name: "Fake.Tests");
+        var ui = new CapturingUi();
+        await suite.SettleHostAsync([], CancellationToken.None, gated: "xunit");
+        suite.OpenPool(run: null, ui);
+        var history = new SuiteHistory(suite);
+        history.Prepare(historyFile: null);
+        var coverage = new SuiteCoverage(suite, history);
+
+        var landed = new TaskCompletionSource<RecheckOutcome>();
+        var outcome = new RecheckOutcome(new RecheckResult(1, 1, 0), recheckFile, PeakBytes: 0, LateWrites: null);
+        if (landsFirst)
+        {
+            landed.SetResult(outcome);
+        }
+        // A suite this slow leaves the reroute budget room for one first-touch mutant.
+        typeof(SuiteCoverage).GetProperty(nameof(SuiteCoverage.Baseline))!.SetValue(coverage,
+            new BaselineOutcome(Passed: 1, Failed: 0, CovFile: covFile, Recheck: null, RecheckFile: null,
+                SuiteWallMs: 600_000, Quirks: [], PendingRecheck: new PendingRecheck("recheck", landed.Task, () =>
+                {
+                })));
+        typeof(SuiteCoverage).GetProperty(nameof(SuiteCoverage.RecheckView))!.SetValue(coverage,
+            new BaselineOutcomeView(Passed: 1, Recheck: null, RecheckFile: null));
+        await coverage.RouteAsync(ui, catalog, historyFile: null, historyKeys: null, runBegan: 0, aborted: false);
+        if (!landsFirst)
+        {
+            coverage.ApplyRecheck(outcome, ui);
+        }
+        return coverage;
+    }
+
+    [Test]
+    public async Task Every_mutant_gets_the_same_route_whether_the_second_pass_lands_before_routing_or_after()
+    {
+        var first = Directory.CreateTempSubdirectory("mutato-overlap-routes-first-");
+        var after = Directory.CreateTempSubdirectory("mutato-overlap-routes-after-");
+        try
+        {
+            // 1-4 and 6 are first-touch, and the budget moves only 1 cold.
+            var catalog = Enumerable.Range(1, 7).Select(id => Mut(id)).ToList();
+            string[] pass1 =
+            [
+                "1\tTestA\t" + CoverageMap.Sentinel,
+                "2\tTestA\t" + MutantContext.TypeInit,
+                "3\tTestA\t" + MutantContext.TypeInit + "\t" + MutantContext.OffFlow,
+                "4\tTestA\t" + CoverageMap.Sentinel,
+                "5\tTestA\t" + MutantContext.TypeInit,
+                "6\tTestA",
+                "7\tTestA",
+            ];
+            string[] pass2 = ["5\tTestA", "7\tTestA"];
+
+            var before = (await RoutedAsync(first.FullName, catalog, pass1, pass2, landsFirst: true)).Routes;
+            var late = (await RoutedAsync(after.FullName, catalog, pass1, pass2, landsFirst: false)).Routes;
+
+            await Assert.That(before.FirstTouch.LeftWarm.Order()).IsEquivalentTo(new[] { 2, 3, 4, 6 });
+            await Assert.That(before.WarmFirst.Select(m => m.Id)).IsEquivalentTo(new[] { 4, 5 });
+
+            static string Shown(SuiteRoutes r)
+            {
+                static string Ids(IEnumerable<int> ids) => string.Join(",", ids.Order());
+
+                return $"covered {Ids(r.WarmCovered.Select(m => m.Id))}; cold {Ids(r.Cold.Select(m => m.Id))}; "
+                    + $"warm first {Ids(r.WarmFirst.Select(m => m.Id))}, routed so {Ids(r.WarmFirstRouted)}, "
+                    + $"under a type initializer {Ids(r.TypeInitFirst)}; off flow {Ids(r.OffFlow.Select(m => m.Id))}; "
+                    + $"left warm {Ids(r.FirstTouch.LeftWarm)}; "
+                    + string.Join(" ", r.RouteOf.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}:{kv.Value}"));
+            }
+
+            await Assert.That(Shown(late)).IsEqualTo(Shown(before));
+        }
+        finally
+        {
+            first.Delete(recursive: true);
+            after.Delete(recursive: true);
         }
     }
 
