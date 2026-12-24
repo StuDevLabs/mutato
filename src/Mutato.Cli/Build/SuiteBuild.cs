@@ -34,10 +34,12 @@ internal static class SuiteBuild
     {
         var (bt, testsProject) = (plan.Bt, plan.TestsProject!);
         var projects = plan.SuiteTargets ?? plan.Projects;
-        // Every project's frameworks at once, with what ReadBesideFrameworks allows read beside them
-        // and the tests' TargetPath for a single-framework test project.
+        // Every project's frameworks at once, with what ReadBesideFrameworks allows read beside them.
+        // The test project's TargetPath is read with testsTf set in ReadPropsWithTestsAhead, because
+        // the build passes -f testsTf and Directory.Build.props can condition AssemblyName/TargetPath
+        // on $(TargetFramework).
         bt.ReadTfmsAhead([
-            (testsProject, ["TargetPath"]),
+            (testsProject, []),
             .. projects.Select(p => (p, ReadBesideFrameworks(testsProject, p))),
         ]);
         var testsTfms = bt.DetectTfms(testsProject);

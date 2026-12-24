@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Mutato.Cli;
 using Mutato.Cli.Build;
 
@@ -226,5 +227,277 @@ public class PropertyReadsTests
         {
             root.Delete(recursive: true);
         }
+    }
+
+    [Test]
+    public async Task ReadPropsWithFallback_retries_with_resolved_host_when_initial_host_fails()
+    {
+        var calls = new List<string>();
+        var result = BuildTooling.ReadPropsWithFallback(
+            "/runtime-only/dotnet",
+            tryResolvedHost: () => null,
+            waitResolvedHost: () => "/sdk/dotnet",
+            host =>
+            {
+                calls.Add(host);
+                return host == "/sdk/dotnet"
+                    ? new PropertyRead(true, ["net10.0"], 0, "net10.0", "")
+                    : new PropertyRead(false, null, 1, "", "No SDKs were found.");
+            });
+
+        await Assert.That(result.Ok).IsTrue();
+        await Assert.That(result.Values).IsEquivalentTo(new[] { "net10.0" });
+        await Assert.That(calls).IsEquivalentTo(new[] { "/runtime-only/dotnet", "/sdk/dotnet" });
+    }
+
+    [Test]
+    public async Task ReadPropsWithFallback_does_not_retry_when_resolved_host_is_the_same()
+    {
+        var calls = new List<string>();
+        var result = BuildTooling.ReadPropsWithFallback(
+            "/sdk/dotnet",
+            tryResolvedHost: () => null,
+            waitResolvedHost: () => "/sdk/dotnet",
+            host =>
+            {
+                calls.Add(host);
+                return new PropertyRead(false, null, 1, "MSB4025", "");
+            });
+
+        await Assert.That(result.Ok).IsFalse();
+        await Assert.That(calls).IsEquivalentTo(new[] { "/sdk/dotnet" });
+    }
+
+    [Test]
+    public async Task ReadPropsWithFallback_uses_already_resolved_host_directly_and_overlaps_when_initial_succeeds()
+    {
+        var calls = new List<string>();
+        var waited = false;
+
+        var overlapped = BuildTooling.ReadPropsWithFallback(
+            "/sdk/dotnet",
+            tryResolvedHost: () => null,
+            waitResolvedHost: () =>
+            {
+                waited = true;
+                return "/sdk/dotnet";
+            },
+            host =>
+            {
+                calls.Add(host);
+                return new PropertyRead(true, ["net10.0"], 0, "net10.0", "");
+            });
+
+        var resolved = BuildTooling.ReadPropsWithFallback(
+            "/runtime-only/dotnet",
+            tryResolvedHost: () => "/sdk/dotnet",
+            waitResolvedHost: () => throw new InvalidOperationException("should not wait"),
+            host =>
+            {
+                calls.Add(host);
+                return new PropertyRead(true, ["net10.0"], 0, "net10.0", "");
+            });
+
+        await Assert.That(overlapped.Ok).IsTrue();
+        await Assert.That(waited).IsFalse();
+        await Assert.That(resolved.Ok).IsTrue();
+        await Assert.That(calls).IsEquivalentTo(new[] { "/sdk/dotnet", "/sdk/dotnet" });
+    }
+
+    [Test]
+    public async Task ReadPropsWithFallback_falls_back_when_initial_host_throws()
+    {
+        var calls = new List<string>();
+        var result = BuildTooling.ReadPropsWithFallback(
+            "/bad/dotnet",
+            tryResolvedHost: () => null,
+            waitResolvedHost: () => "/sdk/dotnet",
+            host =>
+            {
+                calls.Add(host);
+                if (host == "/bad/dotnet")
+                {
+                    throw new InvalidOperationException("failed to start");
+                }
+                return new PropertyRead(true, ["net10.0"], 0, "net10.0", "");
+            });
+
+        await Assert.That(result.Ok).IsTrue();
+        await Assert.That(calls).IsEquivalentTo(new[] { "/bad/dotnet", "/sdk/dotnet" });
+    }
+
+    [Test]
+    public async Task Restore_props_keep_per_project_isolation_when_DirectoryBuildProps_replaces_after_hook_and_still_reuse_eligible_restore()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-restore-props-");
+        try
+        {
+            var isolation = BuildTooling.IsolationProps(root.FullName);
+
+            // Case 1: Directory.Build.props replaces CustomAfterDirectoryBuildProps; sibling
+            // projects in one folder must still get distinct obj/mutato/<project>/ paths.
+            var clobberedDir = Path.Combine(root.FullName, "clobbered");
+            Directory.CreateDirectory(clobberedDir);
+            File.WriteAllText(Path.Combine(clobberedDir, "Directory.Build.props"), """
+                <Project>
+                  <PropertyGroup>
+                    <CustomAfterDirectoryBuildProps>$(MSBuildThisFileDirectory)custom.after.props</CustomAfterDirectoryBuildProps>
+                  </PropertyGroup>
+                </Project>
+                """);
+            File.WriteAllText(Path.Combine(clobberedDir, "custom.after.props"), "<Project />");
+            var projA = Path.Combine(clobberedDir, "Alpha.csproj");
+            var projB = Path.Combine(clobberedDir, "Beta.csproj");
+            File.WriteAllText(
+                projA,
+                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+            File.WriteAllText(
+                projB,
+                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+
+            var extA = NormalizePath(EvalProp(clobberedDir, projA, "MSBuildProjectExtensionsPath", isolation));
+            var extB = NormalizePath(EvalProp(clobberedDir, projB, "MSBuildProjectExtensionsPath", isolation));
+            await Assert.That(extA).EndsWith("/obj/mutato/Alpha/");
+            await Assert.That(extB).EndsWith("/obj/mutato/Beta/");
+
+            // Case 2: Normal single-project folder with eligible restore files on disk ->
+            // after-hook replaces the fallback and reuses <projectDir>/obj/.
+            var reusableDir = Path.Combine(root.FullName, "reusable");
+            Directory.CreateDirectory(Path.Combine(reusableDir, "obj"));
+            var reusableProj = Path.Combine(reusableDir, "App.csproj");
+            File.WriteAllText(
+                reusableProj,
+                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+            File.WriteAllText(Path.Combine(reusableDir, "obj", "project.assets.json"), "{}");
+            File.WriteAllText(Path.Combine(reusableDir, "obj", "App.csproj.nuget.g.props"), "<Project />");
+
+            var extReusable = NormalizePath(
+                EvalProp(reusableDir, reusableProj, "MSBuildProjectExtensionsPath", isolation));
+            await Assert.That(extReusable).EndsWith("/reusable/obj/");
+
+            // Case 3: Normal single-project folder without existing restore -> keeps private path
+            // and disables NuGetAudit.
+            var freshDir = Path.Combine(root.FullName, "fresh");
+            Directory.CreateDirectory(freshDir);
+            var freshProj = Path.Combine(freshDir, "Fresh.csproj");
+            File.WriteAllText(
+                freshProj,
+                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+
+            var extFresh = NormalizePath(EvalProp(freshDir, freshProj, "MSBuildProjectExtensionsPath", isolation));
+            var auditFresh = EvalProp(freshDir, freshProj, "NuGetAudit", isolation);
+            await Assert.That(extFresh).EndsWith("/obj/mutato/Fresh/");
+            await Assert.That(auditFresh).IsEqualTo("false");
+
+            // Case 4: Repo explicitly sets MSBuildProjectExtensionsPath in Directory.Build.props ->
+            // after-hook leaves the repo's explicit path intact.
+            var explicitDir = Path.Combine(root.FullName, "explicit");
+            Directory.CreateDirectory(Path.Combine(explicitDir, "obj"));
+            File.WriteAllText(Path.Combine(explicitDir, "Directory.Build.props"), """
+                <Project>
+                  <PropertyGroup>
+                    <MSBuildProjectExtensionsPath>$(MSBuildProjectDirectory)/custom-ext/</MSBuildProjectExtensionsPath>
+                  </PropertyGroup>
+                </Project>
+                """);
+            var explicitProj = Path.Combine(explicitDir, "Custom.csproj");
+            File.WriteAllText(
+                explicitProj,
+                """<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>""");
+            File.WriteAllText(Path.Combine(explicitDir, "obj", "project.assets.json"), "{}");
+            File.WriteAllText(Path.Combine(explicitDir, "obj", "Custom.csproj.nuget.g.props"), "<Project />");
+
+            var extExplicit = NormalizePath(
+                EvalProp(explicitDir, explicitProj, "MSBuildProjectExtensionsPath", isolation));
+            await Assert.That(extExplicit).EndsWith("/explicit/custom-ext/");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Test_project_TargetPath_evaluated_with_TargetFramework_honours_DirectoryBuildProps_condition()
+    {
+        var root = Directory.CreateTempSubdirectory("mutato-test-tfm-");
+        try
+        {
+            File.WriteAllText(Path.Combine(root.FullName, "Directory.Build.props"), """
+                <Project>
+                  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
+                    <AssemblyName>Tests.Net10</AssemblyName>
+                  </PropertyGroup>
+                </Project>
+                """);
+            var testsProj = Path.Combine(root.FullName, "Tests.csproj");
+            File.WriteAllText(testsProj, """
+                <Project Sdk="Microsoft.NET.Sdk">
+                  <PropertyGroup>
+                    <TargetFramework>net10.0</TargetFramework>
+                  </PropertyGroup>
+                </Project>
+                """);
+
+            // Leaving the test project's initial AlsoRead empty ensures TargetPath is read with
+            // -p:TargetFramework=net10.0 (matching the -f net10.0 build).
+            var reads = new PropertyReads((proj, tf, names) =>
+            {
+                var extra = tf is null ? Array.Empty<string>() : [$"-p:TargetFramework={tf}"];
+                var stdout = EvalPropsRaw(root.FullName, proj, names, extra);
+                return BuildTooling.TryReadProps(names, stdout, out var values)
+                    ? new PropertyRead(true, values, 0, stdout, "")
+                    : new PropertyRead(false, null, 1, stdout, "");
+            });
+
+            reads.TfmsAhead([(testsProj, [])]);
+            var tfms = reads.Tfms(testsProj);
+            await Assert.That(tfms.Tfms).IsEquivalentTo(new[] { "net10.0" });
+
+            reads.PropsAhead([(testsProj, "net10.0", ["TargetPath"])]);
+            var targetPath = reads.Props(testsProj, "net10.0", ["TargetPath"]);
+            await Assert.That(targetPath.Ok).IsTrue();
+            await Assert.That(Path.GetFileName(targetPath.Values![0])).IsEqualTo("Tests.Net10.dll");
+        }
+        finally
+        {
+            root.Delete(recursive: true);
+        }
+    }
+
+    static string NormalizePath(string path) => path.Replace('\\', '/');
+
+    static string EvalProp(string workDir, string proj, string prop, string[] extraArgs) =>
+        EvalPropsRaw(workDir, proj, [prop], extraArgs);
+
+    static string EvalPropsRaw(string workDir, string proj, string[] props, string[] extraArgs)
+    {
+        var psi = new ProcessStartInfo("dotnet")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = workDir,
+        };
+        psi.ArgumentList.Add("msbuild");
+        psi.ArgumentList.Add(proj);
+        psi.ArgumentList.Add($"-getProperty:{string.Join(',', props)}");
+        psi.ArgumentList.Add("-nologo");
+        foreach (var arg in extraArgs)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using var p = Process.Start(psi)!;
+        var stdout = p.StandardOutput.ReadToEndAsync();
+        var stderr = p.StandardError.ReadToEndAsync();
+        p.WaitForExit();
+        if (p.ExitCode != 0)
+        {
+            throw new InvalidOperationException(
+                $"dotnet msbuild failed ({p.ExitCode}): {stdout.Result}\n{stderr.Result}");
+        }
+
+        return stdout.Result.Trim();
     }
 }

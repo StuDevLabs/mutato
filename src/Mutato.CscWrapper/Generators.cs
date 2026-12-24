@@ -79,9 +79,9 @@ static class Generators
                 log($"[csc-mutato] {generators.Count} source generator(s) contributed {trees.Count} tree(s)");
             }
 
-            // When no generator emitted a tree for the unmutated sources, there is no generated
-            // code for the backstop to regenerate over mutated method bodies.
-            return ((CSharpCompilation)updated, trees.Count > 0 ? new GeneratorRun(ran, trees) : null);
+            // Retain the driver whenever generators were loaded, even if they emitted no trees
+            // initially: a method-body generator can emit trees only after schemata rewriting.
+            return ((CSharpCompilation)updated, new GeneratorRun(ran, trees));
         }
         catch (Exception e)
         {

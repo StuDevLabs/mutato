@@ -51,8 +51,9 @@ internal static class ResponseFile
 
     /// <summary>Extracts the output assembly file name from <c>/out:</c> (or <c>-out:</c>) in
     /// <paramref name="argv"/> and any top-level <c>@rsp</c> without loading Roslyn. Returns false
-    /// when no <c>/out:</c> is found or a nested <c>@rsp</c> makes the switch order ambiguous, so
-    /// the caller falls through to Roslyn's own parser.</summary>
+    /// when no <c>/out:</c> is found, a nested <c>@rsp</c> makes the switch order ambiguous, or the
+    /// response file contains <c>#</c> comment lines, so the caller falls through to Roslyn's own
+    /// parser.</summary>
     public static bool TryExtractOutputFileName(string[] argv, out string fileName)
     {
         fileName = "";
@@ -74,6 +75,11 @@ internal static class ResponseFile
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException
                     or ArgumentException or NotSupportedException)
+                {
+                    return false;
+                }
+
+                if (HasCommentLine(rspText))
                 {
                     return false;
                 }
@@ -125,6 +131,19 @@ internal static class ResponseFile
         if (env(EnvKnobs.Only.Name) is { Length: > 0 } only)
         {
             return !string.Equals(only, outputFileName, StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool HasCommentLine(string rspText)
+    {
+        foreach (var line in rspText.AsSpan().EnumerateLines())
+        {
+            if (line.TrimStart().StartsWith('#'))
+            {
+                return true;
+            }
         }
 
         return false;
