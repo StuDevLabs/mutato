@@ -555,6 +555,18 @@ public class SurvivorsQueryTests
     }
 
     [Test]
+    public async Task The_group_options_help_names_every_group()
+    {
+        var help = RunCommands.BuildSurvivorsCommand(TimeProvider.System).Options
+            .Single(o => o.Name == "--group").Description!;
+
+        foreach (var group in RunQueries.Groups.All)
+        {
+            await Assert.That(help).Contains(group);
+        }
+    }
+
+    [Test]
     [Arguments("Window*.cs", "src/UI/WindowManager.cs", true)]
     [Arguments("**/Retry/*.cs", "src/Polly/Retry/RetryHelper.cs", true)]
     [Arguments("Retry/*.cs", "src/Polly/Retry/RetryHelper.cs", true)]

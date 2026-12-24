@@ -155,7 +155,7 @@ internal static class RunCommands
             Description = "only mutants in source files matching these globs, each with an optional line range (repeatable or comma-separated; the --files rule, e.g. \"Parser.cs:400-420\")"
         };
         var group = new Option<string?>("--group")
-        { Description = "one group only: survived, untrusted or noCoverage (default: a page of each)" };
+        { Description = $"one group only: {RunQueries.Groups.Listed} (default: a page of each)" };
         var offset = new Option<int>("--offset") { Description = "skip this many in each group" };
         var limit = new Option<int>("--limit")
         {
@@ -165,8 +165,8 @@ internal static class RunCommands
         var json = new Option<bool>("--json") { Description = "print the page as JSON" };
         var cmd = new Command("survivors",
             "List a detached run's survivors, a page at a time: each with its handle, file:line, operator, the change, "
-          + "the containing member and the covering tests. Mutants no test reaches, and verdicts mutato doesn't stand "
-          + "behind (never scored, timed out), are listed as their own groups.")
+          + "the containing member and the covering tests. Mutants no test reaches, verdicts mutato doesn't stand "
+          + "behind (never scored, timed out) and mutants a disable comment leaves out are listed as their own groups.")
         { id, files, group, offset, limit, json };
         cmd.SetAction(pr =>
         {
