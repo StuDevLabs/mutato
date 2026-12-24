@@ -55,5 +55,9 @@ internal sealed class SuiteRun : IDisposable
     public SuiteTally Tally() => new(Name, Suite.Reaches, Suite.Considers, Suite.Ledger,
         () => Sweep?.LeftWarm() ?? []);
 
-    public void Dispose() => Suite.Dispose();
+    public void Dispose()
+    {
+        Coverage.CancelPendingRecheck();
+        Suite.Dispose();
+    }
 }

@@ -10,6 +10,14 @@ using Mutato.Cli.Sweep;
 
 namespace Mutato.Cli.Coverage;
 
+/// <summary>The first-touch scan resolved from an overlapped second unmutated pass, before its routes and notes are
+/// applied on the sweep's thread.</summary>
+internal sealed record ResolvedRecheck(
+    RecheckOutcome Outcome,
+    BaselineOutcomeView View,
+    FirstTouchScan Scan,
+    IReadOnlyList<Mutant> ReroutedCold);
+
 /// <summary>
 /// One suite's coverage pass and what follows from it before anything runs (ADR 0002): the baseline and the gates it
 /// must pass, which tests cover each mutant, the lanes memory allows, and where each mutant is read
@@ -17,10 +25,16 @@ namespace Mutato.Cli.Coverage;
 /// </summary>
 internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
 {
+    private List<Mutant> preFirstTouchWarm = [];
+    private List<Mutant> preFirstTouchCold = [];
+    private ResolvedRecheck? resolvedRecheck;
+    private readonly Lock recheckLock = new();
+
     public BaselineOutcome Baseline
     {
         get; private set;
     } = null!;
+    public PendingRecheck? PendingRecheck => Baseline?.PendingRecheck;
     public BaselineOutcomeView RecheckView
     {
         get; private set;
@@ -79,7 +93,8 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
     /// <see cref="ReportBaselineOnly"/>; for a suite the selection leaves nothing, <see cref="Suite.Skipped"/>);
     /// otherwise the exit code it ends with, after saying why.</summary>
     /// <param name="mutants">The run's mutants, which a run of part of the target checks its second pass against.</param>
-    public async Task<int?> CoverAsync(RunUi ui, Activity? run, AbortSignal abort, IReadOnlyList<Mutant> mutants)
+    public async Task<int?> CoverAsync(RunUi ui, Activity? run, AbortSignal abort, IReadOnlyList<Mutant> mutants,
+        bool overlapRecheck = false)
     {
         var plan = suite.Plan;
         // --baseline-only asks about the suite, whatever part of the target it is given.
@@ -87,7 +102,8 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         // A red baseline stays red on every host. Retrying it on another host would only hide a test
         // that is flaky or depends on parallel timing, and the mutant runs would meet that test again.
         if (await SuiteBaseline.RunAsync(suite.Pool, ui, suite.TestDir, plan.Recheck, run, attempt: 1,
-                history.RememberedRecheck(scored), (plan.TestsProject, plan.Selection), scored, abort.Token) is not { } baseline)
+                history.RememberedRecheck(scored), (plan.TestsProject, plan.Selection), scored, abort.Token,
+                overlapRecheck) is not { } baseline)
         {
             if (!abort.Aborted)
             {
@@ -99,6 +115,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         }
         if (abort.Aborted)
         {
+            baseline.PendingRecheck?.Cancel();
             await ui.StopAsync();
             SetupLog.Refuse($"aborted ({abort.Why}) after the baseline — no mutants were scored.");
             return 130;
@@ -115,14 +132,24 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         }
         // Before anything is scheduled, and before --baseline-only returns: a suite that cannot be
         // run twice in one process makes every warm verdict suspect, which is worth knowing whether
-        // or not this run goes on to mutate anything.
-        RecheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile,
-            baseline.RememberedRecheck,
-            RecheckLeak.Read(baseline.Passed, baseline.Recheck, baseline.RecheckFile, baseline.CovFile),
-            baseline.RecheckScope);
-        RecheckLeak.Discard(baseline.RecheckFile);
-        FirstTouchScan.ReportIdempotence(ui, RecheckView);
+        // or not this run goes on to mutate anything. When the pass overlaps the sweep, its findings
+        // are reported and reconciled once it completes.
         Baseline = baseline;
+        if (baseline.PendingRecheck is { } pending)
+        {
+            RecheckView = new BaselineOutcomeView(baseline.Passed, null, null, baseline.RememberedRecheck, null,
+                baseline.RecheckScope);
+            ui.RecheckStarted(pending.StartLine, overlapped: true);
+        }
+        else
+        {
+            RecheckView = new BaselineOutcomeView(baseline.Passed, baseline.Recheck, baseline.RecheckFile,
+                baseline.RememberedRecheck,
+                RecheckLeak.Read(baseline.Passed, baseline.Recheck, baseline.RecheckFile, baseline.CovFile),
+                baseline.RecheckScope);
+            RecheckLeak.Discard(baseline.RecheckFile);
+            FirstTouchScan.ReportIdempotence(ui, RecheckView);
+        }
 
         // A baseline that ran NO tests must not green anything. The red gate below only
         // tests for failures, and 0 passed / 0 failed is not red — so a host that mis-parses its
@@ -366,15 +393,25 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         await history.ReadAsync(baseline, coverage, catalog, historyFile, historyKeys, ui);
 
         ColdBudget = ColdBudget.For(baseline.SuiteWallMs);
+        // If an overlapped recheck already finished while coverage and history were loading, fold it in now so
+        // routing has its final answer before the sweep starts.
+        if (baseline.PendingRecheck is { IsCompleted: true } finished)
+        {
+            var outcome = finished.Completion.GetAwaiter().GetResult();
+            baseline = ApplyPendingBeforeRoute(outcome, ui);
+        }
         Routes = SuiteRoutes.Route(catalog, coverage, suite.Several, RecheckView, plan.Workers,
             ColdBudget.EstimatedRunMs, history.RememberedFirstTouch, history.MarkedFirstTouch,
             typeInitFirst: EnvKnobs.TypeInitFirst.Value != "0", ui, suite.Ledger);
+        if (baseline.PendingRecheck is not null)
+        {
+            // Snapshot the pre-first-touch warm/cold split so the scan runs against the exact same sets when the
+            // background pass finishes.
+            preFirstTouchWarm = Routes.Warm.ToList();
+            preFirstTouchCold = Routes.Cold.ToList();
+        }
         history.Routed(Routes);
-        RecheckUnanswered = ((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
-                q => q.Outcome != QuirkOutcome.Applied))
-            // No test reaches the run's mutants, so there was nothing to run twice.
-            && baseline.RecheckScope is not { Tests.Count: 0 }
-            && !FirstTouch.Ran;
+        RecheckUnanswered = baseline.PendingRecheck is null && IsRecheckUnanswered(baseline, plan, FirstTouch);
         if (RecheckUnanswered)
         {
             // Requested but no reply: the worker died or hung on the second pass.
@@ -410,4 +447,105 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         WarmFirst.RemoveAll(m => killed.Contains(m.Id));
         OffFlow.RemoveAll(m => killed.Contains(m.Id));
     }
+
+    /// <summary>Computes the first-touch scan for an overlapped second pass without mutating live routes or printing,
+    /// safe to call from a background continuation while the warm sweep is still running. Cached so the later
+    /// <see cref="ApplyRecheck"/> uses the same scan.</summary>
+    public ResolvedRecheck ResolveRecheck(RecheckOutcome outcome)
+    {
+        lock (recheckLock)
+        {
+            if (resolvedRecheck is { } existing)
+            {
+                return existing;
+            }
+            var view = new BaselineOutcomeView(Baseline.Passed, outcome.Recheck, outcome.RecheckFile,
+                Baseline.RememberedRecheck,
+                RecheckLeak.Read(Baseline.Passed, outcome.Recheck, outcome.RecheckFile, Baseline.CovFile),
+                Baseline.RecheckScope);
+            RecheckLeak.Discard(outcome.RecheckFile);
+            var warmCopy = preFirstTouchWarm.ToList();
+            var coldCopy = preFirstTouchCold.ToList();
+            var scan = new FirstTouchScan(view, Data.Map, warmCopy, coldCopy, suite.Plan.Workers,
+                ColdBudget.EstimatedRunMs, history.RememberedFirstTouch, history.MarkedFirstTouch);
+            var rerouted = scan.Plan();
+            return resolvedRecheck = new ResolvedRecheck(outcome, view, scan, rerouted);
+        }
+    }
+
+    /// <summary>Applies a completed overlapped second pass to this suite's baseline, routes, history and UI once the
+    /// warm lanes have stopped (or before they start).</summary>
+    public ResolvedRecheck ApplyRecheck(RecheckOutcome outcome, RunUi ui, bool aborted = false)
+    {
+        var resolved = ResolveRecheck(outcome);
+        Baseline = Baseline with
+        {
+            Recheck = outcome.Recheck,
+            RecheckFile = outcome.RecheckFile,
+            WorkerPeakBytes = Math.Max(Baseline.WorkerPeakBytes, outcome.PeakBytes),
+            PendingRecheck = null,
+        };
+        ui.RecheckFinished();
+        if (outcome.LateWrites is { } lateWrites && suite.Pool.Folder.Writes is null)
+        {
+            suite.Pool.Folder.Writes = lateWrites;
+            if (suite.FolderWritesLine() is { } writesLine)
+            {
+                ui.Note(writesLine);
+            }
+        }
+        RecheckView = resolved.View;
+        FirstTouchScan.ReportIdempotence(ui, RecheckView);
+        resolved.Scan.Report(ui);
+        Routes.FirstTouch = resolved.Scan;
+        foreach (var m in resolved.ReroutedCold)
+        {
+            Routes.RouteOf[m.Id] = HistoryRoute.Cold;
+            Routes.TypeInitFirst.Remove(m.Id);
+        }
+        history.Routed(Routes);
+        // A pass cut short by Ctrl-C was aborted by the user, not lost to a hang or crash: don't flag it unanswered
+        // or reset the build's clean streak in history.
+        RecheckUnanswered = !(aborted && outcome.Recheck is null)
+            && IsRecheckUnanswered(Baseline, suite.Plan, FirstTouch);
+        if (RecheckUnanswered)
+        {
+            ui.Note(
+                "  ! --recheck: the second unmutated pass did not complete — no idempotence check, no first-touch scan");
+        }
+        return resolved;
+    }
+
+    /// <summary>Stops an overlapped recheck worker if the run exits before sweeping.</summary>
+    public void CancelPendingRecheck() => Baseline?.PendingRecheck?.Cancel();
+
+    private BaselineOutcome ApplyPendingBeforeRoute(RecheckOutcome outcome, RunUi ui)
+    {
+        Baseline = Baseline with
+        {
+            Recheck = outcome.Recheck,
+            RecheckFile = outcome.RecheckFile,
+            WorkerPeakBytes = Math.Max(Baseline.WorkerPeakBytes, outcome.PeakBytes),
+            PendingRecheck = null,
+        };
+        ui.RecheckFinished();
+        if (outcome.LateWrites is { } lateWrites && suite.Pool.Folder.Writes is null)
+        {
+            suite.Pool.Folder.Writes = lateWrites;
+        }
+        RecheckView = new BaselineOutcomeView(Baseline.Passed, outcome.Recheck, outcome.RecheckFile,
+            Baseline.RememberedRecheck,
+            RecheckLeak.Read(Baseline.Passed, outcome.Recheck, outcome.RecheckFile, Baseline.CovFile),
+            Baseline.RecheckScope);
+        RecheckLeak.Discard(outcome.RecheckFile);
+        FirstTouchScan.ReportIdempotence(ui, RecheckView);
+        return Baseline;
+    }
+
+    private static bool IsRecheckUnanswered(BaselineOutcome baseline, RunPlan plan, FirstTouchScan firstTouch) =>
+        ((plan.Recheck != RecheckMode.Off && !baseline.RecheckSkipped) || baseline.Quirks.Any(
+            q => q.Outcome != QuirkOutcome.Applied))
+        // No test reaches the run's mutants, so there was nothing to run twice.
+        && baseline.RecheckScope is not { Tests.Count: 0 }
+        && !firstTouch.Ran;
 }

@@ -265,7 +265,9 @@ internal sealed class ReportingRunUi(RunUi inner, RunReporter reporter) : RunUi
         inner.SuiteSweeping(suite, index, count);
     }
 
-    public override void RecheckStarted(string line) => inner.RecheckStarted(line);
+    public override void RecheckStarted(string line, bool overlapped = false) => inner.RecheckStarted(line, overlapped);
+
+    public override void RecheckFinished() => inner.RecheckFinished();
 
     public override void ColdSuiteStarted(Mutant m) => inner.ColdSuiteStarted(m);
 

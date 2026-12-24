@@ -74,17 +74,36 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         Func<Mutant, SuiteDecision> survivorDecision)
     {
         SweepStart = suite.Plan.Time.GetElapsedTime(runBegan);
-        var (plan, baseline, coverage, history, ledger) =
-            (suite.Plan, covered.Baseline, covered.Data, suiteHistory.Loaded, suite.Ledger);
+        var (plan, coverage, history, ledger) =
+            (suite.Plan, covered.Data, suiteHistory.Loaded, suite.Ledger);
         var (warmCovered, cold, warmFirst, offFlow) = (covered.WarmCovered, covered.Cold, covered.WarmFirst, covered.OffFlow);
-        var (coldBudget, firstTouch, typeInitFirst, warmFirstRouted, memory) = (covered.ColdBudget, covered.FirstTouch,
+        var (coldBudget, typeInitFirst, warmFirstRouted, memory) = (covered.ColdBudget,
             covered.TypeInitFirst, covered.Routes.WarmFirstRouted, covered.Memory);
         var (pool, effHost, tests, testDir, historyHost) = (suite.Pool, suite.EffHost, suite.Tests, suite.TestDir,
             suiteHistory.Host);
 
+        // If an overlapped recheck already finished, or memory is already tight at 1 lane, fold it in before starting
+        // any sweep workers so memory stays inside its budget.
+        if (covered.PendingRecheck is { } earlyPending && (earlyPending.IsCompleted || (memory.Heavy && plan.Workers == 1)))
+        {
+            var resolved = covered.ApplyRecheck(await earlyPending.Completion, ui, abort.Token.IsCancellationRequested);
+            if (resolved.ReroutedCold.Count > 0)
+            {
+                var move = resolved.ReroutedCold.Select(m => m.Id).ToHashSet();
+                warmCovered.RemoveAll(m => move.Contains(m.Id));
+                warmFirst.RemoveAll(m => move.Contains(m.Id));
+                offFlow.RemoveAll(m => move.Contains(m.Id));
+                cold.AddRange(resolved.ReroutedCold);
+            }
+        }
+        var baseline = covered.Baseline;
+        var firstTouch = covered.FirstTouch;
+        var pendingRecheck = covered.PendingRecheck;
+
         // Every warm mutant in a source file, reused or not, lends its covering tests to that file's first-touch
-        // reads.
+        // reads. Also kept by id so an overlapped recheck can reconcile any reused mutant it identifies as first-touch.
         var fileSiblings = warmCovered.ToList();
+        var warmById = warmCovered.ToDictionary(m => m.Id);
         var reuse = history is not null && plan.Reuse == ReuseMode.Verdicts
             ? HistoryReuse.Reuse(history, warmCovered, cold,
                 (m, e) => e.Verdict == HistoryVerdict.Survived ? survivorDecision(m) : suiteHistory.DecisionOf(m),
@@ -356,16 +375,45 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         var warmPhase = RunTrace.Phase(run, "warm");
         sweep.TracePhase = warmPhase;
         sweep.LaneCeilingBytes = memory.LaneCeilingFor(startLanes);
+        Task? recheckNotify = null;
+        if (pendingRecheck is not null)
+        {
+            recheckNotify = pendingRecheck.Completion.ContinueWith(t =>
+            {
+                if (!t.IsCompletedSuccessfully)
+                {
+                    return;
+                }
+                var resolved = covered.ResolveRecheck(t.Result);
+                sweep.NotifyRecheck(resolved.ReroutedCold, resolved.Scan.LeftWarm,
+                    resolved.Scan.Answer == RecheckAnswer.Failed);
+            }, TaskScheduler.Default);
+        }
+        // Reserve one warm lane (and hold lane growth) while the background recheck runs on covWorker so its parallel
+        // test burst doesn't oversubscribe the lanes, inflate held timeout kills, or exceed -w.
+        var reserveLane = pendingRecheck is not null && startLanes > 1;
         try
         {
             await sweep.RunAsync(
                 startLanes,
                 covered.Growth is { } growth && growth.Target > startLanes
-                    ? growth with { ColdRunsLive = () => coldAdmission.Active }
-                    : null);
+                    ? growth with
+                    {
+                        ColdRunsLive = () => coldAdmission.Active + (pendingRecheck is { IsCompleted: false } ? 1 : 0),
+                    }
+                    : null,
+                pendingRecheck?.Completion,
+                reserveLane);
+            if (pendingRecheck is not null)
+            {
+                await ReconcileRecheckAsync(pendingRecheck, recheckNotify!, sweep, coldQueue.Writer, warmById, ui,
+                    abort.Token);
+            }
         }
         finally
         {
+            sweep.CloseRecheckNotifications();
+            pendingRecheck?.Cancel();
             coldQueue.Writer.Complete();
             warmPhase?.Stop();
             laneSweep.Value = null;
@@ -391,7 +439,8 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             ui,
             coverage,
             warmCovered.Where(
-                m => !warmFirstIds.Contains(m.Id) && !sweep.KillRecheckCold.ContainsKey(m.Id)).ToList(),
+                m => !warmFirstIds.Contains(m.Id) && !sweep.KillRecheckCold.ContainsKey(m.Id)
+                    && !sweep.ReroutedCold.ContainsKey(m.Id)).ToList(),
             plan,
             baseline.SuiteWallMs,
             ledger,
@@ -453,6 +502,93 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         SweepEnd = plan.Time.GetElapsedTime(runBegan);
         await ui.SweepDone();
         SweepWall = SweepEnd.Value - SweepStart;
+    }
+
+    /// <summary>Waits for an overlapped second unmutated pass to finish, applies its routes and warnings, and
+    /// reconciles any mutant that ran warm (or was reused) before the scan finished: budget-fitting first-touch
+    /// mutants go to the still-open cold queue, over-budget warm survivors get their fresh first-touch read, and
+    /// narrowed survivors re-run against all covering tests if the suite failed idempotence.</summary>
+    private async Task ReconcileRecheckAsync(PendingRecheck pending, Task recheckNotify, WarmSweep sweep,
+        ChannelWriter<Mutant> coldQueue, Dictionary<int, Mutant> warmById, RunUi ui, CancellationToken abort)
+    {
+        var outcome = await pending.Completion;
+        // Wait for any mid-sweep notification to finish and close further notifications before reconciling coldQueue.
+        await recheckNotify;
+        sweep.CloseRecheckNotifications();
+        var resolved = covered.ApplyRecheck(outcome, ui, abort.IsCancellationRequested);
+        var ledger = suite.Ledger;
+
+        void WithdrawReuse(int id)
+        {
+            if (Reuse is { } r && r.Reused.Remove(id))
+            {
+                Reuse = ledger.StatusOf(id) == MutantStatus.Survived
+                    ? r with { Survivors = Math.Max(0, r.Survivors - 1) }
+                    : r with { Hangs = Math.Max(0, r.Hangs - 1) };
+            }
+        }
+
+        if (resolved.ReroutedCold.Count > 0)
+        {
+            var reroutedIds = resolved.ReroutedCold.Select(m => m.Id).ToHashSet();
+            covered.WarmCovered.RemoveAll(m => reroutedIds.Contains(m.Id));
+            covered.WarmFirst.RemoveAll(m => reroutedIds.Contains(m.Id));
+            covered.OffFlow.RemoveAll(m => reroutedIds.Contains(m.Id));
+            foreach (var m in resolved.ReroutedCold)
+            {
+                sweep.ReroutedCold.TryAdd(m.Id, 0);
+                WithdrawReuse(m.Id);
+                if (sweep.SentToCold.ContainsKey(m.Id))
+                {
+                    continue;
+                }
+                covered.Cold.Add(m);
+                if (!sweep.QueuedByRecheck.ContainsKey(m.Id))
+                {
+                    sweep.HeldForAlone.TryRemove(m.Id, out _);
+                    sweep.SnapshotKills.TryRemove(m.Id, out _);
+                    sweep.Unread.TryRemove(m.Id, out _);
+                    if (!abort.IsCancellationRequested)
+                    {
+                        ledger.Record(m.Id, MutantStatus.Pending);
+                        ui.ColdQueued(m);
+                        coldQueue.TryWrite(m);
+                    }
+                }
+            }
+        }
+
+        sweep.SetFirstTouchLeftWarm(resolved.Scan.LeftWarm);
+        if (resolved.Scan.LeftWarm.Count > 0)
+        {
+            var lateLeftWarm = resolved.Scan.LeftWarm
+                .Where(id => warmById.ContainsKey(id)
+                    && !sweep.FirstTouchReadAttempted.ContainsKey(id)
+                    && !sweep.SentToCold.ContainsKey(id)
+                    && ledger.StatusOf(id) == MutantStatus.Survived)
+                .Select(id => warmById[id])
+                .ToList();
+            foreach (var m in lateLeftWarm)
+            {
+                WithdrawReuse(m.Id);
+            }
+            if (lateLeftWarm.Count > 0)
+            {
+                await sweep.ReadLateFirstTouchAsync(lateLeftWarm, suite.Plan.Workers);
+            }
+        }
+
+        if (resolved.Scan.Answer == RecheckAnswer.Failed && !abort.IsCancellationRequested)
+        {
+            var narrowedSurvivors = sweep.DecidedNarrowed()
+                .Where(id => warmById.ContainsKey(id) && ledger.StatusOf(id) == MutantStatus.Survived)
+                .Select(id => warmById[id])
+                .ToList();
+            if (narrowedSurvivors.Count > 0)
+            {
+                await sweep.RerunWidenedAsync(narrowedSurvivors, suite.Plan.Workers);
+            }
+        }
     }
 
     /// <summary>The suite's verdicts, frozen. A warm-first mutant that passed warm went on to a cold full-suite run,

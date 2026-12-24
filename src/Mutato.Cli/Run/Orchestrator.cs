@@ -295,7 +295,8 @@ internal static partial class Orchestrator
             {
                 ui.SuiteCovering(s.Name, s.Suite.Index, suites.Count);
             }
-            if (await s.Coverage.CoverAsync(ui, run, abort, s.Suite.Mine(catalog)) is { } stopped)
+            if (await s.Coverage.CoverAsync(ui, run, abort, s.Suite.Mine(catalog),
+                    overlapRecheck: !plan.BaselineOnly && !several) is { } stopped)
             {
                 return stopped;
             }

@@ -27,6 +27,7 @@ internal sealed class GuiRunUi : RunUi
     private long sweepBegan;
     private long lastCoverageTick;
     private bool rechecking;
+    private long? overlappedRecheckBegan;
     private string coverageSeconds = "";
     private SweepEta? eta;
     private ITimer? etaTimer;
@@ -158,15 +159,32 @@ internal sealed class GuiRunUi : RunUi
             w.WriteString("stage", stage);
         });
 
-    public override void RecheckStarted(string line)
+    public override void RecheckStarted(string line, bool overlapped = false)
     {
-        inner.RecheckStarted(line);
+        inner.RecheckStarted(line, overlapped);
+        if (overlapped)
+        {
+            session.Phase("recheck", "start");
+            session.Note(line);
+            overlappedRecheckBegan = time.GetTimestamp();
+            return;
+        }
         coverageSeconds = RunCards.Seconds(time.GetElapsedTime(passBegan).TotalSeconds);
         session.Phase("coverage", "done", coverageSeconds);
         session.Phase("recheck", "start");
         session.Note(line);
         rechecking = true;
         passBegan = time.GetTimestamp();
+    }
+
+    public override void RecheckFinished()
+    {
+        inner.RecheckFinished();
+        if (overlappedRecheckBegan is { } began)
+        {
+            overlappedRecheckBegan = null;
+            session.Phase("recheck", "done", RunCards.Seconds(time.GetElapsedTime(began).TotalSeconds));
+        }
     }
 
     public override void ColdSuiteStarted(Mutant m)
