@@ -356,6 +356,49 @@ public class DriftDetectorTests
     }
 
     [Test]
+    public async Task Early_bail_kills_under_LPT_followed_by_narrow_runs_never_fire()
+    {
+        // Under LPT, wide covering sets run first and early-bail kills finish in milliseconds
+        // against multi-second predictions (deeply negative scores). As the queue moves to narrow
+        // sets, scores rise toward 0 — a healthy worker returning to prediction, not drift.
+        var d = new DriftDetector();
+        // Cold opening run, then 5 wide early-bail kills, then 5 narrow runs at or just over prediction.
+        (long Elapsed, double Predicted)[] series =
+        [
+            (180, 16_000),
+            (18, 16_000), (5, 16_000), (12, 8_000), (8, 8_000), (10, 8_000),
+            (100, 100), (120, 100), (90, 80), (150, 80), (110, 60),
+        ];
+        foreach (var (elapsed, predicted) in series)
+        {
+            await Assert.That(d.Completed(elapsed, predicted)).IsFalse();
+        }
+
+        // A flat multiplier below 1× across descending widths is also faster-than-predicted, not drift.
+        double[] byWidth = [3_000, 1_500, 900, 500, 200, 120, 75, 60, 40, 20];
+        var fast = new DriftDetector();
+        for (int rep = 0; rep < 30; rep++)
+        {
+            double p = byWidth[rep % byWidth.Length];
+            await Assert.That(fast.Completed((long)(0.25 * p), p)).IsFalse();
+        }
+
+        // Real drift after early-bail kills still fires once the worker genuinely exceeds prediction.
+        var drifting = new DriftDetector();
+        bool fired = false;
+        for (int rep = 0; rep < 6; rep++)
+        {
+            fired |= drifting.Completed(elapsedMs: 10, predictedMs: 8_000);
+        }
+        for (int rep = 1; rep <= 6; rep++)
+        {
+            fired |= drifting.Completed(elapsedMs: 500 + 300 * rep, predictedMs: 500);
+        }
+
+        await Assert.That(fired).IsTrue();
+    }
+
+    [Test]
     public async Task A_completed_run_breaks_a_burst()
     {
         // "Consecutive" means uninterrupted: a worker that finishes work in between is plainly

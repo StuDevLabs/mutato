@@ -18,8 +18,10 @@ internal static class VerdictReason
     /// <param name="fileReadVoided">Its file read's tests failed with no mutant active too: the warm pass stands.</param>
     /// <param name="trustedKill">A kill the history saw last run by the same test, kept without a second read.</param>
     /// <param name="requeued">Re-scored after a cooperative timeout.</param>
+    /// <param name="freshKill">A kill re-read rule already satisfied because the first reading ran in a fresh worker.</param>
     public static string WarmPath(SweepKind kind, KillReread reread, SurvivorRead survivor, bool cleanReplayed,
-        bool sharedRedecided, int carriedFrom, bool fileReadVoided, bool trustedKill, bool requeued)
+        bool sharedRedecided, int carriedFrom, bool fileReadVoided, bool trustedKill, bool requeued,
+        KillReread freshKill = KillReread.None)
     {
         if (cleanReplayed)
         {
@@ -39,6 +41,9 @@ internal static class VerdictReason
             KillReread.WarmFirst => "fresh worker, a warm-first kill read a second time",
             KillReread.OffFlow => "fresh worker, a kill hit off its test's flow read a second time",
             KillReread.Survivor => "fresh worker, a kill of last run's survivor read a second time",
+            _ when freshKill == KillReread.WarmFirst => "fresh worker, a warm-first kill",
+            _ when freshKill == KillReread.OffFlow => "fresh worker, a kill hit off its test's flow",
+            _ when freshKill == KillReread.Survivor => "fresh worker, a kill of last run's survivor",
             _ when fileReadVoided =>
                 "warm lane, a first-touch survivor left warm whose file read failed with no mutant active too",
             _ => survivor switch

@@ -181,6 +181,143 @@ public class OutputFolderTests
     }
 
     [Test]
+    public async Task CopyTree_hard_links_deps_binaries_and_copies_fixtures_and_windows_readonly()
+    {
+        var dir = Output();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "runtimes", "linux-x64", "native"));
+            Directory.CreateDirectory(Path.Combine(dir, "fr"));
+            File.WriteAllText(Path.Combine(dir, "Tests.pdb"), "pdb");
+            File.WriteAllText(Path.Combine(dir, "Tests.xml"), "<doc/>");
+            File.WriteAllText(Path.Combine(dir, "Dep.dll"), "dep");
+            File.WriteAllText(Path.Combine(dir, "Dep.pdb"), "deppdb");
+            File.WriteAllText(Path.Combine(dir, "Dep.xml"), "<depdoc/>");
+            File.WriteAllText(Path.Combine(dir, "runtimes", "linux-x64", "native", "libfoo.so"), "so");
+            File.WriteAllText(Path.Combine(dir, "libroot.so"), "root-so");
+            File.WriteAllText(Path.Combine(dir, "fr", "Dep.resources.dll"), "res");
+            File.WriteAllText(Path.Combine(dir, "Tests.runtimeconfig.json"), "{}");
+            File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), """
+                {
+                  "targets": {
+                    ".NETCoreApp,Version=v10.0": {
+                      "Tests/1.0.0": {
+                        "runtime": { "Tests.dll": {} }
+                      },
+                      "Dep/1.0.0": {
+                        "runtime": { "lib/net10.0/Dep.dll": {} },
+                        "resources": { "lib/net10.0/fr/Dep.resources.dll": { "locale": "fr" } },
+                        "native": { "runtimes/linux-x64/native/libroot.so": {} },
+                        "runtimeTargets": {
+                          "runtimes/linux-x64/native/libfoo.so": { "rid": "linux-x64", "assetType": "native" }
+                        }
+                      }
+                    }
+                  }
+                }
+                """);
+            // Writable fixtures — including binaries in subdirectories and undeclared top-level binaries.
+            File.WriteAllText(Path.Combine(dir, "TestData", "Sample.dll"), "fixture-dll");
+            File.WriteAllText(Path.Combine(dir, "TestData", "Sample.xml"), "<fixture-doc/>");
+            File.WriteAllText(Path.Combine(dir, "Undeclared.dll"), "undeclared");
+            File.WriteAllText(Path.Combine(dir, "appsettings.json"), "{\"k\":1}");
+            File.WriteAllText(Path.Combine(dir, "fixture.xml"), "<fixture/>");
+
+            using var folder = new OutputFolder(Path.Combine(dir, "Tests.dll"));
+            var copy = folder.Fresh();
+
+            // Writable fixtures (including .dll/.xml under TestData and undeclared top-level .dll) stay isolated.
+            File.WriteAllText(Path.Combine(copy.Dir, "TestData", "Sample.dll"), "mutated-dll");
+            File.WriteAllText(Path.Combine(copy.Dir, "TestData", "Sample.xml"), "<mutated/>");
+            File.WriteAllText(Path.Combine(copy.Dir, "Undeclared.dll"), "mutated-undeclared");
+            File.WriteAllText(Path.Combine(copy.Dir, "appsettings.json"), "{\"k\":2}");
+            File.WriteAllText(Path.Combine(copy.Dir, "fixture.xml"), "<changed/>");
+            File.WriteAllText(Path.Combine(copy.Dir, "TestData", "input.txt"), "changed");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "TestData", "Sample.dll"))).IsEqualTo("fixture-dll");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "TestData", "Sample.xml"))).IsEqualTo(
+                "<fixture-doc/>");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "Undeclared.dll"))).IsEqualTo("undeclared");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "appsettings.json"))).IsEqualTo("{\"k\":1}");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "fixture.xml"))).IsEqualTo("<fixture/>");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "TestData", "input.txt"))).IsEqualTo("input");
+
+            // Linkable classification and Windows read-only attribute guard.
+            var linkable = OutputFolder.LinkableFiles(dir, "Tests.dll");
+            await Assert.That(linkable).IsNotNull();
+            await Assert.That(OutputFolder.CanHardLink(FileAttributes.Normal, "Tests.dll", linkable, isWindows: true))
+                .IsTrue();
+            await Assert.That(OutputFolder.CanHardLink(FileAttributes.ReadOnly, "Tests.dll", linkable, isWindows: true))
+                .IsFalse();
+            await Assert.That(
+                    OutputFolder.CanHardLink(FileAttributes.ReadOnly, "Tests.dll", linkable, isWindows: false))
+                .IsTrue();
+            await Assert.That(OutputFolder.CanHardLink(FileAttributes.Normal, "TestData/Sample.dll", linkable,
+                isWindows: false)).IsFalse();
+            await Assert.That(OutputFolder.CanHardLink(FileAttributes.Normal, "Undeclared.dll", linkable,
+                isWindows: false)).IsFalse();
+
+            // On Unix, declared binaries share an inode (hard-linked) while fixtures and data files do not.
+            if (!OperatingSystem.IsWindows())
+            {
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Tests.dll")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "Tests.dll")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Dep.dll")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "Dep.dll")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Dep.xml")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "Dep.xml")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "fr", "Dep.resources.dll")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "fr", "Dep.resources.dll")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "runtimes", "linux-x64", "native", "libfoo.so")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "runtimes", "linux-x64", "native", "libfoo.so")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "libroot.so")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "libroot.so")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Tests.deps.json")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "Tests.deps.json")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "TestData", "Sample.dll")))
+                    .IsNotEqualTo(InodeOf(Path.Combine(dir, "TestData", "Sample.dll")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "Undeclared.dll")))
+                    .IsNotEqualTo(InodeOf(Path.Combine(dir, "Undeclared.dll")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "fixture.xml")))
+                    .IsNotEqualTo(InodeOf(Path.Combine(dir, "fixture.xml")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "appsettings.json")))
+                    .IsNotEqualTo(InodeOf(Path.Combine(dir, "appsettings.json")));
+            }
+
+            // Removing the copy unlinks hard links without removing the build output's files.
+            copy.Dispose();
+            await Assert.That(Directory.Exists(copy.Dir)).IsFalse();
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "Tests.dll"))).IsEqualTo("tests");
+            await Assert.That(File.ReadAllText(Path.Combine(dir, "Tests.pdb"))).IsEqualTo("pdb");
+
+            // Missing, unreadable, or non-object .deps.json falls back cleanly to copying everything.
+            File.Delete(Path.Combine(dir, "Tests.deps.json"));
+            await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
+            File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), "{not-json");
+            await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
+            File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), "[]");
+            await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
+            File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), "null");
+            await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
+        }
+        finally
+        {
+            OutputFolder.DeleteTree(Path.GetFullPath(Path.Combine(dir, "..", "..", "..")));
+        }
+    }
+
+    private static string InodeOf(string path)
+    {
+        var psi = new ProcessStartInfo("stat") { RedirectStandardOutput = true, UseShellExecute = false };
+        psi.ArgumentList.Add(OperatingSystem.IsMacOS() ? "-f" : "-c");
+        psi.ArgumentList.Add("%i");
+        psi.ArgumentList.Add(path);
+        using var p = Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEnd().Trim();
+        p.WaitForExit();
+        return output;
+    }
+
+    [Test]
     public async Task A_copy_holding_a_read_only_file_is_still_removed()
     {
         var dir = Output();
