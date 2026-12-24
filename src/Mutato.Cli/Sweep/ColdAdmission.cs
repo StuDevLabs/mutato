@@ -112,8 +112,10 @@ internal sealed class ColdAdmission
     /// the largest process times the count, and the runs up to one per lane go without looking at memory.</param>
     /// <param name="laneCount">The lanes of the sweep running now: how many have started a worker, and how many are
     /// between a retired worker and its replacement. Null when none will.</param>
+    /// <param name="plannedLanes">The warm lanes the sweep starts with, when sizing starts above
+    /// <paramref name="lanes"/>; defaults to <paramref name="lanes"/>.</param>
     public static ColdAdmission ForMachine(ProcessCpuMeter meter, int lanes, MemoryPlan memory,
-        Func<LaneCount>? laneCount = null)
+        Func<LaneCount>? laneCount = null, int? plannedLanes = null)
     {
         if (memory.ColdBytes <= 0)
         {
@@ -140,7 +142,7 @@ internal sealed class ColdAdmission
             lanes,
             meter.Time,
             memory.LimitBytes,
-            lanes,
+            plannedLanes ?? lanes,
             laneCount,
             memory.Heavy
                 ? () => meter.ProjectedBytes(memory.WarmFloor, memory.ColdBytes, () => gate!.UnstartedLanes,

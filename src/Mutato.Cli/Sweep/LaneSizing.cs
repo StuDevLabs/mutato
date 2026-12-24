@@ -48,13 +48,32 @@ internal static class LaneSizing
     /// once one has grown, since it runs the whole suite.</summary>
     public static bool Fits(int lanes, long laneBytes, int coldFreeRuns, long coldBytes, long budgetBytes) =>
         laneBytes > 0 && coldBytes > 0 && (double)lanes * laneBytes + (double)coldFreeRuns * coldBytes <= budgetBytes;
+
+    /// <summary>How many warm lanes of <paramref name="target"/> may start right away, without waiting for the sweep to
+    /// measure a lane's own memory: as many as already fit in <paramref name="budgetBytes"/> beside this process
+    /// (<paramref name="ownBytes"/>) and <paramref name="coldFreeRuns"/> cold runs at the conservative pre-sweep sizes
+    /// (<see cref="MemoryPlan"/>). Never below <paramref name="baseLanes"/> and never above <paramref name="target"/>.
+    /// </summary>
+    public static int InitialLanes(int baseLanes, int target, long laneBytes, int coldFreeRuns, long coldBytes,
+        long ownBytes, long budgetBytes)
+    {
+        var available = budgetBytes - ownBytes;
+        var lanes = baseLanes;
+        while (lanes < target && Fits(lanes + 1, laneBytes, coldFreeRuns, coldBytes, available))
+        {
+            lanes++;
+        }
+        return lanes;
+    }
 }
 
 /// <summary>How far a warm sweep may grow past the lanes it starts with: <see cref="Target"/> from
-/// <see cref="LaneSizing.CpuTarget"/>, and what <see cref="LaneSizing.Fits"/> needs besides the sizes the sweep
-/// measures as it runs. <see cref="ColdRunsLive"/> reads how many cold runs are running now: cold admission can
-/// have let in more than <see cref="ColdFreeRuns"/> while fewer lanes ran, and those stay alive as lanes grow.</summary>
-internal sealed record LaneGrowth(int Target, int ColdFreeRuns, long BudgetBytes, Func<int>? ColdRunsLive = null)
+/// <see cref="LaneSizing.CpuTarget"/>, <see cref="StartLanes"/> from <see cref="LaneSizing.InitialLanes"/>, and what
+/// <see cref="LaneSizing.Fits"/> needs besides the sizes the sweep measures as it runs. <see cref="ColdRunsLive"/>
+/// reads how many cold runs are running now: cold admission can have let in more than <see cref="ColdFreeRuns"/> while
+/// fewer lanes ran, and those stay alive as lanes grow.</summary>
+internal sealed record LaneGrowth(int Target, int ColdFreeRuns, long BudgetBytes, Func<int>? ColdRunsLive = null,
+    int StartLanes = 0)
 {
     /// <summary>The cold runs a projection must make room for: the unchecked ones, or more if more are running.</summary>
     public int ColdRuns => Math.Max(ColdFreeRuns, ColdRunsLive?.Invoke() ?? 0);
