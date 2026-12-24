@@ -298,6 +298,11 @@ internal sealed class OutputFolder : IDisposable
         try
         {
             using var doc = JsonDocument.Parse(File.ReadAllText(depsPath));
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
             if (!doc.RootElement.TryGetProperty("targets", out var targets)
                 || targets.ValueKind != JsonValueKind.Object)
             {
@@ -320,7 +325,7 @@ internal sealed class OutputFolder : IDisposable
 
                     AddSection(lib.Value, "runtime", static p => Path.GetFileName(p), addXml: true);
                     AddSection(lib.Value, "resources", static p => LastTwoSegments(p), addXml: false);
-                    AddSection(lib.Value, "native", static p => FromRuntimesOrFileName(p), addXml: false);
+                    AddSection(lib.Value, "native", static p => Path.GetFileName(p), addXml: false);
                     AddSection(lib.Value, "runtimeTargets", static p => FromRuntimesOrFileName(p), addXml: false);
                 }
             }

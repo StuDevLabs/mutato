@@ -194,6 +194,7 @@ public class OutputFolderTests
             File.WriteAllText(Path.Combine(dir, "Dep.pdb"), "deppdb");
             File.WriteAllText(Path.Combine(dir, "Dep.xml"), "<depdoc/>");
             File.WriteAllText(Path.Combine(dir, "runtimes", "linux-x64", "native", "libfoo.so"), "so");
+            File.WriteAllText(Path.Combine(dir, "libroot.so"), "root-so");
             File.WriteAllText(Path.Combine(dir, "fr", "Dep.resources.dll"), "res");
             File.WriteAllText(Path.Combine(dir, "Tests.runtimeconfig.json"), "{}");
             File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), """
@@ -206,6 +207,7 @@ public class OutputFolderTests
                       "Dep/1.0.0": {
                         "runtime": { "lib/net10.0/Dep.dll": {} },
                         "resources": { "lib/net10.0/fr/Dep.resources.dll": { "locale": "fr" } },
+                        "native": { "runtimes/linux-x64/native/libroot.so": {} },
                         "runtimeTargets": {
                           "runtimes/linux-x64/native/libfoo.so": { "rid": "linux-x64", "assetType": "native" }
                         }
@@ -267,6 +269,8 @@ public class OutputFolderTests
                     .IsEqualTo(InodeOf(Path.Combine(dir, "fr", "Dep.resources.dll")));
                 await Assert.That(InodeOf(Path.Combine(copy.Dir, "runtimes", "linux-x64", "native", "libfoo.so")))
                     .IsEqualTo(InodeOf(Path.Combine(dir, "runtimes", "linux-x64", "native", "libfoo.so")));
+                await Assert.That(InodeOf(Path.Combine(copy.Dir, "libroot.so")))
+                    .IsEqualTo(InodeOf(Path.Combine(dir, "libroot.so")));
                 await Assert.That(InodeOf(Path.Combine(copy.Dir, "Tests.deps.json")))
                     .IsEqualTo(InodeOf(Path.Combine(dir, "Tests.deps.json")));
                 await Assert.That(InodeOf(Path.Combine(copy.Dir, "TestData", "Sample.dll")))
@@ -285,10 +289,14 @@ public class OutputFolderTests
             await Assert.That(File.ReadAllText(Path.Combine(dir, "Tests.dll"))).IsEqualTo("tests");
             await Assert.That(File.ReadAllText(Path.Combine(dir, "Tests.pdb"))).IsEqualTo("pdb");
 
-            // Missing or unreadable .deps.json falls back cleanly to copying everything.
+            // Missing, unreadable, or non-object .deps.json falls back cleanly to copying everything.
             File.Delete(Path.Combine(dir, "Tests.deps.json"));
             await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
             File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), "{not-json");
+            await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
+            File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), "[]");
+            await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
+            File.WriteAllText(Path.Combine(dir, "Tests.deps.json"), "null");
             await Assert.That(OutputFolder.LinkableFiles(dir, "Tests.dll")).IsNull();
         }
         finally
