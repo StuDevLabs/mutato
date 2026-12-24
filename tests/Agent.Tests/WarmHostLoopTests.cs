@@ -79,14 +79,17 @@ public class WarmHostLoopTests
     private static Task<string[]> Serve(FakeHost host, params string[] commands) =>
         Serve(host, new FakeTimeProvider(), commands);
 
-    private static async Task<string[]> Serve(FakeHost host, TimeProvider time, Action<int>? exit,
-        params string[] commands)
+    private static async Task<string[]> Serve(FakeHost host, TimeProvider time, StringWriter output,
+        Action<int>? exit, params string[] commands)
     {
         var input = new StringReader(string.Join(Environment.NewLine, commands));
-        var output = new StringWriter();
-        await WarmHostLoop.ServeAsync(host, input, output, time, exit: exit);
+        await WarmHostLoop.ServeAsync(host, input, TextWriter.Synchronized(output), time, exit: exit);
         return output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
     }
+
+    private static Task<string[]> Serve(FakeHost host, TimeProvider time, Action<int>? exit,
+        params string[] commands) =>
+        Serve(host, time, new StringWriter(), exit, commands);
 
     private static Task<string[]> Serve(FakeHost host, TimeProvider time, params string[] commands) =>
         Serve(host, time, exit: null, commands);
@@ -1542,6 +1545,8 @@ public class WarmHostLoopTests
     {
         // Plain hang with no failing test: emits OVS and exits 87 without RES.
         var hangExited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hangOutput = new StringWriter();
+        string[]? hangLinesAtExit = null;
         var hangHost = new FakeHost
         {
             OnRunTests = async (_, _, _, sink, _) =>
@@ -1552,19 +1557,24 @@ public class WarmHostLoopTests
             },
         };
         var hangClock = new WatchdogClock(advanceGrace: true);
-        var hangLines = await hangClock.Drive(Serve(hangHost, hangClock, code => hangExited.TrySetResult(code),
+        await hangClock.Drive(Serve(host: hangHost, time: hangClock, output: hangOutput, exit: code =>
+                {
+                    hangLinesAtExit = hangOutput.ToString()
+                        .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                    hangExited.TrySetResult(code);
+                },
                 RunCommand.Format(24, 60_000, 1_500, 0, new[] { ("Hang", 150) }),
                 "BYE"))
             .WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(await hangExited.Task).IsEqualTo(WorkerExit.Overstay);
-        await Assert.That(hangLines).Contains("OVS 24 Hang");
-        // Note: in a real worker Environment.Exit(87) terminates before RunOnce returns, so no RES follows OVS.
-        var beforeExit = hangLines.TakeWhile(l => !l.StartsWith("RES ", StringComparison.Ordinal)).ToArray();
-        await Assert.That(beforeExit).Contains("OVS 24 Hang");
+        await Assert.That(hangLinesAtExit!).Contains("OVS 24 Hang");
+        await Assert.That(hangLinesAtExit!.Where(l => l.StartsWith("RES ", StringComparison.Ordinal))).IsEmpty();
 
-        // Guard kill followed by stuck sibling: not a clean assertion kill, so OnDecidingOverstay emits no RES.
+        // Guard kill followed by stuck sibling: not a clean assertion kill, so overstay exits without RES.
         var guardExited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guardOutput = new StringWriter();
+        string[]? guardLinesAtExit = null;
         var guardHost = new FakeHost
         {
             OnRunTests = async (_, _, _, sink, _) =>
@@ -1586,15 +1596,18 @@ public class WarmHostLoopTests
             },
         };
         var guardClock = new WatchdogClock(advanceGrace: true);
-        var guardLines = await guardClock.Drive(Serve(guardHost, guardClock, code => guardExited.TrySetResult(code),
+        await guardClock.Drive(Serve(host: guardHost, time: guardClock, output: guardOutput, exit: code =>
+                {
+                    guardLinesAtExit = guardOutput.ToString()
+                        .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                    guardExited.TrySetResult(code);
+                },
                 RunCommand.Format(25, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }),
                 "BYE"))
             .WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(await guardExited.Task).IsEqualTo(WorkerExit.Overstay);
-        // The fake exit released the hung task instead of terminating the process, so only a non-exiting post-return
-        // RES could appear; no WorkerExiting RES was written by OnDecidingOverstay.
-        await Assert.That(guardLines.Select(RunResult.Parse).Where(r => r is { WorkerExiting: true })).IsEmpty();
+        await Assert.That(guardLinesAtExit!.Where(l => l.StartsWith("RES ", StringComparison.Ordinal))).IsEmpty();
     }
 
     [Test]

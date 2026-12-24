@@ -475,7 +475,7 @@ internal static class WarmHostLoop
         long prgLast = 0;
         int resWritten = 0;
 
-        void EmitRes(int passed, int failedCount, bool isCancelled, bool isGuardKill, int carried,
+        bool EmitRes(int passed, int failedCount, bool isCancelled, bool isGuardKill, int carried,
             double elapsedRunMs, double elapsedTestMs, string? firstFailedUid, string? firstFailDetail,
             string? msgHash, int skippedCount, int passedTestCount, Reach reachValue, CleanReplayOutcome? replay,
             bool workerExiting)
@@ -486,12 +486,15 @@ internal static class WarmHostLoop
                     firstFailedUid, firstFailDetail, carried, elapsedRunMs, elapsedTestMs, msgHash,
                     guardKill: isGuardKill, skipped: skippedCount, passedTests: passedTestCount,
                     reach: reachValue, cleanReplay: replay, workerExiting: workerExiting));
+                return true;
             }
+
+            return false;
         }
 
         async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled, bool Bailed, bool GuardFirst)> RunOnce(
             string[] runUids, HashSet<string> runRequested, Dictionary<string, int> runCaseBudget, int runTimeoutMs,
-            bool failFast, bool reportTicks, bool reportOverstay, Action<RunSink, bool, bool>? onOverstayExit)
+            bool failFast, bool reportTicks, bool reportOverstay, Func<RunSink, bool, bool, bool>? onOverstayExit)
         {
             // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
             // covering tests are pure waste. Cancelling the token stops the framework (where it
@@ -729,8 +732,10 @@ internal static class WarmHostLoop
 
                             if (stillRunning && !wdStop.IsCancellationRequested)
                             {
-                                onOverstayExit(sink, bailed, guardFirst);
-                                exitProcess(WorkerExit.Overstay);
+                                if (onOverstayExit(sink, bailed, guardFirst))
+                                {
+                                    exitProcess(WorkerExit.Overstay);
+                                }
                                 return;
                             }
                         }
@@ -773,8 +778,10 @@ internal static class WarmHostLoop
                                     stopped = true;
                                 }
 
-                                onOverstayExit?.Invoke(sink, bailed, guardFirst);
-                                exitProcess(WorkerExit.Overstay);
+                                if (onOverstayExit is null || onOverstayExit(sink, bailed, guardFirst))
+                                {
+                                    exitProcess(WorkerExit.Overstay);
+                                }
                             }
 
                             return;
@@ -802,18 +809,20 @@ internal static class WarmHostLoop
             return (outcome, sink, cts.IsCancellationRequested, bailed, guardFirst);
         }
 
-        void OnDecidingOverstay(RunSink sink, bool wasBailed, bool wasGuardFirst)
+        bool OnDecidingOverstay(RunSink sink, bool wasBailed, bool wasGuardFirst)
         {
             if (!wasBailed || wasGuardFirst)
             {
-                return;
+                // Claim the one-time writer without emitting RES: if normal completion already emitted a
+                // non-exiting RES, skip the exit rather than terminating a worker the orchestrator will reuse.
+                return Interlocked.Exchange(ref resWritten, 1) == 0;
             }
 
             var (passed, failedCount, testMillis, firstUid, firstDetail, skippedCount, passedTestCount) =
                 sink.Snapshot();
             if (failedCount <= 0 || firstUid is null)
             {
-                return;
+                return Interlocked.Exchange(ref resWritten, 1) == 0;
             }
 
             MutantContext.ActiveId = 0;
@@ -822,8 +831,8 @@ internal static class WarmHostLoop
             var elapsedRunMs = time.GetElapsedTime(commandStarted).TotalMilliseconds;
             var reachValue = cmd.MutantId == 0 ? Reach.Ran : ReachOf(host, sink);
             var msgHash = firstDetail is { } msg ? WorkerProtocol.MessageHash(msg) : null;
-            EmitRes(passed, failedCount, isCancelled: false, isGuardKill: false, carried, elapsedRunMs, testMillis,
-                firstUid, firstDetail, msgHash, skippedCount, passedTestCount, reachValue, replay: null,
+            return EmitRes(passed, failedCount, isCancelled: false, isGuardKill: false, carried, elapsedRunMs,
+                testMillis, firstUid, firstDetail, msgHash, skippedCount, passedTestCount, reachValue, replay: null,
                 workerExiting: true);
         }
 
@@ -886,7 +895,7 @@ internal static class WarmHostLoop
         var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(host, rsink);
         var messageHash = rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null;
 
-        void WriteRes(CleanReplayOutcome? replay, bool workerExiting = false) =>
+        bool WriteRes(CleanReplayOutcome? replay, bool workerExiting = false) =>
             EmitRes(rsink.Passed, failed, cancelled, guardKill, carriedFrom, runMs, testMs,
                 rsink.FirstFailedUid, rsink.FirstFailDetail, messageHash, rsink.CreditedSkips, rsink.PassedTests,
                 reach, replay, workerExiting);
@@ -913,7 +922,7 @@ internal static class WarmHostLoop
             var replayUids = new[] { killer };
             var replayRequested = new HashSet<string>(StringComparer.Ordinal) { killer };
 
-            void OnReplayOverstay(RunSink sink, bool wasBailed, bool wasGuardFirst) => WriteRes(
+            bool OnReplayOverstay(RunSink sink, bool wasBailed, bool wasGuardFirst) => WriteRes(
                 new CleanReplayOutcome(Passed: false, time.GetElapsedTime(replayStarted).TotalMilliseconds),
                 workerExiting: true);
 
