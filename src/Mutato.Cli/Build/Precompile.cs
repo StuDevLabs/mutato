@@ -20,6 +20,7 @@ namespace Mutato.Cli.Build;
 /// precompiling.</param>
 /// <param name="Fetched">The crossgen2 version this run downloaded, the first time one is needed.</param>
 /// <param name="Off">Why nothing was precompiled. Null when it ran.</param>
+/// <param name="SkippedTooling">Test-platform, coverage and logger assemblies left out for the suite's host.</param>
 internal sealed record PrecompileOutcome(
     int Assemblies,
     int FromCache,
@@ -28,11 +29,17 @@ internal sealed record PrecompileOutcome(
     int Failed,
     TimeSpan Elapsed,
     string? Fetched,
-    string? Off)
+    string? Off,
+    int SkippedTooling = 0)
 {
-    public static PrecompileOutcome Skipped(string why, TimeSpan elapsed, string? fetched = null) =>
-        new(0, 0, 0, 0, 0, elapsed, fetched, why);
+    public static PrecompileOutcome Skipped(string why, TimeSpan elapsed, string? fetched = null,
+        int skippedTooling = 0) =>
+        new(0, 0, 0, 0, 0, elapsed, fetched, why, skippedTooling);
 }
+
+/// <summary>What a run knows about a suite before precompiling, used to skip cold-cache compilation when the run
+/// won't start enough processes to pay it back.</summary>
+internal sealed record PrecompileWork(int Mutants, int ColdMutants, bool BaselineOnly);
 
 /// <summary>
 /// Precompiling the suite: after the build, crossgen2 compiles the assemblies in the tests' output folder to native
@@ -70,12 +77,43 @@ internal static class Precompile
     /// <summary>A cached image no run has used for this long is deleted.</summary>
     private static readonly TimeSpan CacheExpiry = TimeSpan.FromDays(30);
 
-    /// <summary>Precompiles the suite's output folder (<see cref="Run"/>) and says what it did. Off for the
-    /// run, with a note, when crossgen2 can't be had or doesn't apply; the run goes on either way. A note already in
-    /// <paramref name="offSaid"/> (another suite's) isn't said again. Returns how many assemblies it put native code
-    /// in: 0 when it was off.</summary>
-    public static int Suite(Activity? run, string tests, string? testsProject, ISet<string> offSaid,
-        TimeProvider time, CancellationToken ct)
+    /// <summary>Minimum weighted mutant work before a cold-cache run downloads crossgen2 or compiles an uncached set
+    /// of assemblies. Warm-cache hits are always installed regardless.</summary>
+    internal const int ColdPayoffFloor = 100;
+
+    /// <summary>Weight of a cold full-suite mutant relative to a warm mutant when estimating whether cold-cache
+    /// precompiling pays off: each cold mutant spawns at least one fresh process.</summary>
+    internal const int ColdMutantWeight = 20;
+
+    /// <summary>Minimum weighted mutants per uncached assembly on a cold cache, so a large dependency closure isn't
+    /// compiled for a small scoped run.</summary>
+    internal const int ColdMutantsPerAssembly = 4;
+
+    /// <summary>Whether compiling <paramref name="toCompile"/> uncached assemblies (and downloading crossgen2 when
+    /// <paramref name="needsFetch"/>) is worth doing for <paramref name="work"/>. Already-cached images are always
+    /// installed; an incremental compile on a warm cache (<paramref name="fromCache"/> &gt; 0 and at least as many
+    /// cached as uncached) runs unless the run is <c>--baseline-only</c>.</summary>
+    internal static bool ShouldCompile(PrecompileWork work, int fromCache, int toCompile, bool needsFetch)
+    {
+        if (toCompile <= 0 || work.BaselineOnly)
+        {
+            return false;
+        }
+        if (!needsFetch && fromCache > 0 && toCompile <= fromCache)
+        {
+            return true;
+        }
+        var effectiveWork = work.Mutants + work.ColdMutants * ColdMutantWeight;
+        var threshold = Math.Max(ColdPayoffFloor, toCompile * ColdMutantsPerAssembly);
+        return effectiveWork >= threshold;
+    }
+
+    /// <summary>Precompiles the suite's output folder (<see cref="Run"/>) before coverage starts so the unmutated
+    /// baseline always validates the exact images used to score mutants. Already-cached images are installed right away;
+    /// uncached assemblies are gated on <paramref name="work"/> so small cold-cache runs skip compiling and downloading
+    /// crossgen2. Returns how many assemblies now carry newly installed native code: 0 when off.</summary>
+    public static int Suite(Activity? run, string tests, string? testsProject, string? host, PrecompileWork work,
+        ISet<string> offSaid, TimeProvider time, CancellationToken ct)
     {
         var phase = RunTrace.Phase(run, "precompile");
         // The one-time crossgen2 download restores from inside the test project, so it reads the repo's NuGet.config.
@@ -85,31 +123,47 @@ internal static class Precompile
         PrecompileOutcome outcome;
         try
         {
-            outcome = Precompile.Run(tests, fetchDir, HistoryStore.CacheRoot(), time, ct);
+            outcome = Run(tests, fetchDir, HistoryStore.CacheRoot(), time, ct, host, work);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
             outcome = PrecompileOutcome.Skipped(ex.Message, TimeSpan.Zero);
         }
+
         phase?.SetTag("assemblies", outcome.Assemblies);
         phase?.SetTag("cached", outcome.FromCache);
         phase?.SetTag("compiled", outcome.Compiled);
         phase?.SetTag("failed", outcome.Failed);
         phase?.SetTag("debug", outcome.Debug);
+        phase?.SetTag("skipped_tooling", outcome.SkippedTooling);
         phase?.SetTag("fetched", outcome.Fetched);
         phase?.SetTag("off", outcome.Off);
         phase?.Stop();
 
+        ReportSetup(outcome, offSaid);
+        return outcome.Off is null ? outcome.FromCache + outcome.Compiled : 0;
+    }
+
+    private static string ColdSkipReason(PrecompileWork work, int toCompile) =>
+        work.BaselineOnly
+            ? "cold cache under --baseline-only"
+            : $"cold cache ({work.Mutants} mutants; skipping {toCompile} uncached assemblies)";
+
+    internal static string FormatPlain(PrecompileOutcome outcome)
+    {
         var fetched = outcome.Fetched is { } version ? $"downloaded crossgen2 {version} (once); " : "";
         if (outcome.Off is { } why)
         {
-            var off = $"  precompile: off this run — {fetched}{why}";
-            if (offSaid.Add(off))
-            {
-                SetupLog.Line(off);
-            }
-            return 0;
+            return $"  precompile: off this run — {fetched}{why}";
         }
+        var jit = FormatJitTail(outcome);
+        var seconds = $"{outcome.Elapsed.TotalSeconds:F1}s";
+        return $"  precompile: {fetched}{outcome.Assemblies} assemblies native ({outcome.FromCache} from cache, "
+            + $"{outcome.Compiled} compiled{jit}) in {seconds}";
+    }
+
+    private static string FormatJitTail(PrecompileOutcome outcome)
+    {
         var left = new List<string>();
         if (outcome.Debug > 0)
         {
@@ -119,14 +173,26 @@ internal static class Precompile
         {
             left.Add($"{outcome.Failed} failed");
         }
-        var jit = left.Count > 0 ? $", {string.Join(" + ", left)} left to the JIT" : "";
+        return left.Count > 0 ? $", {string.Join(" + ", left)} left to the JIT" : "";
+    }
+
+    private static void ReportSetup(PrecompileOutcome outcome, ISet<string> offSaid)
+    {
+        if (outcome.Off is not null)
+        {
+            var off = FormatPlain(outcome);
+            if (offSaid.Add(off))
+            {
+                SetupLog.Line(off);
+            }
+            return;
+        }
+        var jit = FormatJitTail(outcome);
         var seconds = $"{outcome.Elapsed.TotalSeconds:F1}s";
         SetupLog.Fact(SetupFact.Precompile,
-            $"  precompile: {fetched}{outcome.Assemblies} assemblies native ({outcome.FromCache} from cache, "
-            + $"{outcome.Compiled} compiled{jit}) in {seconds}",
+            FormatPlain(outcome),
             $"{outcome.Assemblies} assemblies native "
             + RunCards.Dim($"· {outcome.FromCache} cached · {outcome.Compiled} compiled{jit} · {seconds}"));
-        return outcome.FromCache + outcome.Compiled;
     }
 
     /// <summary>For a red baseline in a suite that ran on <paramref name="precompiled"/> assemblies of precompiled
@@ -136,96 +202,53 @@ internal static class Precompile
             + "code, which doesn't always behave as the JIT's does (it can keep a box or an allocation the JIT folds "
             + "away): if `dotnet test` passes, try --no-precompile.";
 
-    /// <summary>Precompiles the suite's output folder in place. <paramref name="fetchDir"/> is where the one-time
-    /// crossgen2 download is restored from: inside the test project, so the restore reads the repo's NuGet
-    /// configuration. <paramref name="cacheRoot"/> is mutato's cache (<see cref="HistoryStore.CacheRoot"/>), which
-    /// keeps the images and where crossgen2 was found.</summary>
+    /// <summary>Precompiles the suite's output folder in place before the baseline runs. <paramref name="fetchDir"/> is
+    /// where the one-time crossgen2 download is restored from: inside the test project, so the restore reads the repo's
+    /// NuGet configuration. <paramref name="cacheRoot"/> is mutato's cache (<see cref="HistoryStore.CacheRoot"/>),
+    /// which keeps the images and where crossgen2 was found.</summary>
     public static PrecompileOutcome Run(string testDll, string fetchDir, string cacheRoot, TimeProvider time,
-        CancellationToken ct = default)
+        CancellationToken ct = default, string? host = null, PrecompileWork? work = null)
     {
         var began = time.GetTimestamp();
-        var testDir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
-        if (Frameworks(Path.ChangeExtension(testDll, ".runtimeconfig.json")) is not { Count: > 0 } wanted)
+        var env = ResolveEnvironment(testDll);
+        if (env.Error is not null)
         {
-            return PrecompileOutcome.Skipped(
-                "the tests have no runtimeconfig.json (not a .NET Core build)",
-                time.GetElapsedTime(began));
-        }
-        if (BuildTooling.CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists) is not [var root, ..])
-        {
-            return PrecompileOutcome.Skipped("no dotnet installation found", time.GetElapsedTime(began));
-        }
-        var frameworkDirs = new List<string>();
-        string? coreVersion = null;
-        foreach (var (name, major) in wanted)
-        {
-            if (NewestInstalled(Path.Combine(root, "shared", name), major) is not { } dir)
-            {
-                return PrecompileOutcome.Skipped(
-                    $"{name} {major}.x isn't installed under {root}",
-                    time.GetElapsedTime(began));
-            }
-            frameworkDirs.Add(dir);
-            if (name == CoreFramework)
-            {
-                coreVersion = Path.GetFileName(dir);
-            }
-        }
-        if (coreVersion is null)
-        {
-            return PrecompileOutcome.Skipped(
-                "the tests don't run on Microsoft.NETCore.App",
-                time.GetElapsedTime(began));
-        }
-        // The images are for the runtime the suite's processes load, which is not always this process's or the
-        // machine's: an x64 runtime under emulation on Arm64 can't load Arm64 code.
-        var coreLib = Path.Combine(frameworkDirs[wanted.FindIndex(w => w.Name == CoreFramework)],
-            "System.Private.CoreLib.dll");
-        if (RuntimeArchitecture(coreLib) is not { } runtimeArch)
-        {
-            return PrecompileOutcome.Skipped(
-                $"can't tell which architecture {coreLib} is for",
-                time.GetElapsedTime(began));
-        }
-        if (Crossgen2Rid(runtimeArch, RuntimeInformation.RuntimeIdentifier) is not { } rid)
-        {
-            return PrecompileOutcome.Skipped(
-                $"no crossgen2 for {runtimeArch.ToString().ToLowerInvariant()} on {RuntimeInformation.RuntimeIdentifier}",
-                time.GetElapsedTime(began));
+            return PrecompileOutcome.Skipped(env.Error, time.GetElapsedTime(began));
         }
 
-        var host = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
-        var tool = Crossgen2Pack.Resolve(rid, coreVersion, host, fetchDir, Path.Combine(cacheRoot, "precompile"), time,
-            ct);
+        var scan = ScanFolder(testDll, host);
+        var state = Path.Combine(cacheRoot, "precompile");
+        var localTool = Crossgen2Pack.FindLocal(env.Rid!, env.CoreVersion!, state);
+        if (localTool is null)
+        {
+            if (scan.Optimized.Count == 0)
+            {
+                return new PrecompileOutcome(scan.Native, 0, 0, scan.Debug, 0, time.GetElapsedTime(began), null, null,
+                    scan.SkippedTooling);
+            }
+            if (work is not null && !ShouldCompile(work, fromCache: 0, scan.Optimized.Count, needsFetch: true))
+            {
+                return PrecompileOutcome.Skipped(ColdSkipReason(work, scan.Optimized.Count), time.GetElapsedTime(began),
+                    skippedTooling: scan.SkippedTooling);
+            }
+        }
+
+        var tool = localTool ?? Crossgen2Pack.Resolve(env.Rid!, env.CoreVersion!, env.DotnetHost!, fetchDir, state,
+            time, ct);
         if (tool.Path is not { } crossgen)
         {
             return PrecompileOutcome.Skipped(
                 tool.Error ?? "crossgen2 not found",
                 time.GetElapsedTime(began),
-                tool.Fetched);
+                tool.Fetched,
+                scan.SkippedTooling);
         }
 
-        var cache = Path.Combine(cacheRoot, "precompile", "images", $"{tool.Version}-{rid}");
-        Directory.CreateDirectory(cache);
-        var (os, arch) = TargetOf(rid);
-        var settings = new CompileSettings(crossgen, os, arch,
-            [Path.Combine(testDir, "*.dll"), .. frameworkDirs.Select(d => Path.Combine(d, "*.dll"))]);
-
-        int native = 0, fromCache = 0, compiled = 0, debug = 0, failed = 0;
+        var cache = Path.Combine(cacheRoot, "precompile", "images", $"{tool.Version}-{env.Rid}");
+        int fromCache = 0, compiled = 0, failed = 0;
         var toCompile = new List<(string Dll, string CachedAs)>();
-        foreach (var dll in Directory.GetFiles(testDir, "*.dll"))
+        foreach (var dll in OrderLargestFirst(scan.Optimized))
         {
-            switch (Inspect(dll))
-            {
-                case AssemblyCode.Native:
-                    native++;
-                    continue;
-                case AssemblyCode.Debug:
-                    debug++;
-                    continue;
-                case AssemblyCode.None:
-                    continue;
-            }
             var image = Path.Combine(cache, CacheName(dll));
             if (!File.Exists(image))
             {
@@ -245,13 +268,40 @@ internal static class Precompile
             }
         }
 
-        var parallel = Math.Clamp(Environment.ProcessorCount / 2, 1, 8);
+        if (toCompile.Count == 0 || (work is not null
+            && !ShouldCompile(work, fromCache, toCompile.Count, needsFetch: false)))
+        {
+            if (fromCache > 0)
+            {
+                Prune(Path.Combine(cacheRoot, "precompile", "images"), time);
+                return new PrecompileOutcome(scan.Native + fromCache, fromCache, 0, scan.Debug, failed,
+                    time.GetElapsedTime(began), tool.Fetched, null, scan.SkippedTooling);
+            }
+            if (toCompile.Count > 0 && work is not null)
+            {
+                return PrecompileOutcome.Skipped(ColdSkipReason(work, toCompile.Count), time.GetElapsedTime(began),
+                    tool.Fetched, scan.SkippedTooling);
+            }
+            return new PrecompileOutcome(scan.Native, 0, 0, scan.Debug, failed, time.GetElapsedTime(began),
+                tool.Fetched, null, scan.SkippedTooling);
+        }
+
+        Directory.CreateDirectory(cache);
+        var (os, arch) = TargetOf(env.Rid!);
+        var cgParallel = toCompile.Count == 1 ? Math.Clamp(Environment.ProcessorCount, 1, 2) : 1;
+        var settings = new CompileSettings(crossgen, os, arch,
+            [Path.Combine(env.TestDir!, "*.dll"), .. env.FrameworkDirs!.Select(d => Path.Combine(d, "*.dll"))],
+            cgParallel);
+
+        var parallel = Math.Clamp(Environment.ProcessorCount, 1, 8);
         Parallel.ForEach(toCompile, new ParallelOptions { MaxDegreeOfParallelism = parallel, CancellationToken = ct },
             job =>
             {
-                var output = Path.Combine(testDir, "." + Path.GetFileName(job.Dll) + ".precompiled");
+                var output = TempCacheOutput(job.CachedAs);
                 var result = Compile(settings, job.Dll, output, time, ct);
-                if (result == CompileResult.Compiled && Try(() => Keep(job.Dll, job.CachedAs, output)))
+                if (result == CompileResult.Compiled
+                    && Try(() => StoreInCache(job.Dll, job.CachedAs, output))
+                    && Try(() => Install(job.CachedAs, job.Dll)))
                 {
                     Interlocked.Increment(ref compiled);
                     return;
@@ -267,14 +317,327 @@ internal static class Precompile
             });
 
         Prune(Path.Combine(cacheRoot, "precompile", "images"), time);
-        return new PrecompileOutcome(native + fromCache + compiled, fromCache, compiled, debug, failed, time.GetElapsedTime(
-            began),
-            tool.Fetched, null);
+        return new PrecompileOutcome(scan.Native + fromCache + compiled, fromCache, compiled, scan.Debug, failed,
+            time.GetElapsedTime(began), tool.Fetched, null, scan.SkippedTooling);
     }
+
+    private sealed record ResolvedEnvironment(
+        string? TestDir,
+        string? DotnetHost,
+        string? Rid,
+        string? CoreVersion,
+        IReadOnlyList<string>? FrameworkDirs,
+        string? Error);
+
+    private static ResolvedEnvironment ResolveEnvironment(string testDll)
+    {
+        var testDir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
+        if (Frameworks(Path.ChangeExtension(testDll, ".runtimeconfig.json")) is not { Count: > 0 } wanted)
+        {
+            return new ResolvedEnvironment(null, null, null, null, null,
+                "the tests have no runtimeconfig.json (not a .NET Core build)");
+        }
+        if (BuildTooling.CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists) is not [var root, ..])
+        {
+            return new ResolvedEnvironment(null, null, null, null, null, "no dotnet installation found");
+        }
+        var frameworkDirs = new List<string>();
+        string? coreVersion = null;
+        foreach (var (name, major) in wanted)
+        {
+            if (NewestInstalled(Path.Combine(root, "shared", name), major) is not { } dir)
+            {
+                return new ResolvedEnvironment(null, null, null, null, null,
+                    $"{name} {major}.x isn't installed under {root}");
+            }
+            frameworkDirs.Add(dir);
+            if (name == CoreFramework)
+            {
+                coreVersion = Path.GetFileName(dir);
+            }
+        }
+        if (coreVersion is null)
+        {
+            return new ResolvedEnvironment(null, null, null, null, null,
+                "the tests don't run on Microsoft.NETCore.App");
+        }
+        // The images are for the runtime the suite's processes load, which is not always this process's or the
+        // machine's: an x64 runtime under emulation on Arm64 can't load Arm64 code.
+        var coreLib = Path.Combine(frameworkDirs[wanted.FindIndex(w => w.Name == CoreFramework)],
+            "System.Private.CoreLib.dll");
+        if (RuntimeArchitecture(coreLib) is not { } runtimeArch)
+        {
+            return new ResolvedEnvironment(null, null, null, null, null,
+                $"can't tell which architecture {coreLib} is for");
+        }
+        if (Crossgen2Rid(runtimeArch, RuntimeInformation.RuntimeIdentifier) is not { } rid)
+        {
+            return new ResolvedEnvironment(null, null, null, null, null,
+                $"no crossgen2 for {runtimeArch.ToString().ToLowerInvariant()} on {RuntimeInformation.RuntimeIdentifier}");
+        }
+        var host = Path.Combine(root, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        return new ResolvedEnvironment(testDir, host, rid, coreVersion, frameworkDirs, null);
+    }
+
+    internal sealed record ScannedAssembly(string Path, string Name, AssemblyCode Code,
+        IReadOnlyList<string> References);
+
+    internal sealed record FolderScan(List<string> Optimized, int Native, int Debug, int SkippedTooling);
+
+    internal static FolderScan ScanFolder(string testDll, string? host)
+    {
+        var testDir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
+        var scanned = Directory.GetFiles(testDir, "*.dll")
+            .Select(dll =>
+            {
+                var (code, refs) = InspectWithReferences(dll);
+                return new ScannedAssembly(dll, Path.GetFileNameWithoutExtension(dll), code, refs);
+            })
+            .ToList();
+
+        var excluded = host is null ? null : ToolingOnlyAssemblies(testDll, host, scanned);
+        var optimized = new List<string>();
+        int native = 0, debug = 0, skippedTooling = 0;
+        foreach (var item in scanned)
+        {
+            if (excluded is not null && excluded.Contains(item.Name))
+            {
+                if (item.Code == AssemblyCode.Optimized)
+                {
+                    skippedTooling++;
+                }
+                continue;
+            }
+            switch (item.Code)
+            {
+                case AssemblyCode.Native:
+                    native++;
+                    break;
+                case AssemblyCode.Debug:
+                    debug++;
+                    break;
+                case AssemblyCode.Optimized:
+                    optimized.Add(item.Path);
+                    break;
+            }
+        }
+        return new FolderScan(optimized, native, debug, skippedTooling);
+    }
+
+    /// <summary>Assemblies in <paramref name="scanned"/> that belong solely to test-platform, code-coverage,
+    /// telemetry or reporter tooling unused by <paramref name="host"/>. Anything reachable from the tests or the
+    /// active host without crossing a tooling boundary is kept, and anything unrelated to tooling (such as a
+    /// dynamically loaded plugin) is kept too.</summary>
+    internal static HashSet<string> ToolingOnlyAssemblies(string testDll, string host,
+        IReadOnlyList<ScannedAssembly> scanned)
+    {
+        var info = TestHostRegistry.Info(host);
+        var usesMtp = info.UsesMtpPlatform;
+        var usesVsTest = info.RequiresVsTestAdapters;
+        var isMstest = string.Equals(host, "mstest", StringComparison.Ordinal);
+
+        var byName = new Dictionary<string, ScannedAssembly>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in scanned)
+        {
+            byName[s.Name] = s;
+        }
+
+        var boundaries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in scanned)
+        {
+            if (IsToolingBoundary(s.Name, usesMtp, usesVsTest, isMstest))
+            {
+                boundaries.Add(s.Name);
+            }
+        }
+        if (boundaries.Count == 0)
+        {
+            return [];
+        }
+
+        // Reachable from the test assembly and the active host without crossing into a tooling boundary.
+        var reachable = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var queue = new Queue<string>();
+        foreach (var seed in HostSeeds(testDll, host, scanned))
+        {
+            if (byName.ContainsKey(seed) && !boundaries.Contains(seed))
+            {
+                queue.Enqueue(seed);
+            }
+        }
+        while (queue.TryDequeue(out var current))
+        {
+            if (!reachable.Add(current))
+            {
+                continue;
+            }
+            foreach (var r in byName[current].References)
+            {
+                if (byName.ContainsKey(r) && !boundaries.Contains(r))
+                {
+                    queue.Enqueue(r);
+                }
+            }
+        }
+
+        // Everything reachable from a tooling boundary (e.g. Mono.Cecil pulled in by Microsoft.CodeCoverage).
+        var tooling = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var b in boundaries)
+        {
+            queue.Enqueue(b);
+        }
+        while (queue.TryDequeue(out var current))
+        {
+            if (!tooling.Add(current))
+            {
+                continue;
+            }
+            foreach (var r in byName[current].References)
+            {
+                if (byName.ContainsKey(r))
+                {
+                    queue.Enqueue(r);
+                }
+            }
+        }
+
+        // Sub-package companions that extend a tooling assembly they reference (e.g. Mono.Cecil.Mdb -> Mono.Cecil)
+        // without being reachable from the tests or host. Requiring the referenced tooling assembly's name as a prefix
+        // keeps dynamically loaded user assemblies (e.g. UserPlugin -> Mono.Cecil) eligible for precompilation.
+        bool grew;
+        do
+        {
+            grew = false;
+            foreach (var s in scanned)
+            {
+                if (tooling.Contains(s.Name) || reachable.Contains(s.Name))
+                {
+                    continue;
+                }
+                if (IsToolingCompanion(s, tooling))
+                {
+                    tooling.Add(s.Name);
+                    grew = true;
+                }
+            }
+        } while (grew);
+
+        tooling.ExceptWith(reachable);
+        return tooling;
+    }
+
+    internal static bool IsToolingCompanion(ScannedAssembly assembly, IReadOnlySet<string> tooling) =>
+        assembly.References.Any(r => tooling.Contains(r)
+            && assembly.Name.StartsWith(r + ".", StringComparison.OrdinalIgnoreCase));
+
+    private static IEnumerable<string> HostSeeds(string testDll, string host, IReadOnlyList<ScannedAssembly> scanned)
+    {
+        yield return Path.GetFileNameWithoutExtension(testDll);
+        switch (host)
+        {
+            case "xunit":
+                yield return "xunit.v3.core";
+                yield return "xunit.v3.runner.common";
+                break;
+            case "nunit":
+                yield return "nunit.framework";
+                break;
+            case "tunit":
+                yield return "TUnit.Engine";
+                yield return "TUnit.Core";
+                yield return "Microsoft.Testing.Platform";
+                break;
+            case "mtp":
+                yield return "Microsoft.Testing.Platform";
+                yield return "xunit.v3.mtp-v2";
+                yield return "xunit.v3.mtp-v1";
+                break;
+            case "mstest":
+                yield return "Microsoft.Testing.Platform";
+                yield return "MSTest.TestAdapter";
+                yield return "Microsoft.VisualStudio.TestPlatform.MSTest.TestAdapter";
+                yield return "MSTestAdapter.PlatformServices";
+                break;
+            case "vstest":
+                foreach (var s in scanned)
+                {
+                    if (s.Name.EndsWith("TestAdapter", StringComparison.OrdinalIgnoreCase))
+                    {
+                        yield return s.Name;
+                    }
+                }
+                break;
+        }
+    }
+
+    internal static bool IsToolingBoundary(string name, bool usesMtp, bool usesVsTest, bool isMstest)
+    {
+        if (name.Equals("Microsoft.CodeCoverage", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Microsoft.CodeCoverage.", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("Microsoft.VisualStudio.CodeCoverage.", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.Testing.Extensions.CodeCoverage", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.Testing.Extensions.Telemetry", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.Testing.Extensions.MSBuild", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.Testing.Extensions.CrashDump", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.Testing.Extensions.HangDump", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.Testing.Extensions.HotReload", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.Testing.Extensions.TrxReport", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.ApplicationInsights", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("Microsoft.DiaSymReader", StringComparison.OrdinalIgnoreCase)
+            || name.EndsWith("TestLogger", StringComparison.OrdinalIgnoreCase)
+            || name.StartsWith("coverlet.", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (!usesMtp
+            && (name.Equals("Microsoft.Testing.Platform", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Microsoft.Testing.Platform.", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Microsoft.Testing.Extensions.", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("xunit.v3.mtp-", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("xunit.v3.runner.inproc.console", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("xunit.v3.runner.utility.", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        if (!usesVsTest && !isMstest
+            && (name.EndsWith("TestAdapter", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Microsoft.TestPlatform.", StringComparison.OrdinalIgnoreCase)
+                || name.StartsWith("Microsoft.VisualStudio.TestPlatform.", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static List<string> OrderLargestFirst(IEnumerable<string> dlls) =>
+        [.. dlls.OrderByDescending(FileLength)];
+
+    private static long FileLength(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Length;
+        }
+        catch (IOException)
+        {
+            return 0;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return 0;
+        }
+    }
+
+    private static string TempCacheOutput(string cachedAs) =>
+        $"{cachedAs}.{Environment.ProcessId}.{Environment.CurrentManagedThreadId}.tmp";
 
     private const string CoreFramework = "Microsoft.NETCore.App";
 
-    internal sealed record CompileSettings(string Crossgen2, string TargetOs, string TargetArch, string[] References);
+    internal sealed record CompileSettings(string Crossgen2, string TargetOs, string TargetArch, string[] References,
+        int Parallelism = 1);
 
     /// <summary>What one crossgen2 process did with an assembly.</summary>
     internal enum CompileResult
@@ -342,19 +705,16 @@ internal static class Precompile
         }
     }
 
-    /// <summary>Keeps a freshly compiled image: in the cache under the content key <paramref name="cachedAs"/>, then
-    /// in <paramref name="dll"/>'s place. Neither when the file no longer has the content the key was taken from: a
-    /// build that rewrote it meanwhile had crossgen2 compile other IL than the key names.</summary>
-    private static bool Keep(string dll, string cachedAs, string image)
+    /// <summary>Moves a freshly compiled image into the cache under the content key <paramref name="cachedAs"/>.
+    /// Returns false when <paramref name="dll"/> no longer has the content the key was taken from: a build that
+    /// rewrote it meanwhile had crossgen2 compile other IL than the key names.</summary>
+    private static bool StoreInCache(string dll, string cachedAs, string image)
     {
         if (Path.GetFileName(cachedAs) != CacheName(dll))
         {
             return false;
         }
-        var staged = cachedAs + "." + Environment.ProcessId + ".tmp";
-        File.Copy(image, staged, overwrite: true);
-        File.Move(staged, cachedAs, overwrite: true);
-        Replace(dll, image);
+        File.Move(image, cachedAs, overwrite: true);
         return true;
     }
 
@@ -373,7 +733,7 @@ internal static class Precompile
         yield return "--targetarch:" + s.TargetArch;
         yield return "-O";
         yield return "--resilient";
-        yield return "--parallelism:2";
+        yield return "--parallelism:" + Math.Max(1, s.Parallelism);
     }
 
     private static void Install(string image, string dll)
@@ -505,7 +865,11 @@ internal static class Precompile
     }
 
     /// <summary>What <paramref name="path"/> holds, read from its headers and its <c>DebuggableAttribute</c>.</summary>
-    internal static AssemblyCode Inspect(string path)
+    internal static AssemblyCode Inspect(string path) => InspectWithReferences(path).Code;
+
+    /// <summary>Reads <paramref name="path"/>'s <see cref="AssemblyCode"/> and its static assembly references in a
+    /// single PE pass.</summary>
+    private static (AssemblyCode Code, IReadOnlyList<string> References) InspectWithReferences(string path)
     {
         try
         {
@@ -513,21 +877,26 @@ internal static class Precompile
             using var pe = new PEReader(fs);
             if (!pe.HasMetadata || pe.PEHeaders.CorHeader is not { } cor)
             {
-                return AssemblyCode.None;
-            }
-            // Before the IL-only test: a ReadyToRun image no longer says it is IL only.
-            if (cor.ManagedNativeHeaderDirectory.Size != 0)
-            {
-                return AssemblyCode.Native;
-            }
-            if ((cor.Flags & CorFlags.ILOnly) == 0)
-            {
-                return AssemblyCode.None;
+                return (AssemblyCode.None, []);
             }
             var md = pe.GetMetadataReader();
             if (!md.IsAssembly || !md.GetAssemblyDefinition().Culture.IsNil)
             {
-                return AssemblyCode.None;
+                return (AssemblyCode.None, []);
+            }
+            var references = new List<string>(md.AssemblyReferences.Count);
+            foreach (var h in md.AssemblyReferences)
+            {
+                references.Add(md.GetString(md.GetAssemblyReference(h).Name));
+            }
+            // Before the IL-only test: a ReadyToRun image no longer says it is IL only.
+            if (cor.ManagedNativeHeaderDirectory.Size != 0)
+            {
+                return (AssemblyCode.Native, references);
+            }
+            if ((cor.Flags & CorFlags.ILOnly) == 0)
+            {
+                return (AssemblyCode.None, references);
             }
             var optimize = true;
             foreach (var h in md.GetAssemblyDefinition().GetCustomAttributes())
@@ -536,18 +905,18 @@ internal static class Precompile
                 switch (AttributeName(md, attribute))
                 {
                     case "System.Runtime.CompilerServices.ReferenceAssemblyAttribute":
-                        return AssemblyCode.None;
+                        return (AssemblyCode.None, references);
                     case "System.Diagnostics.DebuggableAttribute":
                         optimize = !DisablesOptimizations(md.GetBlobBytes(attribute.Value));
                         break;
                 }
             }
-            return optimize ? AssemblyCode.Optimized : AssemblyCode.Debug;
+            return (optimize ? AssemblyCode.Optimized : AssemblyCode.Debug, references);
         }
         catch (Exception ex) when (ex is BadImageFormatException or IOException or InvalidOperationException
             or UnauthorizedAccessException)
         {
-            return AssemblyCode.None;
+            return (AssemblyCode.None, []);
         }
     }
 
@@ -735,13 +1104,11 @@ internal static class Precompile
     {
         internal sealed record Found(string? Path, string? Version, string? Fetched, string? Error);
 
-        /// <summary>crossgen2 for <paramref name="rid"/> and the runtime's major version. <paramref name="state"/>
-        /// remembers where it was found, and a failed download for a day.</summary>
-        public static Found Resolve(string rid, string runtimeVersion, string dotnetHost, string fetchDir,
-            string state, TimeProvider time, CancellationToken ct)
+        /// <summary>A crossgen2 already on disk (remembered in <paramref name="state"/> or in the NuGet packages
+        /// folder), without downloading anything. Null when a restore would be needed.</summary>
+        public static Found? FindLocal(string rid, string runtimeVersion, string state)
         {
             var major = Version.Parse(runtimeVersion).Major;
-            Directory.CreateDirectory(state);
             var memo = Path.Combine(state, $"crossgen2-{rid}-{major}.path");
             if (File.Exists(memo) && File.ReadAllText(memo).Trim() is { Length: > 0 } remembered
                 && File.Exists(remembered))
@@ -750,9 +1117,26 @@ internal static class Precompile
             }
             if (InPackagesFolder(DefaultPackagesFolder(), rid, major) is { } cached)
             {
+                Directory.CreateDirectory(state);
                 File.WriteAllText(memo, cached);
                 return new Found(cached, VersionOf(cached), null, null);
             }
+            return null;
+        }
+
+        /// <summary>crossgen2 for <paramref name="rid"/> and the runtime's major version. <paramref name="state"/>
+        /// remembers where it was found, and a failed download for a day.</summary>
+        public static Found Resolve(string rid, string runtimeVersion, string dotnetHost, string fetchDir,
+            string state, TimeProvider time, CancellationToken ct)
+        {
+            if (FindLocal(rid, runtimeVersion, state) is { } local)
+            {
+                return local;
+            }
+
+            Directory.CreateDirectory(state);
+            var major = Version.Parse(runtimeVersion).Major;
+            var memo = Path.Combine(state, $"crossgen2-{rid}-{major}.path");
 
             // Per restore: another project's NuGet configuration may have a source this one's lacks.
             var context = Convert.ToHexStringLower(
