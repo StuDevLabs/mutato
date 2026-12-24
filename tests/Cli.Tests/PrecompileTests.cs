@@ -339,8 +339,9 @@ public class PrecompileTests
             Asm("Microsoft.Testing.Extensions.Telemetry", "Microsoft.ApplicationInsights"),
             Asm("Microsoft.ApplicationInsights"),
             Asm("GitHubActionsTestLogger"),
-            // Unreferenced dynamically-loaded plugin stays kept.
+            // Dynamically-loaded plugins stay kept even when they reference an assembly pulled in by tooling.
             Asm("UserPlugin"),
+            Asm("CecilUserPlugin", "Mono.Cecil"),
         };
 
         var excludedXunit = Precompile.ToolingOnlyAssemblies("/bin/Suite.Tests.dll", "xunit", scanned);
@@ -359,6 +360,7 @@ public class PrecompileTests
         await Assert.That(excludedXunit).DoesNotContain("xunit.v3.core");
         await Assert.That(excludedXunit).DoesNotContain("xunit.v3.runner.common");
         await Assert.That(excludedXunit).DoesNotContain("UserPlugin");
+        await Assert.That(excludedXunit).DoesNotContain("CecilUserPlugin");
 
         // Under MTP host, MTP and its adapter stay in, while code coverage and loggers still drop out.
         var excludedMtp = Precompile.ToolingOnlyAssemblies("/bin/Suite.Tests.dll", "mtp", scanned);
@@ -423,67 +425,37 @@ public class PrecompileTests
     }
 
     [Test]
-    public async Task Background_compile_leaves_the_output_folder_untouched_until_install()
+    public async Task Scan_folder_keeps_a_dynamically_loaded_plugin_referencing_a_tooling_dependency_and_excludes_tooling_companions()
     {
         var dir = TempDir();
         try
         {
-            var cacheRoot = Path.Combine(dir, "cache");
-            var output = Path.Combine(dir, "bin");
-            Directory.CreateDirectory(output);
-            var pkg = Emit(output, "Pkg", Lib, OptimizationLevel.Release);
-            var suite = Emit(output, "Suite.Tests",
-                "namespace Suite; public class OpsTests { public int Go() => Lib.Ops.Add(1, 2); }",
-                OptimizationLevel.Release,
-                references: [MetadataReference.CreateFromFile(pkg)]);
-            var major = Environment.Version.Major;
-            await File.WriteAllTextAsync(Path.Combine(output, "Suite.Tests.runtimeconfig.json"),
-                $$"""{ "runtimeOptions": { "tfm": "net{{major}}.0", "framework": { "name": "Microsoft.NETCore.App", "version": "{{major}}.0.0" } } }""");
+            var cecil = Emit(dir, "Mono.Cecil",
+                "namespace Mono.Cecil; public static class Reader { public static int Read() => 1; }",
+                OptimizationLevel.Release);
+            var cecilRef = MetadataReference.CreateFromFile(cecil);
+            Emit(dir, "Mono.Cecil.Mdb",
+                "namespace Mono.Cecil.Mdb; public static class Mdb { public static int Load() => Mono.Cecil.Reader.Read(); }",
+                OptimizationLevel.Release, references: [cecilRef]);
+            var covCore = Emit(dir, "Microsoft.CodeCoverage.Core",
+                "namespace Microsoft.CodeCoverage.Core; public static class Cov { public static int Run() => Mono.Cecil.Reader.Read(); }",
+                OptimizationLevel.Release, references: [cecilRef]);
+            var plugin = Emit(dir, "UserPlugin",
+                "namespace UserPlugin; public static class Plugin { public static int Go() => Mono.Cecil.Reader.Read(); }",
+                OptimizationLevel.Release, references: [cecilRef]);
+            var suite = Emit(dir, "Suite.Tests",
+                "namespace Suite; public class Tests { public int Call() => Microsoft.CodeCoverage.Core.Cov.Run(); }",
+                OptimizationLevel.Release, references: [MetadataReference.CreateFromFile(covCore)]);
 
-            var local = Precompile.Crossgen2Pack.FindLocal(
-                Precompile.Crossgen2Rid(RuntimeInformation.ProcessArchitecture, RuntimeInformation.RuntimeIdentifier)!,
-                $"{major}.0.0", Path.Combine(cacheRoot, "precompile"));
-            if (local is null)
-            {
-                Skip.Test("crossgen2 isn't in the local NuGet packages folder");
-            }
-
-            var pending = new PrecompilePending
-            {
-                TestDir = output,
-                FetchDir = Path.Combine(dir, "fetch"),
-                CacheRoot = cacheRoot,
-                DotnetHost = "dotnet",
-                Rid = Precompile.Crossgen2Rid(
-                    RuntimeInformation.ProcessArchitecture,
-                    RuntimeInformation.RuntimeIdentifier)!,
-                CoreVersion = Path.GetFileName(Path.GetDirectoryName(typeof(object).Assembly.Location)!)!,
-                FrameworkDirs = [Path.GetDirectoryName(typeof(object).Assembly.Location)!],
-                LocalTool = local,
-                OptimizedDlls = [suite, pkg],
-                Native = 0,
-                FromCache = 0,
-                Debug = 0,
-                Failed = 0,
-                SkippedTooling = 0,
-            };
-
-            var bg = Precompile.CompilePendingToCache(pending, TimeProvider.System, CancellationToken.None);
-            await Assert.That(bg.Off).IsNull();
-            await Assert.That(bg.Failed).IsEqualTo(0);
-            await Assert.That(bg.ReadyToInstall.Count).IsEqualTo(2);
-            // Output folder must still hold untouched IL until the coverage pass finishes and installs.
-            await Assert.That(Precompile.Inspect(suite)).IsEqualTo(Precompile.AssemblyCode.Optimized);
-            await Assert.That(Precompile.Inspect(pkg)).IsEqualTo(Precompile.AssemblyCode.Optimized);
-
-            // Installing moves the cached images into place with the backdated timestamp.
-            foreach (var (dll, cachedAs, _) in bg.ReadyToInstall)
-            {
-                await Assert.That(Precompile.TryInstall(cachedAs, dll, TimeProvider.System)).IsTrue();
-            }
-            await Assert.That(Precompile.Inspect(suite)).IsEqualTo(Precompile.AssemblyCode.Native);
-            await Assert.That(Precompile.Inspect(pkg)).IsEqualTo(Precompile.AssemblyCode.Native);
-            await Assert.That(File.GetLastWriteTimeUtc(suite)).IsEqualTo(Precompile.ReplacedStamp);
+            var scan = Precompile.ScanFolder(suite, host: "xunit");
+            var kept = scan.Optimized.Select(Path.GetFileNameWithoutExtension).ToList();
+            await Assert.That(kept).Contains("Suite.Tests");
+            await Assert.That(kept).Contains("UserPlugin");
+            await Assert.That(kept).DoesNotContain("Microsoft.CodeCoverage.Core");
+            await Assert.That(kept).DoesNotContain("Mono.Cecil");
+            await Assert.That(kept).DoesNotContain("Mono.Cecil.Mdb");
+            await Assert.That(scan.SkippedTooling).IsEqualTo(3);
+            await Assert.That(File.Exists(plugin)).IsTrue();
         }
         finally
         {
@@ -495,14 +467,70 @@ public class PrecompileTests
     }
 
     [Test]
-    public async Task Overlapped_summary_reports_wait_only_when_it_outlasted_coverage()
+    public async Task Cold_cache_gate_skips_compiling_small_runs_and_still_installs_cached_images_before_baseline()
     {
-        var outcome = new PrecompileOutcome(16, 0, 16, 3, 0, TimeSpan.FromSeconds(2.8), null, null, 20);
-        await Assert.That(Precompile.FormatPlain(outcome, overlapped: true, TimeSpan.FromMilliseconds(5)))
-            .IsEqualTo(
-                "  precompile: 16 assemblies native (0 from cache, 16 compiled, 3 Debug left to the JIT) in 2.8s (overlapped with coverage)");
-        await Assert.That(Precompile.FormatPlain(outcome, overlapped: true, TimeSpan.FromSeconds(1.2)))
-            .IsEqualTo(
-                "  precompile: 16 assemblies native (0 from cache, 16 compiled, 3 Debug left to the JIT) in 2.8s (overlapped with coverage, waited 1.2s)");
+        var dir = TempDir();
+        try
+        {
+            var cacheRoot = Path.Combine(dir, "cache");
+            var output = Path.Combine(dir, "bin");
+            Directory.CreateDirectory(output);
+            var major = Environment.Version.Major;
+            await File.WriteAllTextAsync(Path.Combine(output, "Suite.Tests.runtimeconfig.json"),
+                $$"""{ "runtimeOptions": { "tfm": "net{{major}}.0", "framework": { "name": "Microsoft.NETCore.App", "version": "{{major}}.0.0" } } }""");
+
+            string Build()
+            {
+                var pkg = Emit(output, "Pkg", Lib, OptimizationLevel.Release);
+                return Emit(output, "Suite.Tests",
+                    "namespace Suite; public class OpsTests { public int Go() => Lib.Ops.Add(1, 2); }",
+                    OptimizationLevel.Release,
+                    references: [MetadataReference.CreateFromFile(pkg)]);
+            }
+
+            var suite = Build();
+            var pkg = Path.Combine(output, "Pkg.dll");
+            var smallWork = new PrecompileWork(Mutants: 7, ColdMutants: 0, BaselineOnly: false);
+            var largeWork = new PrecompileWork(Mutants: 300, ColdMutants: 0, BaselineOnly: false);
+
+            // Cold cache + small suite: gated off, leaving IL untouched.
+            var skipped = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot, TimeProvider.System,
+                host: "xunit", work: smallWork);
+            await Assert.That(skipped.Off).IsNotNull();
+            await Assert.That(skipped.Compiled).IsEqualTo(0);
+            await Assert.That(Precompile.Inspect(suite)).IsEqualTo(Precompile.AssemblyCode.Optimized);
+            await Assert.That(Precompile.Inspect(pkg)).IsEqualTo(Precompile.AssemblyCode.Optimized);
+
+            // Large suite populates the cache and installs images in place before returning (so the baseline runs on
+            // the exact images used to score mutants).
+            var compiled = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot, TimeProvider.System,
+                host: "xunit", work: largeWork);
+            if (compiled.Off is { } why && why.Contains("NU1301", StringComparison.Ordinal))
+            {
+                Skip.Test($"crossgen2 can't be had here: {why}");
+            }
+            await Assert.That(compiled.Off).IsNull();
+            await Assert.That(compiled.Compiled).IsEqualTo(2);
+            await Assert.That(Precompile.Inspect(suite)).IsEqualTo(Precompile.AssemblyCode.Native);
+            await Assert.That(Precompile.Inspect(pkg)).IsEqualTo(Precompile.AssemblyCode.Native);
+            await Assert.That(File.GetLastWriteTimeUtc(suite)).IsEqualTo(Precompile.ReplacedStamp);
+
+            // Rebuild IL, then run the small suite again: cached images are installed even though cold compile was gated.
+            Build();
+            var warmSmall = Precompile.Run(suite, Path.Combine(dir, "fetch"), cacheRoot, TimeProvider.System,
+                host: "xunit", work: smallWork);
+            await Assert.That(warmSmall.Off).IsNull();
+            await Assert.That(warmSmall.FromCache).IsEqualTo(2);
+            await Assert.That(warmSmall.Compiled).IsEqualTo(0);
+            await Assert.That(Precompile.Inspect(suite)).IsEqualTo(Precompile.AssemblyCode.Native);
+            await Assert.That(Precompile.Inspect(pkg)).IsEqualTo(Precompile.AssemblyCode.Native);
+        }
+        finally
+        {
+            if (Directory.Exists(dir))
+            {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
     }
 }

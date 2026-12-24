@@ -41,179 +41,6 @@ internal sealed record PrecompileOutcome(
 /// won't start enough processes to pay it back.</summary>
 internal sealed record PrecompileWork(int Mutants, int ColdMutants, bool BaselineOnly);
 
-/// <summary>Cold-cache compilation deferred to run beside the suite's coverage pass, then installed before its sweep
-/// starts (<see cref="Precompile.PrepareSuite"/>, <see cref="Precompile.StartBackground"/>).</summary>
-internal sealed class PrecompilePending
-{
-    internal required string TestDir
-    {
-        get; init;
-    }
-    internal required string FetchDir
-    {
-        get; init;
-    }
-    internal required string CacheRoot
-    {
-        get; init;
-    }
-    internal required string DotnetHost
-    {
-        get; init;
-    }
-    internal required string Rid
-    {
-        get; init;
-    }
-    internal required string CoreVersion
-    {
-        get; init;
-    }
-    internal required IReadOnlyList<string> FrameworkDirs
-    {
-        get; init;
-    }
-    internal required Precompile.Crossgen2Pack.Found? LocalTool
-    {
-        get; init;
-    }
-    internal required IReadOnlyList<string> OptimizedDlls
-    {
-        get; init;
-    }
-    internal required int Native
-    {
-        get; init;
-    }
-    internal required int FromCache
-    {
-        get; init;
-    }
-    internal required int Debug
-    {
-        get; init;
-    }
-    internal required int Failed
-    {
-        get; init;
-    }
-    internal required int SkippedTooling
-    {
-        get; init;
-    }
-}
-
-/// <summary>A suite's background compilation running alongside its coverage pass. Compiles into the cache only so the
-/// tests' output folder stays untouched while coverage runs; <see cref="FinishAndInstallAsync"/> waits for it and
-/// installs the images before the sweep starts, and <see cref="DisposeAsync"/> cancels and drains it on any early exit
-/// (red baseline, abort, skipped suite).</summary>
-internal sealed class PrecompileJob : IAsyncDisposable
-{
-    private readonly PrecompilePending pending;
-    private readonly Activity? phase;
-    private readonly TimeProvider time;
-    private readonly CancellationTokenSource cts;
-    private readonly Task<Precompile.BackgroundResult> work;
-    private bool finished;
-
-    internal PrecompileJob(PrecompilePending pending, Activity? run, TimeProvider time, CancellationToken abort)
-    {
-        this.pending = pending;
-        this.time = time;
-        phase = RunTrace.Phase(run, "precompile");
-        cts = CancellationTokenSource.CreateLinkedTokenSource(abort);
-        work = Task.Run(() => Precompile.CompilePendingToCache(pending, time, cts.Token), CancellationToken.None);
-    }
-
-    /// <summary>Waits for background compilation to finish, installs its cached images into the tests' output folder,
-    /// reports the outcome through <paramref name="ui"/>, and returns how many assemblies were installed now.</summary>
-    public async Task<int> FinishAndInstallAsync(RunUi ui, CancellationToken abort)
-    {
-        finished = true;
-        var waitBegan = time.GetTimestamp();
-        Precompile.BackgroundResult result;
-        try
-        {
-            result = await work;
-        }
-        catch (OperationCanceledException)
-        {
-            phase?.SetTag("off", "cancelled");
-            phase?.Stop();
-            return 0;
-        }
-        var waitElapsed = time.GetElapsedTime(waitBegan);
-        if (abort.IsCancellationRequested)
-        {
-            phase?.SetTag("off", "aborted");
-            phase?.Stop();
-            return 0;
-        }
-        var installBegan = time.GetTimestamp();
-        var installedFromCache = 0;
-        var installedCompiled = 0;
-        var installFailed = 0;
-        if (result.Off is null)
-        {
-            foreach (var (dll, cachedAs, wasCached) in result.ReadyToInstall)
-            {
-                if (Precompile.TryInstall(cachedAs, dll, time))
-                {
-                    if (wasCached)
-                    {
-                        installedFromCache++;
-                    }
-                    else
-                    {
-                        installedCompiled++;
-                    }
-                }
-                else
-                {
-                    installFailed++;
-                }
-            }
-            Precompile.PruneImages(pending.CacheRoot, time);
-        }
-        var workElapsed = result.Elapsed + time.GetElapsedTime(installBegan);
-
-        var installed = installedFromCache + installedCompiled;
-        var fromCache = pending.FromCache + installedFromCache;
-        var failed = pending.Failed + result.Failed + installFailed;
-        var assemblies = pending.Native + pending.FromCache + installed;
-        var outcome = result.Off is { } why && pending.FromCache == 0
-            ? PrecompileOutcome.Skipped(why, workElapsed, result.Fetched, pending.SkippedTooling)
-            : new PrecompileOutcome(assemblies, fromCache, installedCompiled, pending.Debug, failed,
-                workElapsed, result.Fetched, null, pending.SkippedTooling);
-
-        Precompile.TagPhase(phase, outcome, overlapped: true, waitElapsed);
-        phase?.Stop();
-
-        var line = Precompile.FormatPlain(outcome, overlapped: true, waitElapsed);
-        if (line is not null)
-        {
-            ui.Note(line);
-        }
-        return installed;
-    }
-
-    public async ValueTask DisposeAsync()
-    {
-        if (!finished)
-        {
-            await cts.CancelAsync();
-            try
-            {
-                await work;
-            }
-            catch (OperationCanceledException) { }
-            phase?.SetTag("off", "cancelled");
-            phase?.Stop();
-        }
-        cts.Dispose();
-    }
-}
-
 /// <summary>
 /// Precompiling the suite: after the build, crossgen2 compiles the assemblies in the tests' output folder to native
 /// code (ReadyToRun), so the coverage worker, every warm worker and every cold one-shot of the run start from that
@@ -281,190 +108,48 @@ internal static class Precompile
         return effectiveWork >= threshold;
     }
 
-    /// <summary>Installs any already-cached native images for the suite right away, and decides whether uncached
-    /// assemblies should compile in the background during the coverage pass (<see cref="StartBackground"/>). Returns
-    /// how many assemblies were installed synchronously (which coverage will run on) and any deferred compilation.
-    /// </summary>
-    public static (int Precompiled, PrecompilePending? Pending) PrepareSuite(Activity? run, string tests,
-        string? testsProject, string? host, PrecompileWork work, ISet<string> offSaid, TimeProvider time)
+    /// <summary>Precompiles the suite's output folder (<see cref="Run"/>) before coverage starts so the unmutated
+    /// baseline always validates the exact images used to score mutants. Already-cached images are installed right away;
+    /// uncached assemblies are gated on <paramref name="work"/> so small cold-cache runs skip compiling and downloading
+    /// crossgen2. Returns how many assemblies now carry newly installed native code: 0 when off.</summary>
+    public static int Suite(Activity? run, string tests, string? testsProject, string? host, PrecompileWork work,
+        ISet<string> offSaid, TimeProvider time, CancellationToken ct)
     {
-        var began = time.GetTimestamp();
+        var phase = RunTrace.Phase(run, "precompile");
         // The one-time crossgen2 download restores from inside the test project, so it reads the repo's NuGet.config.
         var fetchDir = testsProject is { } tp
             ? Path.Combine(Path.GetDirectoryName(tp)!, "obj", "mutato", "crossgen2")
             : Path.Combine(HistoryStore.CacheRoot(), "precompile", "fetch");
-        var cacheRoot = HistoryStore.CacheRoot();
-
-        PrecompileOutcome? immediateOutcome = null;
-        PrecompilePending? pending = null;
-        var installedNow = 0;
-
+        PrecompileOutcome outcome;
         try
         {
-            var env = ResolveEnvironment(tests);
-            if (env.Error is not null)
-            {
-                immediateOutcome = PrecompileOutcome.Skipped(env.Error, time.GetElapsedTime(began));
-            }
-            else
-            {
-                var scan = ScanFolder(tests, host);
-                var state = Path.Combine(cacheRoot, "precompile");
-                var localTool = Crossgen2Pack.FindLocal(env.Rid!, env.CoreVersion!, state);
-                if (localTool is { Path: not null })
-                {
-                    var cache = Path.Combine(cacheRoot, "precompile", "images", $"{localTool.Version}-{env.Rid}");
-                    var fromCache = 0;
-                    var failed = 0;
-                    var toCompile = new List<string>();
-                    foreach (var dll in scan.Optimized)
-                    {
-                        var image = Path.Combine(cache, CacheName(dll));
-                        if (!File.Exists(image))
-                        {
-                            if (!File.Exists(image + ".failed"))
-                            {
-                                toCompile.Add(dll);
-                            }
-                        }
-                        else if (Try(() => Install(image, dll)))
-                        {
-                            Touch(image, time);
-                            fromCache++;
-                        }
-                        else
-                        {
-                            failed++;
-                        }
-                    }
-
-                    installedNow = fromCache;
-                    if (toCompile.Count == 0 || !ShouldCompile(work, fromCache, toCompile.Count, needsFetch: false))
-                    {
-                        if (fromCache > 0)
-                        {
-                            PruneImages(cacheRoot, time);
-                            immediateOutcome = new PrecompileOutcome(scan.Native + fromCache, fromCache, 0, scan.Debug,
-                                failed, time.GetElapsedTime(began), null, null, scan.SkippedTooling);
-                        }
-                        else if (toCompile.Count > 0)
-                        {
-                            immediateOutcome = PrecompileOutcome.Skipped(
-                                ColdSkipReason(work, toCompile.Count),
-                                time.GetElapsedTime(began),
-                                skippedTooling: scan.SkippedTooling);
-                        }
-                        else
-                        {
-                            immediateOutcome = new PrecompileOutcome(scan.Native, 0, 0, scan.Debug, failed,
-                                time.GetElapsedTime(began), null, null, scan.SkippedTooling);
-                        }
-                    }
-                    else
-                    {
-                        pending = new PrecompilePending
-                        {
-                            TestDir = env.TestDir!,
-                            FetchDir = fetchDir,
-                            CacheRoot = cacheRoot,
-                            DotnetHost = env.DotnetHost!,
-                            Rid = env.Rid!,
-                            CoreVersion = env.CoreVersion!,
-                            FrameworkDirs = env.FrameworkDirs!,
-                            LocalTool = localTool,
-                            OptimizedDlls = OrderLargestFirst(toCompile),
-                            Native = scan.Native,
-                            FromCache = fromCache,
-                            Debug = scan.Debug,
-                            Failed = failed,
-                            SkippedTooling = scan.SkippedTooling,
-                        };
-                    }
-                }
-                else if (scan.Optimized.Count == 0)
-                {
-                    immediateOutcome = new PrecompileOutcome(scan.Native, 0, 0, scan.Debug, 0,
-                        time.GetElapsedTime(began), null, null, scan.SkippedTooling);
-                }
-                else if (!ShouldCompile(work, fromCache: 0, scan.Optimized.Count, needsFetch: true))
-                {
-                    immediateOutcome = PrecompileOutcome.Skipped(
-                        ColdSkipReason(work, scan.Optimized.Count),
-                        time.GetElapsedTime(began),
-                        skippedTooling: scan.SkippedTooling);
-                }
-                else
-                {
-                    pending = new PrecompilePending
-                    {
-                        TestDir = env.TestDir!,
-                        FetchDir = fetchDir,
-                        CacheRoot = cacheRoot,
-                        DotnetHost = env.DotnetHost!,
-                        Rid = env.Rid!,
-                        CoreVersion = env.CoreVersion!,
-                        FrameworkDirs = env.FrameworkDirs!,
-                        LocalTool = null,
-                        OptimizedDlls = OrderLargestFirst(scan.Optimized),
-                        Native = scan.Native,
-                        FromCache = 0,
-                        Debug = scan.Debug,
-                        Failed = 0,
-                        SkippedTooling = scan.SkippedTooling,
-                    };
-                }
-            }
+            outcome = Run(tests, fetchDir, HistoryStore.CacheRoot(), time, ct, host, work);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
         {
-            immediateOutcome = PrecompileOutcome.Skipped(ex.Message, time.GetElapsedTime(began));
-            pending = null;
+            outcome = PrecompileOutcome.Skipped(ex.Message, TimeSpan.Zero);
         }
 
-        if (immediateOutcome is { } outcome)
-        {
-            var phase = RunTrace.Phase(run, "precompile");
-            TagPhase(phase, outcome, overlapped: false, waitElapsed: TimeSpan.Zero);
-            phase?.Stop();
-            ReportSetup(outcome, offSaid);
-        }
+        phase?.SetTag("assemblies", outcome.Assemblies);
+        phase?.SetTag("cached", outcome.FromCache);
+        phase?.SetTag("compiled", outcome.Compiled);
+        phase?.SetTag("failed", outcome.Failed);
+        phase?.SetTag("debug", outcome.Debug);
+        phase?.SetTag("skipped_tooling", outcome.SkippedTooling);
+        phase?.SetTag("fetched", outcome.Fetched);
+        phase?.SetTag("off", outcome.Off);
+        phase?.Stop();
 
-        return (installedNow, pending);
+        ReportSetup(outcome, offSaid);
+        return outcome.Off is null ? outcome.FromCache + outcome.Compiled : 0;
     }
-
-    /// <summary>Starts deferred cold-cache compilation on a background thread so it overlaps the suite's coverage pass.
-    /// Null when <paramref name="pending"/> is null.</summary>
-    public static PrecompileJob? StartBackground(PrecompilePending? pending, Activity? run, TimeProvider time,
-        CancellationToken abort) =>
-        pending is null ? null : new PrecompileJob(pending, run, time, abort);
 
     private static string ColdSkipReason(PrecompileWork work, int toCompile) =>
         work.BaselineOnly
             ? "cold cache under --baseline-only"
             : $"cold cache ({work.Mutants} mutants; skipping {toCompile} uncached assemblies)";
 
-    internal static void TagPhase(Activity? phase, PrecompileOutcome outcome, bool overlapped, TimeSpan waitElapsed)
-    {
-        if (phase is null)
-        {
-            return;
-        }
-        phase.SetTag("assemblies", outcome.Assemblies);
-        phase.SetTag("cached", outcome.FromCache);
-        phase.SetTag("compiled", outcome.Compiled);
-        phase.SetTag("failed", outcome.Failed);
-        phase.SetTag("debug", outcome.Debug);
-        phase.SetTag("skipped_tooling", outcome.SkippedTooling);
-        phase.SetTag("fetched", outcome.Fetched);
-        phase.SetTag("off", outcome.Off);
-        if (overlapped)
-        {
-            phase.SetTag("overlapped", true);
-            phase.SetTag("wait_ms", waitElapsed.TotalMilliseconds);
-        }
-    }
-
-    internal static string? FormatPlain(PrecompileOutcome outcome, bool overlapped, TimeSpan waitElapsed = default)
+    internal static string FormatPlain(PrecompileOutcome outcome)
     {
         var fetched = outcome.Fetched is { } version ? $"downloaded crossgen2 {version} (once); " : "";
         if (outcome.Off is { } why)
@@ -473,12 +158,8 @@ internal static class Precompile
         }
         var jit = FormatJitTail(outcome);
         var seconds = $"{outcome.Elapsed.TotalSeconds:F1}s";
-        var suffix = !overlapped ? ""
-            : waitElapsed >= TimeSpan.FromMilliseconds(100)
-                ? $" (overlapped with coverage, waited {waitElapsed.TotalSeconds:F1}s)"
-                : " (overlapped with coverage)";
         return $"  precompile: {fetched}{outcome.Assemblies} assemblies native ({outcome.FromCache} from cache, "
-            + $"{outcome.Compiled} compiled{jit}) in {seconds}{suffix}";
+            + $"{outcome.Compiled} compiled{jit}) in {seconds}";
     }
 
     private static string FormatJitTail(PrecompileOutcome outcome)
@@ -499,7 +180,7 @@ internal static class Precompile
     {
         if (outcome.Off is not null)
         {
-            var off = FormatPlain(outcome, overlapped: false)!;
+            var off = FormatPlain(outcome);
             if (offSaid.Add(off))
             {
                 SetupLog.Line(off);
@@ -509,7 +190,7 @@ internal static class Precompile
         var jit = FormatJitTail(outcome);
         var seconds = $"{outcome.Elapsed.TotalSeconds:F1}s";
         SetupLog.Fact(SetupFact.Precompile,
-            FormatPlain(outcome, overlapped: false)!,
+            FormatPlain(outcome),
             $"{outcome.Assemblies} assemblies native "
             + RunCards.Dim($"· {outcome.FromCache} cached · {outcome.Compiled} compiled{jit} · {seconds}"));
     }
@@ -521,12 +202,12 @@ internal static class Precompile
             + "code, which doesn't always behave as the JIT's does (it can keep a box or an allocation the JIT folds "
             + "away): if `dotnet test` passes, try --no-precompile.";
 
-    /// <summary>Precompiles the suite's output folder in place. <paramref name="fetchDir"/> is where the one-time
-    /// crossgen2 download is restored from: inside the test project, so the restore reads the repo's NuGet
-    /// configuration. <paramref name="cacheRoot"/> is mutato's cache (<see cref="HistoryStore.CacheRoot"/>), which
-    /// keeps the images and where crossgen2 was found.</summary>
+    /// <summary>Precompiles the suite's output folder in place before the baseline runs. <paramref name="fetchDir"/> is
+    /// where the one-time crossgen2 download is restored from: inside the test project, so the restore reads the repo's
+    /// NuGet configuration. <paramref name="cacheRoot"/> is mutato's cache (<see cref="HistoryStore.CacheRoot"/>),
+    /// which keeps the images and where crossgen2 was found.</summary>
     public static PrecompileOutcome Run(string testDll, string fetchDir, string cacheRoot, TimeProvider time,
-        CancellationToken ct = default, string? host = null)
+        CancellationToken ct = default, string? host = null, PrecompileWork? work = null)
     {
         var began = time.GetTimestamp();
         var env = ResolveEnvironment(testDll);
@@ -535,20 +216,35 @@ internal static class Precompile
             return PrecompileOutcome.Skipped(env.Error, time.GetElapsedTime(began));
         }
 
-        var tool = Crossgen2Pack.Resolve(env.Rid!, env.CoreVersion!, env.DotnetHost!, fetchDir,
-            Path.Combine(cacheRoot, "precompile"), time, ct);
+        var scan = ScanFolder(testDll, host);
+        var state = Path.Combine(cacheRoot, "precompile");
+        var localTool = Crossgen2Pack.FindLocal(env.Rid!, env.CoreVersion!, state);
+        if (localTool is null)
+        {
+            if (scan.Optimized.Count == 0)
+            {
+                return new PrecompileOutcome(scan.Native, 0, 0, scan.Debug, 0, time.GetElapsedTime(began), null, null,
+                    scan.SkippedTooling);
+            }
+            if (work is not null && !ShouldCompile(work, fromCache: 0, scan.Optimized.Count, needsFetch: true))
+            {
+                return PrecompileOutcome.Skipped(ColdSkipReason(work, scan.Optimized.Count), time.GetElapsedTime(began),
+                    skippedTooling: scan.SkippedTooling);
+            }
+        }
+
+        var tool = localTool ?? Crossgen2Pack.Resolve(env.Rid!, env.CoreVersion!, env.DotnetHost!, fetchDir, state,
+            time, ct);
         if (tool.Path is not { } crossgen)
         {
             return PrecompileOutcome.Skipped(
                 tool.Error ?? "crossgen2 not found",
                 time.GetElapsedTime(began),
-                tool.Fetched);
+                tool.Fetched,
+                scan.SkippedTooling);
         }
 
         var cache = Path.Combine(cacheRoot, "precompile", "images", $"{tool.Version}-{env.Rid}");
-        Directory.CreateDirectory(cache);
-        var scan = ScanFolder(testDll, host);
-
         int fromCache = 0, compiled = 0, failed = 0;
         var toCompile = new List<(string Dll, string CachedAs)>();
         foreach (var dll in OrderLargestFirst(scan.Optimized))
@@ -572,6 +268,25 @@ internal static class Precompile
             }
         }
 
+        if (toCompile.Count == 0 || (work is not null
+            && !ShouldCompile(work, fromCache, toCompile.Count, needsFetch: false)))
+        {
+            if (fromCache > 0)
+            {
+                Prune(Path.Combine(cacheRoot, "precompile", "images"), time);
+                return new PrecompileOutcome(scan.Native + fromCache, fromCache, 0, scan.Debug, failed,
+                    time.GetElapsedTime(began), tool.Fetched, null, scan.SkippedTooling);
+            }
+            if (toCompile.Count > 0 && work is not null)
+            {
+                return PrecompileOutcome.Skipped(ColdSkipReason(work, toCompile.Count), time.GetElapsedTime(began),
+                    tool.Fetched, scan.SkippedTooling);
+            }
+            return new PrecompileOutcome(scan.Native, 0, 0, scan.Debug, failed, time.GetElapsedTime(began),
+                tool.Fetched, null, scan.SkippedTooling);
+        }
+
+        Directory.CreateDirectory(cache);
         var (os, arch) = TargetOf(env.Rid!);
         var cgParallel = toCompile.Count == 1 ? Math.Clamp(Environment.ProcessorCount, 1, 2) : 1;
         var settings = new CompileSettings(crossgen, os, arch,
@@ -583,7 +298,7 @@ internal static class Precompile
             job =>
             {
                 var output = TempCacheOutput(job.CachedAs);
-                var result = Compile(settings, job.Dll, output, time, ct, belowNormal: false);
+                var result = Compile(settings, job.Dll, output, time, ct);
                 if (result == CompileResult.Compiled
                     && Try(() => StoreInCache(job.Dll, job.CachedAs, output))
                     && Try(() => Install(job.CachedAs, job.Dll)))
@@ -601,111 +316,10 @@ internal static class Precompile
                 Interlocked.Increment(ref failed);
             });
 
-        PruneImages(cacheRoot, time);
+        Prune(Path.Combine(cacheRoot, "precompile", "images"), time);
         return new PrecompileOutcome(scan.Native + fromCache + compiled, fromCache, compiled, scan.Debug, failed,
             time.GetElapsedTime(began), tool.Fetched, null, scan.SkippedTooling);
     }
-
-    internal sealed record BackgroundResult(
-        IReadOnlyList<(string Dll, string CachedAs, bool FromCache)> ReadyToInstall,
-        int Failed,
-        TimeSpan Elapsed,
-        string? Fetched,
-        string? Off);
-
-    internal static BackgroundResult CompilePendingToCache(PrecompilePending pending, TimeProvider time,
-        CancellationToken ct)
-    {
-        var began = time.GetTimestamp();
-        try
-        {
-            var state = Path.Combine(pending.CacheRoot, "precompile");
-            var tool = pending.LocalTool ?? Crossgen2Pack.Resolve(pending.Rid, pending.CoreVersion, pending.DotnetHost,
-                pending.FetchDir, state, time, ct);
-            if (tool.Path is not { } crossgen)
-            {
-                return new BackgroundResult([], 0, time.GetElapsedTime(began), tool.Fetched,
-                    tool.Error ?? "crossgen2 not found");
-            }
-
-            var cache = Path.Combine(pending.CacheRoot, "precompile", "images", $"{tool.Version}-{pending.Rid}");
-            Directory.CreateDirectory(cache);
-
-            var ready = new System.Collections.Concurrent.ConcurrentBag<(string Dll, string CachedAs, bool FromCache)>();
-            var toCompile = new List<(string Dll, string CachedAs)>();
-            foreach (var dll in pending.OptimizedDlls)
-            {
-                ct.ThrowIfCancellationRequested();
-                var image = Path.Combine(cache, CacheName(dll));
-                if (File.Exists(image))
-                {
-                    Touch(image, time);
-                    ready.Add((dll, image, true));
-                }
-                else if (!File.Exists(image + ".failed"))
-                {
-                    toCompile.Add((dll, image));
-                }
-            }
-
-            var (os, arch) = TargetOf(pending.Rid);
-            var cgParallel = toCompile.Count == 1 ? Math.Clamp(Environment.ProcessorCount, 1, 2) : 1;
-            var settings = new CompileSettings(crossgen, os, arch,
-                [Path.Combine(pending.TestDir, "*.dll"), .. pending.FrameworkDirs.Select(d => Path.Combine(d, "*.dll"))],
-                cgParallel);
-
-            var failed = 0;
-            // Leave a core free for the coverage pass running beside us, and lower crossgen2's priority so the
-            // coverage worker preempts it whenever its tests need CPU.
-            var parallel = Math.Clamp(Environment.ProcessorCount - 1, 1, 8);
-            Parallel.ForEach(toCompile, new ParallelOptions
-            {
-                MaxDegreeOfParallelism = parallel,
-                CancellationToken = ct
-            },
-                job =>
-                {
-                    if (File.Exists(job.CachedAs))
-                    {
-                        Touch(job.CachedAs, time);
-                        ready.Add((job.Dll, job.CachedAs, true));
-                        return;
-                    }
-                    var output = TempCacheOutput(job.CachedAs);
-                    var result = Compile(settings, job.Dll, output, time, ct, belowNormal: true);
-                    if (result == CompileResult.Compiled && Try(() => StoreInCache(job.Dll, job.CachedAs, output)))
-                    {
-                        ready.Add((job.Dll, job.CachedAs, false));
-                        return;
-                    }
-                    TryDelete(output);
-                    if (result == CompileResult.Rejected)
-                    {
-                        Try(() => File.WriteAllText(job.CachedAs + ".failed", ""));
-                    }
-                    Interlocked.Increment(ref failed);
-                });
-
-            return new BackgroundResult([.. ready], failed, time.GetElapsedTime(began), tool.Fetched, null);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return new BackgroundResult([], 0, time.GetElapsedTime(began), null, ex.Message);
-        }
-    }
-
-    internal static bool TryInstall(string cachedAs, string dll, TimeProvider time)
-    {
-        if (!Try(() => Install(cachedAs, dll)))
-        {
-            return false;
-        }
-        Touch(cachedAs, time);
-        return true;
-    }
-
-    internal static void PruneImages(string cacheRoot, TimeProvider time) =>
-        Prune(Path.Combine(cacheRoot, "precompile", "images"), time);
 
     private sealed record ResolvedEnvironment(
         string? TestDir,
@@ -768,9 +382,9 @@ internal static class Precompile
     internal sealed record ScannedAssembly(string Path, string Name, AssemblyCode Code,
         IReadOnlyList<string> References);
 
-    private sealed record FolderScan(List<string> Optimized, int Native, int Debug, int SkippedTooling);
+    internal sealed record FolderScan(List<string> Optimized, int Native, int Debug, int SkippedTooling);
 
-    private static FolderScan ScanFolder(string testDll, string? host)
+    internal static FolderScan ScanFolder(string testDll, string? host)
     {
         var testDir = Path.GetDirectoryName(Path.GetFullPath(testDll))!;
         var scanned = Directory.GetFiles(testDir, "*.dll")
@@ -887,8 +501,9 @@ internal static class Precompile
             }
         }
 
-        // Companion assemblies that reference tooling assemblies (e.g. Mono.Cecil.Mdb -> Mono.Cecil) without being
-        // reachable from the tests or host.
+        // Sub-package companions that extend a tooling assembly they reference (e.g. Mono.Cecil.Mdb -> Mono.Cecil)
+        // without being reachable from the tests or host. Requiring the referenced tooling assembly's name as a prefix
+        // keeps dynamically loaded user assemblies (e.g. UserPlugin -> Mono.Cecil) eligible for precompilation.
         bool grew;
         do
         {
@@ -899,7 +514,7 @@ internal static class Precompile
                 {
                     continue;
                 }
-                if (s.References.Any(tooling.Contains))
+                if (IsToolingCompanion(s, tooling))
                 {
                     tooling.Add(s.Name);
                     grew = true;
@@ -910,6 +525,10 @@ internal static class Precompile
         tooling.ExceptWith(reachable);
         return tooling;
     }
+
+    internal static bool IsToolingCompanion(ScannedAssembly assembly, IReadOnlySet<string> tooling) =>
+        assembly.References.Any(r => tooling.Contains(r)
+            && assembly.Name.StartsWith(r + ".", StringComparison.OrdinalIgnoreCase));
 
     private static IEnumerable<string> HostSeeds(string testDll, string host, IReadOnlyList<ScannedAssembly> scanned)
     {
@@ -1037,7 +656,7 @@ internal static class Precompile
     }
 
     private static CompileResult Compile(CompileSettings s, string input, string output, TimeProvider time,
-        CancellationToken ct, bool belowNormal)
+        CancellationToken ct)
     {
         var psi = new ProcessStartInfo(s.Crossgen2)
         {
@@ -1052,18 +671,6 @@ internal static class Precompile
         try
         {
             using var p = Process.Start(psi)!;
-            if (belowNormal)
-            {
-                try
-                {
-                    p.PriorityClass = ProcessPriorityClass.BelowNormal;
-                }
-                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception
-                    or NotSupportedException)
-                {
-                    // Best-effort: restricted containers or an already-exited process can refuse priority changes.
-                }
-            }
             _ = p.StandardOutput.ReadToEndAsync();
             _ = p.StandardError.ReadToEndAsync();
             if (!WaitOrKill(p, CompileTimeout, time, ct))

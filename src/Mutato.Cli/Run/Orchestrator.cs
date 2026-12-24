@@ -177,10 +177,8 @@ internal static partial class Orchestrator
                 if (s.Suite.Plan.Precompile)
                 {
                     var work = new PrecompileWork(mine.Count, mine.Count(m => m.RunsOncePerProcess), plan.BaselineOnly);
-                    var (installed, pending) = Precompile.PrepareSuite(run, s.Suite.Tests, s.Suite.Plan.TestsProject,
-                        s.Suite.EffHost, work, precompileOffSaid, plan.Time);
-                    s.Suite.Precompiled = installed;
-                    s.Suite.PendingPrecompile = pending;
+                    s.Suite.Precompiled = Precompile.Suite(run, s.Suite.Tests, s.Suite.Plan.TestsProject,
+                        s.Suite.EffHost, work, precompileOffSaid, plan.Time, abort.Token);
                 }
             }
             if (abort.Aborted)
@@ -294,11 +292,6 @@ internal static partial class Orchestrator
             {
                 ui.SuiteCovering(s.Name, s.Suite.Index, suites.Count);
             }
-            // Any cold-cache compilation overlaps the coverage pass in the background (compiling into the cache only,
-            // so the tests' output folder stays untouched) and installs before routing and the sweep. An early exit
-            // (red baseline, abort, skipped suite) cancels and drains it on dispose.
-            await using var precompile = Precompile.StartBackground(s.Suite.PendingPrecompile, run, plan.Time,
-                abort.Token);
             if (await s.Coverage.CoverAsync(ui, run, abort, s.Suite.Mine(catalog)) is { } stopped)
             {
                 return stopped;
@@ -311,16 +304,6 @@ internal static partial class Orchestrator
             }
             if (!plan.BaselineOnly)
             {
-                if (precompile is not null)
-                {
-                    s.Suite.Precompiled += await precompile.FinishAndInstallAsync(ui, abort.Token);
-                    if (abort.Aborted)
-                    {
-                        await ui.StopAsync();
-                        SetupLog.Refuse($"aborted ({abort.Why}) after the baseline — no mutants were scored.");
-                        return 130;
-                    }
-                }
                 // Over the mutants of the targets it reaches (ADR 0002).
                 s.Coverage.Route(ui, s.Suite.Mine(catalog), historyFile, historyKeys, runBegan);
             }
