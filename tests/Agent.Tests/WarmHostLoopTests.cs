@@ -1477,6 +1477,7 @@ public class WarmHostLoopTests
     public async Task Overstay_after_clean_kill_emits_res_with_worker_exiting_instead_of_discarding_kill()
     {
         var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var host = new FakeHost
         {
             OnRunTests = async (uids, _, _, sink, _) =>
@@ -1485,16 +1486,18 @@ public class WarmHostLoopTests
                 sink.CaseStarting("B", "B");
                 sink.Result("A", passed: false, 2.0, "A — boom");
                 sink.CaseFinished("A");
+                ready.TrySetResult();
                 // Sibling B ignores cancellation and stays stuck until the fake exit releases it.
                 await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 return default;
             },
         };
         var clock = new WatchdogClock(advanceGrace: true);
-        var lines = await clock.Drive(Serve(host, clock, code => exited.TrySetResult(code),
-                RunCommand.Format(17, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }, cleanReplay: true),
-                "BYE"))
-            .WaitAsync(TimeSpan.FromSeconds(30));
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(17, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }, cleanReplay: true),
+            "BYE");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
         await Assert.That(
@@ -1514,6 +1517,7 @@ public class WarmHostLoopTests
     public async Task Clean_kill_with_large_budget_stuck_sibling_exits_after_bail_unwind_grace_with_res()
     {
         var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var host = new FakeHost
         {
             OnRunTests = async (uids, _, _, sink, _) =>
@@ -1522,16 +1526,18 @@ public class WarmHostLoopTests
                 sink.CaseStarting("Slow", "Slow");
                 sink.Result("Fast", passed: false, 1.0, "Fast — assertion");
                 sink.CaseFinished("Fast");
+                ready.TrySetResult();
                 await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 return default;
             },
         };
         var clock = new WatchdogClock();
         var start = clock.GetTimestamp();
-        var lines = await clock.Drive(Serve(host, clock, code => exited.TrySetResult(code),
-                RunCommand.Format(23, 60_000, 20_000, 0, new[] { ("Fast", 1_000), ("Slow", 60_000) }),
-                "BYE"))
-            .WaitAsync(TimeSpan.FromSeconds(30));
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(23, 60_000, 20_000, 0, new[] { ("Fast", 1_000), ("Slow", 60_000) }),
+            "BYE");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
         await Assert.That(clock.GetElapsedTime(start).TotalMilliseconds).IsLessThan(2_000);
@@ -1573,6 +1579,7 @@ public class WarmHostLoopTests
 
         // Guard kill followed by stuck sibling: not a clean assertion kill, so overstay exits without RES.
         var guardExited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guardRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var guardOutput = new StringWriter();
         string[]? guardLinesAtExit = null;
         var guardHost = new FakeHost
@@ -1591,23 +1598,26 @@ public class WarmHostLoopTests
 
                 sink.Result("A", passed: false, 1.0, "deadline");
                 sink.CaseFinished("A");
+                guardRecorded.TrySetResult();
                 await guardExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 return default;
             },
         };
         var guardClock = new WatchdogClock(advanceGrace: true);
-        await guardClock.Drive(Serve(host: guardHost, time: guardClock, output: guardOutput, exit: code =>
-                {
-                    guardLinesAtExit = guardOutput.ToString()
-                        .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
-                    guardExited.TrySetResult(code);
-                },
-                RunCommand.Format(25, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }),
-                "BYE"))
-            .WaitAsync(TimeSpan.FromSeconds(30));
+        var guardServe = Serve(host: guardHost, time: guardClock, output: guardOutput, exit: code =>
+            {
+                guardLinesAtExit = guardOutput.ToString()
+                    .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                guardExited.TrySetResult(code);
+            },
+            RunCommand.Format(25, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }),
+            "BYE");
+        await guardRecorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await guardClock.Drive(guardServe).WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(await guardExited.Task).IsEqualTo(WorkerExit.Overstay);
         await Assert.That(guardLinesAtExit!.Where(l => l.StartsWith("RES ", StringComparison.Ordinal))).IsEmpty();
+        await Assert.That(guardLinesAtExit!.Where(l => l.StartsWith("OVS ", StringComparison.Ordinal))).IsEmpty();
     }
 
     [Test]
@@ -1616,6 +1626,7 @@ public class WarmHostLoopTests
         CarriedExceptions.Install();
         var cached = new Lazy<int>(() => throw new InvalidOperationException("cached boom"));
         var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var host = new FakeHost
         {
             OnRunTests = async (_, _, _, sink, _) =>
@@ -1644,16 +1655,18 @@ public class WarmHostLoopTests
                     sink.Result("A", passed: false, 1.0, e.Message);
                 }
                 sink.CaseFinished("A");
+                ready.TrySetResult();
                 await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 return default;
             },
         };
         var clock = new WatchdogClock(advanceGrace: true);
-        var lines = await clock.Drive(Serve(host, clock, code => exited.TrySetResult(code),
-                RunCommand.Format(71, 60_000, 1_500, 0, new[] { ("A", 150) }),
-                RunCommand.Format(72, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }),
-                "BYE"))
-            .WaitAsync(TimeSpan.FromSeconds(30));
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(71, 60_000, 1_500, 0, new[] { ("A", 150) }),
+            RunCommand.Format(72, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }),
+            "BYE");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
         var res = lines.Select(RunResult.Parse).Where(r => r is { MutantId: 72 }).Single()!.Value;

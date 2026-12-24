@@ -475,21 +475,31 @@ internal static class WarmHostLoop
         long prgLast = 0;
         int resWritten = 0;
 
+        bool TryClaimRes() => Interlocked.Exchange(ref resWritten, 1) == 0;
+
+        void WriteResLine(int passed, int failedCount, bool isCancelled, bool isGuardKill, int carried,
+            double elapsedRunMs, double elapsedTestMs, string? firstFailedUid, string? firstFailDetail,
+            string? msgHash, int skippedCount, int passedTestCount, Reach reachValue, CleanReplayOutcome? replay,
+            bool workerExiting) =>
+            ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, passed, failedCount, isCancelled,
+                firstFailedUid, firstFailDetail, carried, elapsedRunMs, elapsedTestMs, msgHash,
+                guardKill: isGuardKill, skipped: skippedCount, passedTests: passedTestCount,
+                reach: reachValue, cleanReplay: replay, workerExiting: workerExiting));
+
         bool EmitRes(int passed, int failedCount, bool isCancelled, bool isGuardKill, int carried,
             double elapsedRunMs, double elapsedTestMs, string? firstFailedUid, string? firstFailDetail,
             string? msgHash, int skippedCount, int passedTestCount, Reach reachValue, CleanReplayOutcome? replay,
             bool workerExiting)
         {
-            if (Interlocked.Exchange(ref resWritten, 1) == 0)
+            if (!TryClaimRes())
             {
-                ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, passed, failedCount, isCancelled,
-                    firstFailedUid, firstFailDetail, carried, elapsedRunMs, elapsedTestMs, msgHash,
-                    guardKill: isGuardKill, skipped: skippedCount, passedTests: passedTestCount,
-                    reach: reachValue, cleanReplay: replay, workerExiting: workerExiting));
-                return true;
+                return false;
             }
 
-            return false;
+            WriteResLine(passed, failedCount, isCancelled, isGuardKill, carried, elapsedRunMs, elapsedTestMs,
+                firstFailedUid, firstFailDetail, msgHash, skippedCount, passedTestCount, reachValue, replay,
+                workerExiting);
+            return true;
         }
 
         async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled, bool Bailed, bool GuardFirst)> RunOnce(
@@ -685,7 +695,7 @@ internal static class WarmHostLoop
                 Arm(PausedMs);
             }
             using var wdStop = new CancellationTokenSource();
-            _ = Task.Run(async () =>
+            var wd = Task.Run(async () =>
             {
                 try
                 {
@@ -765,7 +775,7 @@ internal static class WarmHostLoop
                                 }
                             }
                             Poison();
-                            await Task.Delay(TimeSpan.FromMilliseconds(500), time).ConfigureAwait(false);
+                            await Task.Delay(TimeSpan.FromMilliseconds(500), time, wdStop.Token).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
                                 lock (gate)
@@ -805,35 +815,42 @@ internal static class WarmHostLoop
                 }
                 MutantContext.EnvelopeCeiling = 0;
                 wdStop.Cancel();
+                await wd.ConfigureAwait(false);
             }
             return (outcome, sink, cts.IsCancellationRequested, bailed, guardFirst);
         }
 
         bool OnDecidingOverstay(RunSink sink, bool wasBailed, bool wasGuardFirst)
         {
-            if (!wasBailed || wasGuardFirst)
+            // Claim completion ownership first so a losing completion path never alters shared run state
+            // (ActiveId, deadline, carried exceptions) that a subsequent command could already own.
+            if (!TryClaimRes())
             {
-                // Claim the one-time writer without emitting RES: if normal completion already emitted a
-                // non-exiting RES, skip the exit rather than terminating a worker the orchestrator will reuse.
-                return Interlocked.Exchange(ref resWritten, 1) == 0;
+                return false;
             }
 
-            var (passed, failedCount, testMillis, firstUid, firstDetail, skippedCount, passedTestCount) =
+            if (!wasBailed || wasGuardFirst)
+            {
+                return true;
+            }
+
+            var (passed, failedCount, testMillis, firstUid, firstDetail, skippedCount, passedTestUids) =
                 sink.Snapshot();
             if (failedCount <= 0 || firstUid is null)
             {
-                return Interlocked.Exchange(ref resWritten, 1) == 0;
+                return true;
             }
 
             MutantContext.ActiveId = 0;
             MutantContext.DisarmDeadline();
             var carried = CarriedExceptions.EndRun();
             var elapsedRunMs = time.GetElapsedTime(commandStarted).TotalMilliseconds;
-            var reachValue = cmd.MutantId == 0 ? Reach.Ran : ReachOf(host, sink);
+            var reachValue = cmd.MutantId == 0 ? Reach.Ran : ReachOf(host, sink.SetUp, passedTestUids);
             var msgHash = firstDetail is { } msg ? WorkerProtocol.MessageHash(msg) : null;
-            return EmitRes(passed, failedCount, isCancelled: false, isGuardKill: false, carried, elapsedRunMs,
-                testMillis, firstUid, firstDetail, msgHash, skippedCount, passedTestCount, reachValue, replay: null,
-                workerExiting: true);
+            WriteResLine(passed, failedCount, isCancelled: false, isGuardKill: false, carried, elapsedRunMs,
+                testMillis, firstUid, firstDetail, msgHash, skippedCount, passedTestUids.Length, reachValue,
+                replay: null, workerExiting: true);
+            return true;
         }
 
         var guardsBefore = MutantContext.GuardFiredCount;
@@ -1033,6 +1050,14 @@ internal static class WarmHostLoop
             ? sink.PassedReach(FixtureCredit.Tests(host, sink.SetUp, reached))
             : null,
         MutantContext.ReachCapped);
+
+    private static Reach ReachOf(ITestHost host, SetUpCarriers? setUp, IReadOnlyCollection<string> passedTestUids) =>
+        Reach.Of(
+            MutantContext.ActiveReached,
+            MutantContext.ReachedTests() is { } reached
+                ? RunSink.CountReach(passedTestUids, FixtureCredit.Tests(host, setUp, reached))
+                : null,
+            MutantContext.ReachCapped);
 
     /// <summary>For a host that counts its cases at discovery: a 0-case baseline would score everything Survived, so
     /// with none the worker dies before READY, naming <paramref name="host"/> on the line
