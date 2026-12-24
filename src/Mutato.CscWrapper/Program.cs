@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -41,6 +42,56 @@ try
         return Passthrough(argv);
     }
 
+    // Fast-path passthrough: check /out: in the response file against MUTATO_TARGETS / MUTATO_ONLY
+    // before JITting any Roslyn type, so a non-target compilation never pays Roslyn load cost.
+    if (ResponseFile.TryExtractOutputFileName(argv, out var fastOut)
+        && ResponseFile.IsExcludedByEnv(fastOut, Environment.GetEnvironmentVariable))
+    {
+        trace["assembly"] = fastOut;
+        return Passthrough(argv);
+    }
+
+    return Instrument(rspToken);
+}
+catch (Exception ex)
+{
+    // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
+    Log($"[csc-mutato] ERROR {ex}");
+    if (ledger is not null)
+    {
+        Bail($"wrapper error: {ex.GetType().Name}: {ex.Message}");
+    }
+
+    return Passthrough(argv);
+}
+finally
+{
+    var logFile = EnvKnobs.Log.Value;
+    if (logFile is not null)
+    {
+        File.AppendAllText(logFile, log.ToString());
+    }
+
+    if (EnvKnobs.TraceBuildDir.Value is { Length: > 0 } traceDir)
+    {
+        trace["start_utc"] = traceStarted.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+        trace["total_ms"] = traceClock.Elapsed.TotalMilliseconds;
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(traceDir, Guid.NewGuid().ToString("N") + ".json"),
+                JsonSerializer.Serialize(trace));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // A diagnostic, in the one program that must never break the build.
+        }
+    }
+}
+
+[MethodImpl(MethodImplOptions.NoInlining)]
+int Instrument(string rspToken)
+{
     var baseDir = Directory.GetCurrentDirectory();
     var sdkDir = System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory();
 
@@ -279,41 +330,6 @@ try
     trace["instrumented"] = rewrittenMap.Count > 0;
     trace["mutants"] = catalog.Count;
     return code;
-}
-catch (Exception ex)
-{
-    // NEVER break the build: on any wrapper failure, compile the ORIGINAL sources.
-    Log($"[csc-mutato] ERROR {ex}");
-    if (ledger is not null)
-    {
-        Bail($"wrapper error: {ex.GetType().Name}: {ex.Message}");
-    }
-
-    return Passthrough(argv);
-}
-finally
-{
-    var logFile = EnvKnobs.Log.Value;
-    if (logFile is not null)
-    {
-        File.AppendAllText(logFile, log.ToString());
-    }
-
-    if (EnvKnobs.TraceBuildDir.Value is { Length: > 0 } traceDir)
-    {
-        trace["start_utc"] = traceStarted.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-        trace["total_ms"] = traceClock.Elapsed.TotalMilliseconds;
-        try
-        {
-            File.WriteAllText(
-                Path.Combine(traceDir, Guid.NewGuid().ToString("N") + ".json"),
-                JsonSerializer.Serialize(trace));
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // A diagnostic, in the one program that must never break the build.
-        }
-    }
 }
 
 // Decides whether this compile is the one to instrument, and returns its request; null passes it through.
@@ -853,51 +869,3 @@ static string? SafeFullPath(string tok, string baseDir)
 }
 
 static string Quote(string s) => "\"" + s + "\"";
-
-static class ResponseFile
-{
-    // Minimal csc response-file tokenizer. Returns each token's RAW text (quotes
-    // intact) plus its unquoted value. We must preserve raw text verbatim: csc's
-    // comma-list switches (/embed:"a,b" /analyzer:...) rely on the quotes staying
-    // exactly where they were, so we only rewrite the tokens we actually change.
-    public static List<(string Raw, string Value)> Tokenize(string text)
-    {
-        var toks = new List<(string, string)>();
-        var raw = new System.Text.StringBuilder();
-        var val = new System.Text.StringBuilder();
-        bool inQuote = false, has = false;
-
-        void Flush()
-        {
-            if (has)
-            {
-                toks.Add((raw.ToString(), val.ToString()));
-                raw.Clear();
-                val.Clear();
-                has = false;
-            }
-        }
-
-        foreach (var c in text)
-        {
-            if (c == '"')
-            {
-                raw.Append(c);
-                inQuote = !inQuote;
-                has = true;
-            }
-            else if (!inQuote && (c == ' ' || c == '\t' || c == '\r' || c == '\n'))
-            {
-                Flush();
-            }
-            else
-            {
-                raw.Append(c);
-                val.Append(c);
-                has = true;
-            }
-        }
-        Flush();
-        return toks;
-    }
-}
