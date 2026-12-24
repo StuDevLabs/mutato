@@ -13,7 +13,7 @@ namespace Mutato.Cli.Coverage;
 /// <summary>
 /// One suite's coverage pass and what follows from it before anything runs (ADR 0002): the baseline and the gates it
 /// must pass, which tests cover each mutant, the lanes memory allows, and where each mutant is read
-/// (<see cref="SuiteRoutes"/>). <see cref="CoverAsync"/> runs the pass, then <see cref="Route"/> routes from it.
+/// (<see cref="SuiteRoutes"/>). <see cref="CoverAsync"/> runs the pass, then <see cref="RouteAsync"/> routes from it.
 /// </summary>
 internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
 {
@@ -319,7 +319,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
     /// <summary>What the coverage pass decides before anything runs: the lanes memory allows, which mutants go
     /// cold, warm, warm-first or off-flow, and which no test covers (recorded NoCoverage). Reads this suite's view
     /// of the run history (<paramref name="historyFile"/>, keyed by <paramref name="historyKeys"/>).</summary>
-    public void Route(RunUi ui, IReadOnlyList<Mutant> catalog, RunHistory? historyFile,
+    public async Task RouteAsync(RunUi ui, IReadOnlyList<Mutant> catalog, RunHistory? historyFile,
         Dictionary<int, ulong>? historyKeys, long runBegan)
     {
         var baseline = Baseline;
@@ -344,9 +344,14 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
                 Environment.ProcessorCount,
                 baseline.SuiteCpu, TimeSpan.FromMilliseconds(baseline.SuiteWallMs)) is var target && target > plan.Workers)
         {
-            Growth = new LaneGrowth(target, plan.Workers, Memory.BudgetBytes);
-            ui.Note($"  lanes     : up to {target} warm lanes, from {plan.Workers}, as memory allows: the coverage pass kept "
-                + $"{baseline.SuiteCpu / TimeSpan.FromMilliseconds(baseline.SuiteWallMs):F2} core(s) busy, so its tests mostly wait · -w sets a count");
+            var startLanes = LaneSizing.InitialLanes(plan.Workers, target, Memory.LaneBytes, plan.Workers,
+                Memory.ColdBytes, Memory.OwnBytes, Memory.BudgetBytes);
+            Growth = new LaneGrowth(target, plan.Workers, Memory.BudgetBytes, StartLanes: startLanes);
+            var busy = baseline.SuiteCpu / TimeSpan.FromMilliseconds(baseline.SuiteWallMs);
+            ui.Note(startLanes >= target
+                ? $"  lanes     : {startLanes} warm lanes, from {plan.Workers}: the coverage pass kept {busy:F2} core(s) busy, so its tests mostly wait · -w sets a count"
+                : $"  lanes     : up to {target} warm lanes, starting at {startLanes} (from {plan.Workers}), as memory allows: the coverage pass kept "
+                    + $"{busy:F2} core(s) busy, so its tests mostly wait · -w sets a count");
         }
         if (coverage.CaseEnvelope.Count > 0)
         {
@@ -358,7 +363,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
 
         // The run history: what earlier runs learned about each mutant. Read before routing, whose first-touch
         // scan takes the marks earlier runs left.
-        history.Read(baseline, coverage, catalog, historyFile, historyKeys, ui);
+        await history.ReadAsync(baseline, coverage, catalog, historyFile, historyKeys, ui);
 
         ColdBudget = ColdBudget.For(baseline.SuiteWallMs);
         Routes = SuiteRoutes.Route(catalog, coverage, suite.Several, RecheckView, plan.Workers,

@@ -17,7 +17,7 @@ internal readonly record struct SurvivorTests(string[] Tests, int Covering, bool
 /// <summary>
 /// One suite's view of the run history (ADR 0002): the setup its records go under, what earlier runs left for its
 /// mutants, and what decides each of them, by which a verdict is reused or recorded. <see cref="Prepare"/> runs before
-/// the baseline, <see cref="Read"/> once the coverage pass is in, and <see cref="Routed"/> once its mutants are routed.
+/// the baseline, <see cref="ReadAsync"/> once the coverage pass is in, and <see cref="Routed"/> once its mutants are routed.
 /// </summary>
 internal sealed class SuiteHistory(Suite suite)
 {
@@ -28,6 +28,11 @@ internal sealed class SuiteHistory(Suite suite)
     // Test code that can't be read matches nothing, so nothing is reused.
     private readonly string unreadable = Guid.NewGuid().ToString("N");
     private TestCodeFingerprint?[]? testCodes;
+    private Task<OpenedTestCode?[]>? openTestCodesTask;
+    private Task<(TestCodeFingerprint?[] Codes, uint[] SuiteNames, HashedTestCode? FirstHashed)>? finishTestCodesTask;
+    private HashedTestCode? pendingTestCodeNote;
+    private bool testCodesApplied;
+    private uint[] suiteNamesOf = [];
     private readonly Dictionary<(int Target, string Uid), ulong?> testKeys = [];
     // Tests another test shares its class and name with: which of them ran before can't be told.
     private HashSet<string> sharedNames = [];
@@ -69,8 +74,13 @@ internal sealed class SuiteHistory(Suite suite)
     } = "";
     public uint[] SuiteNamesOf
     {
-        get; private set;
-    } = [];
+        get
+        {
+            EnsureTestCodesReady();
+            return suiteNamesOf;
+        }
+        private set => suiteNamesOf = value;
+    }
     /// <summary>The mutants an earlier run marked first-touch, whose mark still holds.</summary>
     public HashSet<int> MarkedFirstTouch
     {
@@ -117,6 +127,28 @@ internal sealed class SuiteHistory(Suite suite)
 
         TestBuild = historyFile is not null && plan.Recheck != RecheckMode.Off ? suite.BuiltFingerprint : null;
         this.historyFile = historyFile;
+        // Indexing the test assemblies depends only on the built DLLs, so starting it here lets it overlap the
+        // coverage pass instead of stalling between coverage and the warm sweep.
+        if (historyFile is not null && suite.Skipped is null
+            && (plan.HistoryPaths?[suite.Reach[0]] ?? plan.HistoryPath) is not null)
+        {
+            var testsProjectDir = plan.TestsProject is { } tp
+                ? Path.GetDirectoryName(Path.GetFullPath(tp))
+                : null;
+            openTestCodesTask = Task.Run(() => OpenAllTestCodes(suite.Tests, suite.Targets, suite.Reach,
+                testsProjectDir, plan.Time));
+        }
+    }
+
+    private static OpenedTestCode?[] OpenAllTestCodes(string tests, IReadOnlyList<BuiltTarget> targets,
+        IReadOnlyList<int> reach, string? testsProjectDir, TimeProvider time)
+    {
+        var opened = new OpenedTestCode?[targets.Count];
+        foreach (var k in reach)
+        {
+            opened[k] = HistoryReuse.OpenTestCode(tests, [targets[k].TargetFileName], testsProjectDir, time);
+        }
+        return opened;
     }
 
     /// <summary>The second unmutated pass's answer the history holds for this build, by host; null when the run takes
@@ -146,8 +178,9 @@ internal sealed class SuiteHistory(Suite suite)
     }
 
     /// <summary>Once the coverage pass is in: what earlier runs learned about each of this suite's mutants, read
-    /// before routing, whose first-touch scan takes the marks earlier runs left.</summary>
-    public void Read(BaselineOutcome baseline, CoverageData coverage, IReadOnlyList<Mutant> catalog,
+    /// before routing, whose first-touch scan takes the marks earlier runs left. When the history has no entries yet,
+    /// finishing the test-code hashes stays in the background until observation at the end of the run.</summary>
+    public async Task ReadAsync(BaselineOutcome baseline, CoverageData coverage, IReadOnlyList<Mutant> catalog,
         RunHistory? historyFile, Dictionary<int, ulong>? historyKeys, RunUi ui)
     {
         this.coverage = coverage;
@@ -163,25 +196,6 @@ internal sealed class SuiteHistory(Suite suite)
         // What decides each covered mutant, for the history to record and for reuse to compare: its route, and its
         // covering tests by name and by their code.
         Host = baseline.WorkerHost ?? suite.EffHost;
-        // One per target: a target's own code is left out of what its tests reach, since its mutants are keyed by
-        // their own member, but every other target's is in, so an edit to one target re-runs the reused verdicts of
-        // another whose tests reach it, as a run of that other target alone would.
-        // Only the targets this suite reaches: it has no mutant of another.
-        testCodes = history is not null
-            ? suite.Targets.Select((t, k) => suite.Reaches(k)
-                ? HistoryReuse.FingerprintTestCode(suite.Tests, [t.TargetFileName], coverage,
-                    k == suite.Reach[0] ? ui : null,
-                    plan.TestsProject is { } testsProject
-                        ? Path.GetDirectoryName(Path.GetFullPath(testsProject))
-                        : null,
-                    plan.Time)
-                : null)
-                .ToArray()
-            : null;
-        SuiteNamesOf = suite.Targets.Select((_, k) => RunHistory.Fingerprint(coverage.CaseMs.Keys
-            .Concat(coverage.Names.Uids).Distinct()
-            .Select(coverage.Names.NameOf).Append(CoverageMap.Sentinel + "\0" + AllCodeOf(k)))).ToArray();
-
         sharedNames = TestSet.SharedNames(coverage.CaseMs.Keys.Concat(coverage.Names.Uids), coverage.Classes,
             coverage.Names);
 
@@ -194,12 +208,99 @@ internal sealed class SuiteHistory(Suite suite)
                 .Select(kv => kv.Key)
                 .ToHashSet();
         }
-        MarkedFirstTouch = history is null
-            ? new HashSet<int>()
-            : catalog.Where(m => history.Keys.TryGetValue(m.Id, out var key)
-                    && history.File.Entries.TryGetValue(key, out var e)
-                    && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), Host, SetupOf(m)))
-                .Select(m => m.Id).ToHashSet();
+
+        if (history is null)
+        {
+            testCodes = null;
+            testCodesApplied = true;
+            SuiteNamesOf = ComputeSuiteNames(coverage, null);
+            MarkedFirstTouch = new HashSet<int>();
+            return;
+        }
+
+        // One per target: a target's own code is left out of what its tests reach, since its mutants are keyed by
+        // their own member, but every other target's is in, so an edit to one target re-runs the reused verdicts of
+        // another whose tests reach it, as a run of that other target alone would.
+        // Only the targets this suite reaches: it has no mutant of another.
+        var openedTask = openTestCodesTask ?? Task.Run(() => OpenAllTestCodes(suite.Tests, suite.Targets, suite.Reach,
+            plan.TestsProject is { } tp ? Path.GetDirectoryName(Path.GetFullPath(tp)) : null, plan.Time));
+        finishTestCodesTask = Task.Run(async () =>
+        {
+            var opened = await openedTask.ConfigureAwait(false);
+            var codes = new TestCodeFingerprint?[suite.Targets.Count];
+            HashedTestCode? firstHashed = null;
+            foreach (var k in suite.Reach)
+            {
+                var hashed = HistoryReuse.HashTestNames(opened[k]!, coverage, plan.Time);
+                codes[k] = hashed.Code;
+                if (k == suite.Reach[0])
+                {
+                    firstHashed = hashed;
+                }
+            }
+            return (codes, ComputeSuiteNames(coverage, codes), firstHashed);
+        });
+
+        // With no prior entries, routing and the sweep never read testCodes or SuiteNamesOf; letting the hashing
+        // finish alongside the sweep keeps it off the critical path.
+        if (history.File.Entries.Count == 0)
+        {
+            MarkedFirstTouch = new HashSet<int>();
+            return;
+        }
+
+        await EnsureTestCodesAsync(ui);
+        MarkedFirstTouch = catalog.Where(m => history.Keys.TryGetValue(m.Id, out var key)
+                && history.File.Entries.TryGetValue(key, out var e)
+                && RunHistory.MarkedFirstTouch(e, FirstTouchKeyOf(m), Host, SetupOf(m)))
+            .Select(m => m.Id).ToHashSet();
+    }
+
+    /// <summary>Awaits background test-code hashing if it was deferred past <see cref="ReadAsync"/>, and posts its note
+    /// to <paramref name="ui"/>.</summary>
+    public async Task EnsureTestCodesAsync(RunUi? ui)
+    {
+        if (finishTestCodesTask is null)
+        {
+            return;
+        }
+        TimeSpan wait = TimeSpan.Zero;
+        if (!testCodesApplied)
+        {
+            var waitBegan = suite.Plan.Time.GetTimestamp();
+            var (codes, suiteNames, firstHashed) = await finishTestCodesTask;
+            wait = suite.Plan.Time.GetElapsedTime(waitBegan);
+            testCodes = codes;
+            suiteNamesOf = suiteNames;
+            pendingTestCodeNote = firstHashed;
+            testCodesApplied = true;
+        }
+        if (pendingTestCodeNote is { } note)
+        {
+            pendingTestCodeNote = null;
+            HistoryReuse.NoteTestCode(note, ui, wait);
+        }
+    }
+
+    private void EnsureTestCodesReady()
+    {
+        if (testCodesApplied || finishTestCodesTask is null)
+        {
+            return;
+        }
+        var (codes, suiteNames, firstHashed) = finishTestCodesTask.GetAwaiter().GetResult();
+        testCodes = codes;
+        suiteNamesOf = suiteNames;
+        pendingTestCodeNote = firstHashed;
+        testCodesApplied = true;
+    }
+
+    private uint[] ComputeSuiteNames(CoverageData cov, TestCodeFingerprint?[]? codes)
+    {
+        var names = cov.CaseMs.Keys.Concat(cov.Names.Uids).Distinct().Select(cov.Names.NameOf).ToArray();
+        return suite.Targets.Select((_, k) =>
+            RunHistory.Fingerprint(names.Append(CoverageMap.Sentinel + "\0" + (codes?[k]?.All ?? unreadable))))
+            .ToArray();
     }
 
     /// <summary>Once its mutants are routed: a covered mutant's key takes its route.</summary>
@@ -207,11 +308,23 @@ internal sealed class SuiteHistory(Suite suite)
 
     public string SetupOf(Mutant m) => Setups[BuiltTarget.IndexOf(suite.Targets, m.Id)];
 
-    private string AllCodeOf(int k) => testCodes?[k]?.All ?? unreadable;
+    private string AllCodeOf(int k)
+    {
+        EnsureTestCodesReady();
+        return testCodes?[k]?.All ?? unreadable;
+    }
 
-    private string CodeOf(int k, string name) => testCodes?[k]?.Of(name) ?? unreadable;
+    private string CodeOf(int k, string name)
+    {
+        EnsureTestCodesReady();
+        return testCodes?[k]?.Of(name) ?? unreadable;
+    }
 
-    public uint SuiteOf(Mutant m) => SuiteNamesOf[BuiltTarget.IndexOf(suite.Targets, m.Id)];
+    public uint SuiteOf(Mutant m)
+    {
+        EnsureTestCodesReady();
+        return SuiteNamesOf[BuiltTarget.IndexOf(suite.Targets, m.Id)];
+    }
 
     /// <summary>The mutants an earlier run's pass found first-touch only, under the same member and suite.
     /// </summary>
@@ -295,8 +408,11 @@ internal sealed class SuiteHistory(Suite suite)
 
     /// <summary>What the history records of the run this suite's verdicts came from: target <paramref name="k"/>'s
     /// suite fingerprint and setup.</summary>
-    public HistorySource SourceFor(int k) =>
-        new(Loaded!.Commit, VerdictEpoch.Engine, Host, SuiteNamesOf[k], suite.Plan.TimeoutSec, Setups[k]);
+    public HistorySource SourceFor(int k)
+    {
+        EnsureTestCodesReady();
+        return new(Loaded!.Commit, VerdictEpoch.Engine, Host, SuiteNamesOf[k], suite.Plan.TimeoutSec, Setups[k]);
+    }
 
     /// <summary>What the history records of the run this suite's verdict on <paramref name="m"/> came from: its
     /// target's source.</summary>

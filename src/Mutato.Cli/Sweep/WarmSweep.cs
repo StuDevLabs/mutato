@@ -1133,6 +1133,8 @@ internal sealed partial class WarmSweep
         }
         var fewest = growth.Target;
         var mostColdRuns = growth.ColdFreeRuns;
+        var allStarting = Task.WhenAll(starting);
+        using var stopDelay = CancellationTokenSource.CreateLinkedTokenSource(abort);
         try
         {
             // Only while a starting lane is still draining the queue: once they have all ended, early or
@@ -1141,7 +1143,11 @@ internal sealed partial class WarmSweep
             while (!abort.IsCancellationRequested && !queue.IsEmpty && !laneSpawnFailed
                 && starting.Any(t => !t.IsCompleted))
             {
-                await Task.Delay(TimeSpan.FromSeconds(1), pool.Time, abort);
+                await Task.WhenAny(Task.Delay(TimeSpan.FromSeconds(1), pool.Time, stopDelay.Token), allStarting);
+                if (abort.IsCancellationRequested || queue.IsEmpty || laneSpawnFailed || allStarting.IsCompleted)
+                {
+                    break;
+                }
                 // One fast lane isn't enough: another may still be on a much larger first mutant.
                 if (Enumerable.Range(1, workers).Any(
                         n => !Volatile.Read(ref laneMeasured[n]) && !starting[n - 1].IsCompleted))
@@ -1181,6 +1187,10 @@ internal sealed partial class WarmSweep
             }
         }
         catch (OperationCanceledException) { /* aborted: the lanes already running finish the story */ }
+        finally
+        {
+            stopDelay.Cancel();
+        }
 
         measureLanes = false;
         await Task.WhenAll(slots.OfType<Task>());

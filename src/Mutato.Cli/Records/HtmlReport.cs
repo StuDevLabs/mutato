@@ -141,18 +141,36 @@ internal static class HtmlReport
                 }
                 w.WriteEndArray();
             }
+            // Pre-render each file's syntax-highlighted lines and mutated snippets in parallel (each file is pure
+            // Roslyn lexing), then write the JSON in deterministic order so the test-name table stays stable.
+            var rendered = new RenderedFile?[reportable.Count];
+            if (reportable.Count > 1)
+            {
+                Parallel.For(0, reportable.Count, i =>
+                {
+                    var g = reportable[i];
+                    if (sources.TryGetValue(g.Key.File, out var text))
+                    {
+                        rendered[i] = RenderFile(Rel(g.Key.File, root), text, [.. g], outcome, g.Key.Target);
+                    }
+                });
+            }
+            else if (reportable.Count == 1 && sources.TryGetValue(reportable[0].Key.File, out var onlyText))
+            {
+                var g = reportable[0];
+                rendered[0] = RenderFile(Rel(g.Key.File, root), onlyText, [.. g], outcome, g.Key.Target);
+            }
+
             // Each test the mutants name, once: a mutant refers to its tests by their index here, so a name used by
             // a thousand mutants costs its bytes once.
             var names = new TestNameTable(tests);
             w.WriteStartArray("files");
-            foreach (var g in reportable)
+            foreach (var file in rendered)
             {
-                if (!sources.TryGetValue(g.Key.File, out var text))
+                if (file is not null)
                 {
-                    continue;
+                    WriteFile(w, file, outcome, coveredBy, names);
                 }
-
-                WriteFile(w, Rel(g.Key.File, root), text, [.. g], outcome, coveredBy, names, g.Key.Target);
             }
             w.WriteEndArray();
             w.WriteStartArray("testNames");
@@ -197,10 +215,14 @@ internal static class HtmlReport
         "if(!window.REPORT){document.querySelectorAll('script:not([type])').forEach(function(o){" +
         "var s=document.createElement('script');s.textContent=o.textContent;o.replaceWith(s)})}";
 
-    private static void WriteFile(
-        Utf8JsonWriter w, string relPath, string text, List<Mutant> fileMutants,
-        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy, TestNameTable names,
-        string? target = null)
+    private sealed record RenderedFile(
+        string RelPath,
+        string? Target,
+        List<string> Lines,
+        List<(Mutant Mutant, (int EndLine, List<string> Lines)? Mutated)> Mutants);
+
+    private static RenderedFile RenderFile(string relPath, string text, List<Mutant> fileMutants,
+        RunOutcome outcome, string? target)
     {
         var lineStarts = LineStarts(text);
         var hl = Classify(text);
@@ -211,22 +233,34 @@ internal static class HtmlReport
                          Pos(lineStarts, text, m.Source.StartLine, m.Source.StartColumn) + 1),
                 m, m.Source.StartLine, outcome.StatusOf(m), LeftOut(outcome, m)))
             .OrderBy(x => x.Start).ToList();
+        var lines = RenderLines(text, hl, spans);
+        var mutants = fileMutants
+            .OrderBy(m => m.Source!.StartLine)
+            .ThenBy(m => m.Id)
+            .Select(m => (m, MutatedLines(text, lineStarts, hl, m, outcome.StatusOf(m), LeftOut(outcome, m))))
+            .ToList();
+        return new RenderedFile(relPath, target, lines, mutants);
+    }
 
+    private static void WriteFile(
+        Utf8JsonWriter w, RenderedFile file,
+        RunOutcome outcome, IReadOnlyDictionary<int, string[]>? coveredBy, TestNameTable names)
+    {
         w.WriteStartObject();
-        w.WriteString("path", relPath);
-        if (target is not null)
+        w.WriteString("path", file.RelPath);
+        if (file.Target is not null)
         {
-            w.WriteString("target", target);
+            w.WriteString("target", file.Target);
         }
         w.WriteStartArray("lines");
-        foreach (var line in RenderLines(text, hl, spans))
+        foreach (var line in file.Lines)
         {
             w.WriteStringValue(line);
         }
         w.WriteEndArray();
 
         w.WriteStartArray("mutants");
-        foreach (var m in fileMutants.OrderBy(m => m.Source!.StartLine).ThenBy(m => m.Id))
+        foreach (var (m, mutated) in file.Mutants)
         {
             w.WriteStartObject();
             w.WriteNumber("id", m.Id);
@@ -273,7 +307,7 @@ internal static class HtmlReport
                 }
                 w.WriteEndArray();
             }
-            if (MutatedLines(text, lineStarts, hl, m, outcome.StatusOf(m), LeftOut(outcome, m)) is { } ml)
+            if (mutated is { } ml)
             {
                 w.WriteNumber("endLine", ml.EndLine);
                 w.WriteStartArray("ml");
@@ -332,12 +366,8 @@ internal static class HtmlReport
             return null;
         }
 
-        var mutated = text[..s] + m.Replacement + text[e..];
         int endLine = src.StartLine + m.Replacement.Count(c => c == '\n');
-
         int snipStart = lineStarts[Math.Min(src.StartLine, lineStarts.Count) - 1];
-        var mutatedStarts = LineStarts(mutated);
-        int snipEnd = endLine < mutatedStarts.Count ? mutatedStarts[endLine] - 1 : mutated.Length;
 
         // A multi-line lexical token (raw/verbatim string, block comment) crossing
         // the snippet start makes a snippet-scoped lex wrong — fall back.
@@ -349,6 +379,7 @@ internal static class HtmlReport
         List<string> lines;
         if (crossesToken)
         {
+            var mutated = text[..s] + m.Replacement + text[e..];
             lines = RenderLines(mutated, Classify(mutated), [pseudo]);
             int first = src.StartLine - 1, count = Math.Min(endLine - src.StartLine + 1, lines.Count - first);
             if (first < 0 || count <= 0 || first >= lines.Count)
@@ -360,7 +391,17 @@ internal static class HtmlReport
         }
         else
         {
-            var snippet = mutated[snipStart..snipEnd];
+            // The mutated snippet runs from the start of StartLine through the rest of the line after e,
+            // avoiding copying or scanning the whole file per mutant.
+            int tailEnd = text.IndexOf('\n', e);
+            if (tailEnd < 0)
+            {
+                tailEnd = text.Length;
+            }
+            var snippet = string.Concat(
+                text.AsSpan(snipStart, s - snipStart),
+                m.Replacement,
+                text.AsSpan(e, tailEnd - e));
             lines = RenderLines(snippet, Classify(snippet), [pseudo]);
         }
         return (endLine, lines);
