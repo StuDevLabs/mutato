@@ -121,8 +121,8 @@ sealed partial class DisableComments
     // ----- the Stryker spelling -----
 
     // A category Stryker spreads over several mutators (MutationOperators.StrykerShared) is held as one kind per
-    // mutator, `Pattern(Logical)`. Each mutant of it is the kind of the mutator that makes the same change; a forced
-    // condition Stryker makes no mutant for keeps the bare category, which only `all` holds.
+    // mutator, `Pattern(Logical)`. Each mutant of it is the kind of the mutator that makes the same change; one Stryker
+    // has no counterpart to (some forced conditions, a removed `?.`) keeps the bare category, which only `all` holds.
     private static string Part(string category, string mutator) => $"{category}({mutator})";
 
     private static string StrykerKind(SyntaxNode loc, string category, string symbol) => category switch
@@ -131,6 +131,8 @@ sealed partial class DisableComments
         "ForcedConditional" when loc.Parent is ConditionalExpressionSyntax t && t.Condition == loc
             => Part(category, "Conditional"),
         "ForcedConditional" when StrykerNegates(loc) => Part(category, "Boolean"),
+        "NullHandling" when symbol is "a ?? b -> a" or "a ?? b -> b" => Part(category, "NullCoalescing"),
+        "NullHandling" when symbol is "??= -> =" => Part(category, "Assignment"),
         _ => category,
     };
 

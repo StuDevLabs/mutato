@@ -30,6 +30,16 @@ sealed partial class SchemataRewriter
 
     private bool NullHandlingOn => _gated.Contains(GatedOperator.NullHandling);
 
+    // The `??` and `??=` sites the gate holds back still show their mutants to the disable comments, as the forced
+    // conditions do (ForceCondition), so a Stryker `NullCoalescing` comment isn't warned about as covering nothing.
+    private void ShowToComments(SyntaxNode loc, IEnumerable<string> symbols)
+    {
+        foreach (var symbol in symbols)
+        {
+            _comments.Reason(loc, NullHandlingCategory, symbol);
+        }
+    }
+
     // Proven, not assumed: NotNull flow state on a value whose type carries an annotation.
     private bool ProvenNonNull(ExpressionSyntax e) =>
         _model.GetTypeInfo(e).Nullability is { FlowState: NullableFlowState.NotNull } n
@@ -62,6 +72,12 @@ sealed partial class SchemataRewriter
             mutants.Add((rewritten.Right, "a ?? b -> b", node.Right.ToString()));
         }
 
+        if (!NullHandlingOn)
+        {
+            ShowToComments(node, mutants.Select(m => m.Item2));
+            return rewritten;
+        }
+
         return mutants.Count == 0 ? rewritten : Schemata(node, rewritten, NullHandlingCategory, mutants);
     }
 
@@ -92,13 +108,19 @@ sealed partial class SchemataRewriter
     public override SyntaxNode? VisitAssignmentExpression(AssignmentExpressionSyntax node)
     {
         var rewritten = (AssignmentExpressionSyntax)base.VisitAssignmentExpression(node)!;
-        if (!NullHandlingOn || !node.IsKind(SyntaxKind.CoalesceAssignmentExpression)
+        if (!NullHandlingOn && _comments.IsEmpty || !node.IsKind(SyntaxKind.CoalesceAssignmentExpression)
             || node.Parent is ExpressionStatementSyntax || IsDiscarded(node)
             || !CoalesceAssignmentMutable(node)
             || _model.GetTypeInfo(node).Type is not { TypeKind: not TypeKind.Error } site
             || _model.GetTypeInfo(node.Left).Type is not { } target
             || !SymbolEqualityComparer.Default.Equals(site, target))
         {
+            return rewritten;
+        }
+
+        if (!NullHandlingOn)
+        {
+            ShowToComments(node, ["??= -> ="]);
             return rewritten;
         }
 
@@ -151,7 +173,7 @@ sealed partial class SchemataRewriter
     // to one arm's block (CS0103 after it), so that is refused as everywhere else.
     private StatementSyntax? NullHandlingStatement(ExpressionStatementSyntax node, ExpressionStatementSyntax rw)
     {
-        if (!NullHandlingOn || DeclaresVariable(node) || node.ContainsDirectives)
+        if (!NullHandlingOn && _comments.IsEmpty || DeclaresVariable(node) || node.ContainsDirectives)
         {
             return null;
         }
@@ -160,12 +182,18 @@ sealed partial class SchemataRewriter
             && asn.IsKind(SyntaxKind.CoalesceAssignmentExpression) && CoalesceAssignmentMutable(asn)
             && rw.Expression is AssignmentExpressionSyntax rwAsn)
         {
+            if (!NullHandlingOn)
+            {
+                ShowToComments(node, ["??= -> ="]);
+                return null;
+            }
+
             return StmtSwitch(node, rw,
                 ExpressionStatement(AssignmentExpression(SyntaxKind.SimpleAssignmentExpression, rwAsn.Left,
                     rwAsn.Right)), NullHandlingCategory, "??= -> =", $"{asn.Left} = {asn.Right};");
         }
 
-        if (node.Expression is ConditionalAccessExpressionSyntax ca
+        if (NullHandlingOn && node.Expression is ConditionalAccessExpressionSyntax ca
             && rw.Expression is ConditionalAccessExpressionSyntax rwCa
             && ConditionalAccessRemovals(ca, rwCa, site: null) is { Count: > 0 } removals)
         {
