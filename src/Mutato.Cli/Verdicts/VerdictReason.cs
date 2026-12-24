@@ -21,11 +21,15 @@ internal static class VerdictReason
     /// <param name="freshKill">A kill re-read rule already satisfied because the first reading ran in a fresh worker.</param>
     public static string WarmPath(SweepKind kind, KillReread reread, SurvivorRead survivor, bool cleanReplayed,
         bool sharedRedecided, int carriedFrom, bool fileReadVoided, bool trustedKill, bool requeued,
-        KillReread freshKill = KillReread.None)
+        KillReread freshKill = KillReread.None, bool overstayRedecided = false)
     {
         if (cleanReplayed)
         {
             return "fresh worker, re-decided after its failing test failed again with no mutant active";
+        }
+        if (overstayRedecided)
+        {
+            return "fresh worker, re-decided after a sibling test overstayed following a failure";
         }
         if (sharedRedecided || kind == SweepKind.SharedFailureRecheck)
         {

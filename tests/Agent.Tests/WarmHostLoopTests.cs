@@ -79,26 +79,36 @@ public class WarmHostLoopTests
     private static Task<string[]> Serve(FakeHost host, params string[] commands) =>
         Serve(host, new FakeTimeProvider(), commands);
 
-    private static async Task<string[]> Serve(FakeHost host, TimeProvider time, params string[] commands)
+    private static async Task<string[]> Serve(FakeHost host, TimeProvider time, StringWriter output,
+        Action<int>? exit, params string[] commands)
     {
         var input = new StringReader(string.Join(Environment.NewLine, commands));
-        var output = new StringWriter();
-        await WarmHostLoop.ServeAsync(host, input, output, time);
+        await WarmHostLoop.ServeAsync(host, input, TextWriter.Synchronized(output), time, exit: exit);
         return output.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
     }
 
+    private static Task<string[]> Serve(FakeHost host, TimeProvider time, Action<int>? exit,
+        params string[] commands) =>
+        Serve(host, time, new StringWriter(), exit, commands);
+
+    private static Task<string[]> Serve(FakeHost host, TimeProvider time, params string[] commands) =>
+        Serve(host, time, exit: null, commands);
+
     /// <summary>A fake clock moved one watchdog beat at a time, each once the loop's watchdog waits on it, so a
     /// test's budget runs out on the loop's own clock after a known number of beats.</summary>
-    private sealed class WatchdogClock : FakeTimeProvider
+    private sealed class WatchdogClock(bool advanceGrace = false) : FakeTimeProvider
     {
         private static readonly TimeSpan Beat = TimeSpan.FromMilliseconds(100);
+        private static readonly TimeSpan Grace = TimeSpan.FromMilliseconds(500);
         private readonly SemaphoreSlim waiting = new(0);
+        private TimeSpan nextStep = Beat;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             var timer = base.CreateTimer(callback, state, dueTime, period);
-            if (dueTime == Beat)
+            if (dueTime == Beat || (advanceGrace && dueTime == Grace))
             {
+                nextStep = dueTime;
                 waiting.Release();
             }
 
@@ -115,7 +125,7 @@ public class WarmHostLoopTests
                     return await work;
                 }
 
-                Advance(Beat);
+                Advance(nextStep);
             }
         }
     }
@@ -1461,5 +1471,205 @@ public class WarmHostLoopTests
         await Assert.That(afterFirst.Where(l => l == "PRG 1" || l.StartsWith("PRG 1 ", StringComparison.Ordinal)))
             .IsEmpty();
         await Assert.That(afterFirst.Any(l => l.StartsWith("RES 2 ", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
+    public async Task Overstay_after_clean_kill_emits_res_with_worker_exiting_instead_of_discarding_kill()
+    {
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, _) =>
+            {
+                sink.CaseStarting("A", "A");
+                sink.CaseStarting("B", "B");
+                sink.Result("A", passed: false, 2.0, "A — boom");
+                sink.CaseFinished("A");
+                ready.TrySetResult();
+                // Sibling B ignores cancellation and stays stuck until the fake exit releases it.
+                await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                return default;
+            },
+        };
+        var clock = new WatchdogClock(advanceGrace: true);
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(17, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }, cleanReplay: true),
+            "BYE");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
+        await Assert.That(
+            lines.Any(l => l.StartsWith(WorkerProtocol.OverstayPrefix, StringComparison.Ordinal))).IsFalse();
+        var resLines = lines.Where(l => l.StartsWith("RES ", StringComparison.Ordinal)).ToArray();
+        await Assert.That(resLines.Length).IsEqualTo(1);
+        var res = RunResult.Parse(resLines[0])!.Value;
+        await Assert.That((res.MutantId, res.Failed, res.Cancelled, res.GuardKill, res.KilledBy, res.Detail))
+            .IsEqualTo((17, 1, false, false, "A", "A — boom"));
+        await Assert.That(res.CleanReplay).IsNull();
+        await Assert.That(res.WorkerExiting).IsTrue();
+        await Assert.That(MutantContext.ActiveId).IsEqualTo(0);
+        await Assert.That(MutantContext.DeadlineToken.CanBeCanceled).IsFalse();
+    }
+
+    [Test]
+    public async Task Clean_kill_with_large_budget_stuck_sibling_exits_after_bail_unwind_grace_with_res()
+    {
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, _) =>
+            {
+                sink.CaseStarting("Fast", "Fast");
+                sink.CaseStarting("Slow", "Slow");
+                sink.Result("Fast", passed: false, 1.0, "Fast — assertion");
+                sink.CaseFinished("Fast");
+                ready.TrySetResult();
+                await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                return default;
+            },
+        };
+        var clock = new WatchdogClock();
+        var start = clock.GetTimestamp();
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(23, 60_000, 20_000, 0, new[] { ("Fast", 1_000), ("Slow", 60_000) }),
+            "BYE");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
+        await Assert.That(clock.GetElapsedTime(start).TotalMilliseconds).IsLessThan(2_000);
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((res.MutantId, res.Failed, res.Cancelled, res.KilledBy, res.WorkerExiting))
+            .IsEqualTo((23, 1, false, "Fast", true));
+    }
+
+    [Test]
+    public async Task Overstay_without_clean_kill_or_after_guard_kill_emits_no_res()
+    {
+        // Plain hang with no failing test: emits OVS and exits 87 without RES.
+        var hangExited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hangOutput = new StringWriter();
+        string[]? hangLinesAtExit = null;
+        var hangHost = new FakeHost
+        {
+            OnRunTests = async (_, _, _, sink, _) =>
+            {
+                sink.CaseStarting("Hang", "Hang");
+                await hangExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                return default;
+            },
+        };
+        var hangClock = new WatchdogClock(advanceGrace: true);
+        await hangClock.Drive(Serve(host: hangHost, time: hangClock, output: hangOutput, exit: code =>
+                {
+                    hangLinesAtExit = hangOutput.ToString()
+                        .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                    hangExited.TrySetResult(code);
+                },
+                RunCommand.Format(24, 60_000, 1_500, 0, new[] { ("Hang", 150) }),
+                "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await hangExited.Task).IsEqualTo(WorkerExit.Overstay);
+        await Assert.That(hangLinesAtExit!).Contains("OVS 24 Hang");
+        await Assert.That(hangLinesAtExit!.Where(l => l.StartsWith("RES ", StringComparison.Ordinal))).IsEmpty();
+
+        // Guard kill followed by stuck sibling: not a clean assertion kill, so overstay exits without RES.
+        var guardExited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guardRecorded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var guardOutput = new StringWriter();
+        string[]? guardLinesAtExit = null;
+        var guardHost = new FakeHost
+        {
+            OnRunTests = async (_, _, _, sink, _) =>
+            {
+                sink.CaseStarting("A", "A");
+                sink.CaseStarting("B", "B");
+                MutantContext.ArmDeadline(1);
+                await Task.Delay(20);
+                try
+                {
+                    MutantContext.Checkpoint();
+                }
+                catch (Exception e) when (e.GetType().Name == "MutationTimeoutException") { }
+
+                sink.Result("A", passed: false, 1.0, "deadline");
+                sink.CaseFinished("A");
+                guardRecorded.TrySetResult();
+                await guardExited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                return default;
+            },
+        };
+        var guardClock = new WatchdogClock(advanceGrace: true);
+        var guardServe = Serve(host: guardHost, time: guardClock, output: guardOutput, exit: code =>
+            {
+                guardLinesAtExit = guardOutput.ToString()
+                    .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+                guardExited.TrySetResult(code);
+            },
+            RunCommand.Format(25, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }),
+            "BYE");
+        await guardRecorded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await guardClock.Drive(guardServe).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await guardExited.Task).IsEqualTo(WorkerExit.Overstay);
+        await Assert.That(guardLinesAtExit!.Where(l => l.StartsWith("RES ", StringComparison.Ordinal))).IsEmpty();
+        await Assert.That(guardLinesAtExit!.Where(l => l.StartsWith("OVS ", StringComparison.Ordinal))).IsEmpty();
+    }
+
+    [Test]
+    public async Task Overstay_after_clean_kill_preserves_carried_exception_origin()
+    {
+        CarriedExceptions.Install();
+        var cached = new Lazy<int>(() => throw new InvalidOperationException("cached boom"));
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var host = new FakeHost
+        {
+            OnRunTests = async (_, _, _, sink, _) =>
+            {
+                if (MutantContext.ActiveId == 71)
+                {
+                    try
+                    {
+                        _ = cached.Value;
+                    }
+                    catch (InvalidOperationException e)
+                    {
+                        sink.Result("A", passed: false, 1.0, e.Message);
+                    }
+                    return default;
+                }
+
+                sink.CaseStarting("A", "A");
+                sink.CaseStarting("B", "B");
+                try
+                {
+                    _ = cached.Value;
+                }
+                catch (InvalidOperationException e)
+                {
+                    sink.Result("A", passed: false, 1.0, e.Message);
+                }
+                sink.CaseFinished("A");
+                ready.TrySetResult();
+                await exited.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                return default;
+            },
+        };
+        var clock = new WatchdogClock(advanceGrace: true);
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(71, 60_000, 1_500, 0, new[] { ("A", 150) }),
+            RunCommand.Format(72, 60_000, 1_500, 0, new[] { ("A", 150), ("B", 150) }),
+            "BYE");
+        await ready.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
+        var res = lines.Select(RunResult.Parse).Where(r => r is { MutantId: 72 }).Single()!.Value;
+        await Assert.That((res.CarriedFrom, res.WorkerExiting, res.KilledBy)).IsEqualTo((71, true, "A"));
     }
 }
