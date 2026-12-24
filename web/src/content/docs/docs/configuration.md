@@ -698,9 +698,13 @@ on:
 A run starts many test processes: the coverage pass, a worker per lane and a
 fresh one each time a mutant hangs or crashes it, and a cold run for each mutant
 that needs a fresh process. Each would JIT-compile the same framework, test and
-target code. So after the build, mutato compiles the assemblies in the tests'
-output folder to native code (ReadyToRun) with crossgen2, once for the whole
-run. The run prints how many it precompiled and how long that took.
+target code. So after the build, mutato compiles the assemblies the suite's host
+loads in the tests' output folder to native code (ReadyToRun) with crossgen2,
+once for the whole run. Already-cached images are installed right away; uncached
+assemblies compile in the background while the coverage pass runs and install
+before the sweep starts, and cold-cache runs with too few mutants to pay back
+the compile cost (or `--baseline-only`) skip compiling uncached assemblies. The
+run prints how many it precompiled and how long that took.
 
 - **Only optimized assemblies.** Packages are compiled, and so are your own
   assemblies when you build Release (`-c Release`) and the code under test,

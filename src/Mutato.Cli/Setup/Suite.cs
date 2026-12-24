@@ -121,10 +121,18 @@ internal sealed class Suite : IDisposable
     }
 
     /// <summary>How many assemblies in the tests' output folder precompiling put native code in for this run
-    /// (<see cref="Build.Precompile"/>): 0 when it was off.</summary>
+    /// (<see cref="Build.Precompile"/>): 0 when it was off or deferred until after coverage.</summary>
     public int Precompiled
     {
-        get; init;
+        get; set;
+    }
+
+    /// <summary>Uncached assemblies deferred to compile in the background during this suite's coverage pass,
+    /// installed before its sweep starts. Null when warm-cache installation finished everything or precompile is off.
+    /// </summary>
+    public PrecompilePending? PendingPrecompile
+    {
+        get; set;
     }
 
     /// <summary>Whether <paramref name="m"/> is a mutant of a target this suite reaches.</summary>

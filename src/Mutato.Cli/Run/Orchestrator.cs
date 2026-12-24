@@ -146,25 +146,6 @@ internal static partial class Orchestrator
                     ? RecheckMemory.BuildFingerprint(Path.GetDirectoryName(b.Tests)!)
                     : null)
             .ToArray();
-        // A reason precompiling is off (a runtime that isn't installed) is usually every suite's: it is said once.
-        var precompileOffSaid = new HashSet<string>(StringComparer.Ordinal);
-        var precompiled = new int[builds.Count];
-        for (var k = 0; k < builds.Count; k++)
-        {
-            if (suitePlans[k].Precompile)
-            {
-                precompiled[k] = Precompile.Suite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, plan.Time,
-                    abort.Token);
-            }
-        }
-        // Precompiling stops at a Ctrl-C and leaves the rest to the JIT, so the run must stop here itself.
-        if (abort.Aborted)
-        {
-            SetupLog.Refuse($"aborted ({abort.Why}) — nothing was mutated or scored.");
-            return 130;
-        }
-        var tBuild = plan.Time.GetElapsedTime(runBegan);
-        gui?.Phase("build", "done", RunCards.Seconds(tBuild.TotalSeconds));
 
         var names = suitePlans.Count == 1
             ? [Path.GetFileNameWithoutExtension(builds[0].Tests)]
@@ -174,9 +155,11 @@ internal static partial class Orchestrator
             Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached
                 || reached.Contains(targets[i].Project, PathCanon.Comparer)).ToList(),
             names[k], k, suitePlans.Count)
-        { BuiltFingerprint = builtFingerprints[k], Precompiled = precompiled[k] })).ToList();
+        { BuiltFingerprint = builtFingerprints[k] })).ToList();
         try
         {
+            // A reason precompiling is off (a runtime that isn't installed) is usually every suite's: it is said once.
+            var precompileOffSaid = new HashSet<string>(StringComparer.Ordinal);
             foreach (var s in suites)
             {
                 // A suite the selection leaves nothing in takes no part, so its host can't refuse the run; it is said
@@ -185,12 +168,28 @@ internal static partial class Orchestrator
                 {
                     continue;
                 }
-                if (!await s.Suite.SettleHostAsync(s.Suite.Mine(catalog), abort.Token,
+                var mine = s.Suite.Mine(catalog);
+                if (!await s.Suite.SettleHostAsync(mine, abort.Token,
                         built.Droppable ? built.Hosts[s.Suite.Index] : null))
                 {
                     return 1;
                 }
+                if (s.Suite.Plan.Precompile)
+                {
+                    var work = new PrecompileWork(mine.Count, mine.Count(m => m.RunsOncePerProcess), plan.BaselineOnly);
+                    var (installed, pending) = Precompile.PrepareSuite(run, s.Suite.Tests, s.Suite.Plan.TestsProject,
+                        s.Suite.EffHost, work, precompileOffSaid, plan.Time);
+                    s.Suite.Precompiled = installed;
+                    s.Suite.PendingPrecompile = pending;
+                }
             }
+            if (abort.Aborted)
+            {
+                SetupLog.Refuse($"aborted ({abort.Why}) — nothing was mutated or scored.");
+                return 130;
+            }
+            var tBuild = plan.Time.GetElapsedTime(runBegan);
+            gui?.Phase("build", "done", RunCards.Seconds(tBuild.TotalSeconds));
             return await ScoreAsync(plan, run, abort, runBegan, suites, catalog, disabled, keyCatalog, targets, displayName,
                 recovery, tBuild, onBaseline);
         }
@@ -295,6 +294,11 @@ internal static partial class Orchestrator
             {
                 ui.SuiteCovering(s.Name, s.Suite.Index, suites.Count);
             }
+            // Any cold-cache compilation overlaps the coverage pass in the background (compiling into the cache only,
+            // so the tests' output folder stays untouched) and installs before routing and the sweep. An early exit
+            // (red baseline, abort, skipped suite) cancels and drains it on dispose.
+            await using var precompile = Precompile.StartBackground(s.Suite.PendingPrecompile, run, plan.Time,
+                abort.Token);
             if (await s.Coverage.CoverAsync(ui, run, abort, s.Suite.Mine(catalog)) is { } stopped)
             {
                 return stopped;
@@ -307,6 +311,16 @@ internal static partial class Orchestrator
             }
             if (!plan.BaselineOnly)
             {
+                if (precompile is not null)
+                {
+                    s.Suite.Precompiled += await precompile.FinishAndInstallAsync(ui, abort.Token);
+                    if (abort.Aborted)
+                    {
+                        await ui.StopAsync();
+                        SetupLog.Refuse($"aborted ({abort.Why}) after the baseline — no mutants were scored.");
+                        return 130;
+                    }
+                }
                 // Over the mutants of the targets it reaches (ADR 0002).
                 s.Coverage.Route(ui, s.Suite.Mine(catalog), historyFile, historyKeys, runBegan);
             }
