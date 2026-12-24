@@ -35,9 +35,21 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private readonly Dictionary<string, string> classFixtures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> collectionFixtures = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> casesSharingFixture = new(StringComparer.Ordinal);
+    // Staging metadata filled during discovery: cases sharing a class/collection fixture or an explicit
+    // orderer stay together in one stage so fixture lifecycles and declared ordering are never split.
+    private readonly Dictionary<int, string> atomicGroupOfIndex = [];
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, double> observedMs =
+        new(StringComparer.Ordinal);
+    private bool assemblyChecked;
+    private bool canStage = true;
+#if MUTATO_XUNIT4
+    private bool assemblyOrdersClasses;
+#endif
+    private bool assemblyOrdersCases;
     private InProcessFrontController? controller;
     private ITestFrameworkDiscoveryOptions? findOpts;
     private ITestFrameworkExecutionOptions? runOpts;
+    private ITestFrameworkExecutionOptions? failFastRunOpts;
     private Func<ITestCase, bool> filter = _ => true;
     private Type[]? types;
 
@@ -90,6 +102,14 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         findOpts = TestFrameworkOptions.ForDiscovery(config);
         runOpts = TestFrameworkOptions.ForExecution(config);
 
+        var fastConfig = new TestAssemblyConfiguration();
+        XunitTestConfig.Load(fastConfig, testDll);
+        // StopOnFail + SynchronousMessageReporting stop xUnit scheduling the next test in a
+        // collection before the failure message reaches the sink and cancels the token.
+        fastConfig.StopOnFail = true;
+        fastConfig.SynchronousMessageReporting = true;
+        failFastRunOpts = TestFrameworkOptions.ForExecution(fastConfig);
+
         if (types is { Length: 0 })
         {
             return; // the selection kept no class: the baseline sees no tests and refuses the run
@@ -105,10 +125,12 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
                     var uid = uidOfUniqueId[testCase.UniqueID] = stableUids.Next(KeyOf(testCase));
                     if (filter(testCase))
                     {
+                        var idx = cases.Count;
                         cases.Add(testCase);
-                        indexOfUid[uid] = cases.Count - 1;
+                        indexOfUid[uid] = idx;
                         ShareFixture(classFixtures, testCase.TestClass?.UniqueID, uid);
                         ShareFixture(collectionFixtures, testCase.TestCollection.UniqueID, uid);
+                        RecordStagingMetadata(testCase, idx);
                     }
                 }
                 return new ValueTask<bool>(true);
@@ -194,6 +216,99 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     public string? DisplayName(string uid) =>
         indexOfUid.TryGetValue(uid, out var index) ? cases[index].TestCaseDisplayName : null;
 
+    private void RecordStagingMetadata(ITestCase testCase, int idx)
+    {
+        if (!assemblyChecked)
+        {
+            assemblyChecked = true;
+            var asm = testCase.TestCollection.TestAssembly;
+            if (asm is IXunitTestAssembly xAsm && xAsm.AssemblyFixtureTypes.Count > 0)
+            {
+                // Each controller.Run builds and disposes assembly fixtures; avoid repeating that work.
+                canStage = false;
+            }
+#if MUTATO_XUNIT4
+            if (asm is ICoreTestAssembly cAsm)
+            {
+                if (cAsm.TestCollectionOrderer is not null)
+                {
+                    canStage = false;
+                }
+
+                assemblyOrdersClasses = cAsm.TestClassOrderer is not null;
+                assemblyOrdersCases = cAsm.TestCaseOrderer is not null || cAsm.TestMethodOrderer is not null;
+            }
+#else
+            if (asm is IXunitTestAssembly oAsm)
+            {
+                if (oAsm.TestCollectionOrderer is not null)
+                {
+                    canStage = false;
+                }
+
+                assemblyOrdersCases = oAsm.TestCaseOrderer is not null;
+            }
+#endif
+        }
+
+        if (GroupKeyOf(testCase) is { } groupKey)
+        {
+            atomicGroupOfIndex[idx] = groupKey;
+        }
+    }
+
+    private string? GroupKeyOf(ITestCase testCase)
+    {
+        var col = testCase.TestCollection;
+        var colGrouped = col is IXunitTestCollection xCol
+            && (xCol.CollectionFixtureTypes.Count > 0 || xCol.ClassFixtureTypes.Count > 0);
+#if MUTATO_XUNIT4
+        colGrouped |= assemblyOrdersClasses
+            || (col is ICoreTestCollection cCol
+                && (cCol.TestCaseOrderer is not null
+                    || cCol.TestClassOrderer is not null
+                    || cCol.TestMethodOrderer is not null));
+#else
+        colGrouped |= col is IXunitTestCollection oCol && oCol.TestCaseOrderer is not null;
+#endif
+        if (colGrouped)
+        {
+            return "col:" + col.UniqueID;
+        }
+
+        if (testCase.TestClass is { } cls)
+        {
+            var clsGrouped = assemblyOrdersCases
+                || (cls is IXunitTestClass xCls && xCls.ClassFixtureTypes.Count > 0);
+#if MUTATO_XUNIT4
+            clsGrouped |= cls is ICoreTestClass cCls
+                && (cCls.TestCaseOrderer is not null || cCls.TestMethodOrderer is not null);
+#else
+            clsGrouped |= cls is IXunitTestClass oCls && oCls.TestCaseOrderer is not null;
+#endif
+            if (clsGrouped)
+            {
+                return "cls:" + cls.UniqueID;
+            }
+        }
+
+#if MUTATO_XUNIT4
+        if (testCase.TestMethod is ICoreTestMethod cMethod && cMethod.TestCaseOrderer is not null)
+        {
+            return "mth:" + testCase.TestMethod.UniqueID;
+        }
+#endif
+        return null;
+    }
+
+    internal void RecordObservedDuration(string uid, double millis)
+    {
+        if (millis >= 0)
+        {
+            observedMs[uid] = millis;
+        }
+    }
+
     // FindAndRun, not Run(cases): it executes in the runner's canonical order, as a full pass under
     // the suite's own runner does. Order-sensitive suites fail their baseline otherwise.
     public async Task RunAllAsync(IMutatoRunSink sink)
@@ -208,37 +323,103 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
             new CancellationTokenSource(), types);
     }
 
-    public async Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct)
+    public async Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct,
+        bool failFast = false, IReadOnlyDictionary<string, int>? caseBudgets = null)
     {
         EnterContext();
-        IReadOnlyCollection<ITestCase> run = cases;
-        if (uids.Count > 0)
-        {
-            var selected = new List<int>(uids.Count);
-            foreach (var uid in uids)
-            {
-                if (indexOfUid.TryGetValue(uid, out var index))
-                {
-                    selected.Add(index);
-                }
-            }
-#if MUTATO_XUNIT4
-            // In discovery order, whatever order the uids came in: MTP's adapter filters discovery
-            // with a set, and it is the order the suite's own run would use.
-            selected.Sort();
-#endif
-            run = selected.ConvertAll(i => cases[i]);
-        }
+        var execOpts = failFast ? failFastRunOpts! : runOpts!;
 
         // Linked rather than shared because xUnit can cancel its own source on internal failures;
         // either way the verdict must read "cancelled".
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+
+        if (uids.Count == 0)
+        {
+            await RunOneBatchAsync(cases, sink, execOpts, failFast, cts);
+            return cts.IsCancellationRequested;
+        }
+
+        var selected = new List<(int Index, string Uid)>(uids.Count);
+        var seen = new HashSet<int>();
+        foreach (var uid in uids)
+        {
+            if (indexOfUid.TryGetValue(uid, out var index) && seen.Add(index))
+            {
+                selected.Add((index, uid));
+            }
+        }
+
+        if (selected.Count == 0)
+        {
+            return cts.IsCancellationRequested;
+        }
+
+        if (!failFast || !canStage || selected.Count == 1)
+        {
+            var indices = selected.ConvertAll(s => s.Index);
+#if MUTATO_XUNIT4
+            // In discovery order, whatever order the uids came in: MTP's adapter filters discovery
+            // with a set, and it is the order the suite's own run would use.
+            indices.Sort();
+#endif
+            await RunOneBatchAsync(indices.ConvertAll(i => cases[i]), sink, execOpts, failFast, cts);
+            return cts.IsCancellationRequested;
+        }
+
+        // xUnit runs collections in parallel in random order and orders cases within a class by hash,
+        // so passing every covering test in one controller.Run discards the caller's known-killer-first
+        // and fastest-first priority order and starts slow tests alongside 1ms tests. Execute in
+        // geometrically growing stages in priority order, keeping fixture-sharing and explicitly-ordered
+        // groups intact and sorting within each stage into canonical discovery order.
+        var stages = TestStagePlanner.Plan(selected, i => atomicGroupOfIndex.GetValueOrDefault(i),
+            u => EstimateMs(u, caseBudgets));
+        foreach (var stage in stages)
+        {
+            if (cts.IsCancellationRequested)
+            {
+                break;
+            }
+#if MUTATO_XUNIT4
+            stage.Sort();
+#endif
+            var batch = stage.ConvertAll(i => cases[i]);
+            if (await RunOneBatchAsync(batch, sink, execOpts, failFast, cts))
+            {
+                break;
+            }
+        }
+
+        return cts.IsCancellationRequested;
+    }
+
+    private async Task<bool> RunOneBatchAsync(IReadOnlyCollection<ITestCase> batch, IMutatoRunSink sink,
+        ITestFrameworkExecutionOptions execOpts, bool failFast, CancellationTokenSource cts)
+    {
+        var msgSink = new DriverMessageSink(sink, this, config, failFast, cts);
         try
         {
-            await controller!.Run(new DriverMessageSink(sink, this, config), runOpts!, run, cts);
+            await controller!.Run(msgSink, execOpts, batch, cts);
         }
         catch (OperationCanceledException) { }
-        return cts.IsCancellationRequested;
+        return msgSink.SawFailure;
+    }
+
+    // Estimates a test's unmutated cost for stage sizing: observed duration in this worker first,
+    // otherwise inferred from the orchestrator's per-test budget (clamped at 1000ms for <=125ms tests,
+    // and 4 * baseline + 500 above that).
+    private double EstimateMs(string uid, IReadOnlyDictionary<string, int>? caseBudgets)
+    {
+        if (observedMs.TryGetValue(uid, out var ms))
+        {
+            return Math.Max(ms, 0.5);
+        }
+
+        if (caseBudgets is not null && caseBudgets.TryGetValue(uid, out var budget) && budget > 1000)
+        {
+            return Math.Max(125.0, (budget - 500) / 4.0);
+        }
+
+        return 1.0;
     }
 
     /// <summary>TestContext is an AsyncLocal, so an earlier entry's setup died with its async flow.
@@ -256,16 +437,21 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 internal sealed class DriverMessageSink(
     IMutatoRunSink sink,
     XunitTestDriver driver,
-    TestAssemblyConfiguration config) : IMessageSink
+    TestAssemblyConfiguration config,
+    bool failFast = false,
+    CancellationTokenSource? cts = null) : IMessageSink
 {
     private readonly bool failSkips = config.FailSkipsOrDefault;
     private readonly bool failWarnings = config.FailTestsWithWarningsOrDefault;
     private string? firstStartedUid;
+    private int sawFailure;
 #if MUTATO_XUNIT4
     // xUnit's unique id for each method, class and collection the run started a test in → the first such test.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> firstStartedIn =
         new(StringComparer.Ordinal);
 #endif
+
+    public bool SawFailure => Volatile.Read(ref sawFailure) != 0;
 
     public bool OnMessage(IMessageSinkMessage message)
     {
@@ -296,11 +482,10 @@ internal sealed class DriverMessageSink(
                     "a warning, with failWarn set: " + passed.Warnings[0]);
                 break;
             case ITestPassed passed:
-                sink.Result(
-                    driver.Uid(passed.TestCaseUniqueID),
-                    passed: true,
-                    (double)passed.ExecutionTime * 1000.0,
-                    null);
+                var passedUid = driver.Uid(passed.TestCaseUniqueID);
+                var passedMs = (double)passed.ExecutionTime * 1000.0;
+                driver.RecordObservedDuration(passedUid, passedMs);
+                sink.Result(passedUid, passed: true, passedMs, null);
                 break;
             case ITestFailed failed:
                 Fail(driver.Uid(failed.TestCaseUniqueID), failed.ExecutionTime, Describe(failed));
@@ -316,6 +501,7 @@ internal sealed class DriverMessageSink(
                 break;
 #if MUTATO_XUNIT4
             case IErrorMetadata error when IsCleanupFailure(message) && firstStartedUid is { } first:
+                Volatile.Write(ref sawFailure, 1);
                 sink.Result(
                     ChargedTo(message, first),
                     passed: false,
@@ -324,7 +510,8 @@ internal sealed class DriverMessageSink(
                 break;
 #endif
         }
-        return true;
+
+        return !(failFast && (SawFailure || cts?.IsCancellationRequested == true));
     }
 
 #if MUTATO_XUNIT4
@@ -349,6 +536,7 @@ internal sealed class DriverMessageSink(
 
     private void Fail(string uid, decimal executionTime, string why)
     {
+        Volatile.Write(ref sawFailure, 1);
         var name = driver.DisplayName(uid) ?? uid;
         sink.Result(uid, passed: false, (double)executionTime * 1000.0, name + " — " + why);
     }

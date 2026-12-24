@@ -538,8 +538,8 @@ internal sealed partial class WarmSweep
                         results.NoAnswer[m.Id] = 0;
                     }
 
-                    // A worker that gave no answer, or holds a cached failure, can't go on.
-                    if (freshWorkers || r is null or { CarriedFrom: > 0 })
+                    // A worker that gave no answer, holds a cached failure, or exited on sibling overstay can't go on.
+                    if (freshWorkers || r is null or { CarriedFrom: > 0 } or { WorkerExiting: true })
                     {
                         worker.Kill("alone-done");
                         worker = null;

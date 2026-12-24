@@ -58,9 +58,9 @@ public class StartupCoverageTests
         string ReasonOf(string replacement) =>
             nodes.Single(m => m["replacement"]!.GetValue<string>() == replacement)["statusReason"]!.GetValue<string>();
 
-        // A named test fails on it warm, and again in a fresh worker: a kill that needed no cold run.
+        // A named test fails on it in a fresh worker (directly or on a second read): a kill that needed no cold run.
         await Assert.That(StatusOf("x / 2")).IsEqualTo("Killed");
-        await Assert.That(ReasonOf("x / 2")).StartsWith("fresh worker, a warm-first kill read a second time");
+        await Assert.That(ReasonOf("x / 2")).StartsWith("fresh worker, a warm-first kill");
         // The named test passes and only the startup value is pinned. Keeping the warm reading
         // would make this a false survivor, so it has to reach the cold run.
         await Assert.That(StatusOf("x - 10")).IsEqualTo("Killed");

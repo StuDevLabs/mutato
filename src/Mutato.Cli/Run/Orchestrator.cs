@@ -146,25 +146,6 @@ internal static partial class Orchestrator
                     ? RecheckMemory.BuildFingerprint(Path.GetDirectoryName(b.Tests)!)
                     : null)
             .ToArray();
-        // A reason precompiling is off (a runtime that isn't installed) is usually every suite's: it is said once.
-        var precompileOffSaid = new HashSet<string>(StringComparer.Ordinal);
-        var precompiled = new int[builds.Count];
-        for (var k = 0; k < builds.Count; k++)
-        {
-            if (suitePlans[k].Precompile)
-            {
-                precompiled[k] = Precompile.Suite(run, builds[k].Tests, suitePlans[k].TestsProject, precompileOffSaid, plan.Time,
-                    abort.Token);
-            }
-        }
-        // Precompiling stops at a Ctrl-C and leaves the rest to the JIT, so the run must stop here itself.
-        if (abort.Aborted)
-        {
-            SetupLog.Refuse($"aborted ({abort.Why}) — nothing was mutated or scored.");
-            return 130;
-        }
-        var tBuild = plan.Time.GetElapsedTime(runBegan);
-        gui?.Phase("build", "done", RunCards.Seconds(tBuild.TotalSeconds));
 
         var names = suitePlans.Count == 1
             ? [Path.GetFileNameWithoutExtension(builds[0].Tests)]
@@ -174,9 +155,11 @@ internal static partial class Orchestrator
             Enumerable.Range(0, targets.Count).Where(i => p.SuiteTargets is not { } reached
                 || reached.Contains(targets[i].Project, PathCanon.Comparer)).ToList(),
             names[k], k, suitePlans.Count)
-        { BuiltFingerprint = builtFingerprints[k], Precompiled = precompiled[k] })).ToList();
+        { BuiltFingerprint = builtFingerprints[k] })).ToList();
         try
         {
+            // A reason precompiling is off (a runtime that isn't installed) is usually every suite's: it is said once.
+            var precompileOffSaid = new HashSet<string>(StringComparer.Ordinal);
             foreach (var s in suites)
             {
                 // A suite the selection leaves nothing in takes no part, so its host can't refuse the run; it is said
@@ -185,12 +168,26 @@ internal static partial class Orchestrator
                 {
                     continue;
                 }
-                if (!await s.Suite.SettleHostAsync(s.Suite.Mine(catalog), abort.Token,
+                var mine = s.Suite.Mine(catalog);
+                if (!await s.Suite.SettleHostAsync(mine, abort.Token,
                         built.Droppable ? built.Hosts[s.Suite.Index] : null))
                 {
                     return 1;
                 }
+                if (s.Suite.Plan.Precompile)
+                {
+                    var work = new PrecompileWork(mine.Count, mine.Count(m => m.RunsOncePerProcess), plan.BaselineOnly);
+                    s.Suite.Precompiled = Precompile.Suite(run, s.Suite.Tests, s.Suite.Plan.TestsProject,
+                        s.Suite.EffHost, work, precompileOffSaid, plan.Time, abort.Token);
+                }
             }
+            if (abort.Aborted)
+            {
+                SetupLog.Refuse($"aborted ({abort.Why}) — nothing was mutated or scored.");
+                return 130;
+            }
+            var tBuild = plan.Time.GetElapsedTime(runBegan);
+            gui?.Phase("build", "done", RunCards.Seconds(tBuild.TotalSeconds));
             return await ScoreAsync(plan, run, abort, runBegan, suites, catalog, disabled, keyCatalog, targets, displayName,
                 recovery, tBuild, onBaseline);
         }

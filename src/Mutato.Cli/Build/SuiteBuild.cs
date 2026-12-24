@@ -34,9 +34,14 @@ internal static class SuiteBuild
     {
         var (bt, testsProject) = (plan.Bt, plan.TestsProject!);
         var projects = plan.SuiteTargets ?? plan.Projects;
-        // Every project's frameworks at once, with what ReadBesideFrameworks allows read beside them. The tests' own
-        // build sets a framework, so their TargetPath is read for it.
-        bt.ReadTfmsAhead([(testsProject, []), .. projects.Select(p => (p, ReadBesideFrameworks(testsProject, p)))]);
+        // Every project's frameworks at once, with what ReadBesideFrameworks allows read beside them.
+        // The test project's TargetPath is read with testsTf set in ReadPropsWithTestsAhead, because
+        // the build passes -f testsTf and Directory.Build.props can condition AssemblyName/TargetPath
+        // on $(TargetFramework).
+        bt.ReadTfmsAhead([
+            (testsProject, []),
+            .. projects.Select(p => (p, ReadBesideFrameworks(testsProject, p))),
+        ]);
         var testsTfms = bt.DetectTfms(testsProject);
         if (TfmPolicy.FrameworkOnlyTests(testsTfms, Path.GetFileName(testsProject)) is { } frameworkOnly)
         {
@@ -52,6 +57,7 @@ internal static class SuiteBuild
         {
             SetupLog.Line(testsTfNote);
         }
+        SinglePassTarget.ReadPropsWithTestsAhead(plan, projects, testsProject, testsTf);
         var tests = bt.GetProp(testsProject, testsTf, "TargetPath"); // resolvable pre-build
         var frameworks = SinglePassTarget.PickFrameworks(plan, projects, testsProject, testsTf, tests);
         var targets = new List<SinglePassTarget>();
@@ -103,7 +109,9 @@ internal static class SuiteBuild
             t.BuildStarted = plan.Time.GetUtcNow().UtcDateTime;
             TargetCompiles.Reset(t.CatalogPath);
         }
-        bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
+        var wrapAssemblies = targets.Select(t => t.TargetFileName).ToList();
+        bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false,
+            wrapAssemblies: wrapAssemblies);
         // The assembly the tests load is each target's copy in their output directory; its framework decides which
         // compile the catalog has to come from.
         var testDir = Path.GetDirectoryName(tests)!;
@@ -126,7 +134,8 @@ internal static class SuiteBuild
         }
         if (rebuild.Count > 0)
         {
-            bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false);
+            bt.BuildViaWrapper(testsProject, testsTf, TargetList(targets).ToEnvironment(), noIncremental: false,
+                wrapAssemblies: wrapAssemblies);
             foreach (var t in rebuild)
             {
                 compiles[t] = BuildTooling.TakeCompiles(t.CatalogPath);
@@ -333,6 +342,37 @@ internal static class SuiteBuild
             var targetTfms = plan.Bt.DetectTfms(project, ReadBesideFrameworks(testsProject, project));
             var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
             return new(targetTfms, TfmPolicy.Resolve(targetTfms, plan.Tf, tests, pinned, testsTf));
+        }
+
+        /// <summary>Starts the test project's TargetPath read alongside each target's framework-specific
+        /// property read in one parallel round, using <paramref name="testsTf"/> to predict the negotiated target
+        /// framework before TargetPath is known.</summary>
+        public static void ReadPropsWithTestsAhead(RunPlan plan, IReadOnlyList<string> projects, string testsProject,
+            string testsTf)
+        {
+            var reads = new List<(string Proj, string? Tf, string[] Names)>
+            {
+                (testsProject, testsTf, ["TargetPath"]),
+            };
+            foreach (var project in projects)
+            {
+                try
+                {
+                    var targetTfms = plan.Bt.DetectTfms(project, ReadBesideFrameworks(testsProject, project));
+                    var pinned = ProjectDiscovery.PinnedTargetTf(testsProject, project);
+                    var tf = TfmPolicy.Resolve(targetTfms, plan.Tf, testsDll: null, pinned, testsTf, quiet: true);
+                    if (TfmPolicy.UnsupportedTarget(tf, Path.GetFileName(project)) is not null)
+                    {
+                        break;
+                    }
+                    reads.Add((project, tf, Props));
+                }
+                catch (Exception)
+                {
+                    break;
+                }
+            }
+            plan.Bt.ReadPropsAhead(reads);
         }
 
         /// <summary>Each target's framework, up to the first that <see cref="Prepare"/> would stop on, with the

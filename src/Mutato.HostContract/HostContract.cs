@@ -103,8 +103,12 @@ public interface IMutatoXunitDriver
 
     /// <summary>Run the discovered cases with these uids, or all of them for an empty list. Uids
     /// discovery did not see are skipped. The token stops xUnit scheduling further cases and cancels
-    /// the ones running. Returns whether the run was cancelled.</summary>
-    Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct);
+    /// the ones running. When <paramref name="failFast"/> is true and more than one case is requested, the
+    /// driver may execute cases in stages that follow <paramref name="uids"/>'s priority order (sizing
+    /// stages with <paramref name="caseBudgets"/> where available) so early failures stop before slow cases
+    /// start. Returns whether the run was cancelled.</summary>
+    Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct,
+        bool failFast = false, IReadOnlyDictionary<string, int>? caseBudgets = null);
 }
 
 /// <summary>The test-side half of the in-process TUnit host: discovers once through TUnit's own

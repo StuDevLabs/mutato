@@ -58,14 +58,33 @@ internal sealed class RunSink : IMutatoRunSink
     /// <summary>The requested tests this run accounts for, each at most once: passed, or a credited skip.</summary>
     public int AccountedTests => PassedTests + CreditedSkips;
 
+    /// <summary>Splits a captured set of passed test uids by whether <paramref name="reached"/> names them.</summary>
+    public static (int Reached, int Unreached) CountReach(
+        IReadOnlyCollection<string> passed,
+        IReadOnlySet<string> reached)
+    {
+        int inSet = passed.Count(reached.Contains);
+        return (inSet, passed.Count - inSet);
+    }
+
     /// <summary>The requested tests that passed, split by whether <paramref name="reached"/> names them: the tests the
     /// active mutant's own point ran in.</summary>
     public (int Reached, int Unreached) PassedReach(IReadOnlySet<string> reached)
     {
         lock (this)
         {
-            int inSet = passedTests.Count(reached.Contains);
-            return (inSet, passedTests.Count - inSet);
+            return CountReach(passedTests, reached);
+        }
+    }
+
+    /// <summary>Atomic snapshot of the run's verdict counters, first-failure fields, and passing-test identities,
+    /// for a watchdog thread emitting an already-observed clean kill before exiting while sibling tests are still running.</summary>
+    public (int Passed, int Failed, double TestMillis, string? FirstFailedUid, string? FirstFailDetail, int CreditedSkips, string[] PassedTestUids) Snapshot()
+    {
+        lock (this)
+        {
+            return (Passed, Failed, TestMillis, FirstFailedUid, FirstFailDetail,
+                skippedTests.Count(u => !passedTests.Contains(u)), passedTests.ToArray());
         }
     }
     /// <summary>Test uid -> whether any of its results was a pass or a failure. Only the coverage pass sets it, and
