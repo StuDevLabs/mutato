@@ -4,6 +4,49 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.10 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **`--since auto` scopes pull request runs to their own changes.** It works out the comparison
+  base automatically—working with shallow checkouts (`fetch-depth: 2`)—and prints the base commit
+  it picked. (#1093)
+- **`--since` runs label their score as partial, and excuse one miss on a diff.** Every output
+  (console, HTML report, Stryker JSON, GitHub job summary, `status`, `survivors`, MCP) now marks
+  diff-scoped scores as changed lines only (or reports when there is nothing to mutate). With a
+  break threshold set, a `--since` run exits 2 only if the score would still fall below the break
+  with one missed mutant counted as killed. (#1092)
+- **Run history is shared across clones and CI checkouts.** History files are now named from the
+  normalised `origin` remote rather than the clone's local path, so worktrees and CI runners that
+  restore a cache reuse earlier runs. (#1094)
+- **`--reuse` checks steady survivors test by test, and never reuses a kill.** Kills are always
+  re-run (known killer first) so a stale kill can't raise the score. A steady survivor with
+  unchanged covering tests is reused; when only some covering tests changed, it runs just those
+  and widens to the full set if anything is inconclusive. (#1095)
+- **Held kills the alone pass never read are left out of the score.** After five confirmed kills
+  in a row, the remaining held kills were previously counted as Killed; they are now reported
+  separately as unconfirmed kills, outside both Killed and Survived. (#1087, #1024)
+- **Scoped runs re-check only the tests that reach their mutants.** In a run narrowed by
+  `--since`, `--files` or `--filter`, the second unmutated pass now runs just those tests instead
+  of the whole suite. (#1091)
+- **xUnit v3 4.x runs tests in staged priority order and preserves clean kills on overstay.**
+  Known killers and fastest covering tests run first so warm lanes stop early on the first failure,
+  and a clean kill whose sibling test lingers past bail is re-decided cleanly instead of
+  hard-killed. (#1101)
+- **The second unmutated pass overlaps with the warm sweep.** Warm lanes start scoring while the
+  unmutated idempotence recheck runs alongside, reconciling any late findings afterward. (#1100)
+- **Faster single-pass builds, pre-build probes and cold-cache precompilation.** Compiler wrapping
+  is scoped to selected target projects, existing restores are reused, passthrough response files
+  skip Roslyn, and pre-build MSBuild probes are batched. Cold-cache `crossgen2` precompilation
+  skips small suites and `--baseline-only`, excludes unused test-tooling assemblies, and tunes
+  parallelism to CPU count. (#1097, #1099)
+- **Faster warm sweeps and HTML reporting.** Fixed false `DriftDetector` recycles, hard-linked
+  `.deps.json`-verified binaries in worker output copies, skipped redundant fresh re-reads when the
+  first reading already ran fresh, started warm lanes directly at the fitting target, overlapped
+  test-code fingerprinting with scoring, and parallelised HTML report rendering. (#1096, #1098)
+
 ## 0.9.9 (2026-12)
 
 ```bash
