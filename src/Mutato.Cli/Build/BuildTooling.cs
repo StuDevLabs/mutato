@@ -19,15 +19,10 @@ namespace Mutato.Cli.Build;
 // mutants and the IL is valid by construction — and returns the emitted mutant catalog.
 internal sealed class BuildTooling
 {
-    readonly string dotnet;
-    readonly string cscDll;
+    readonly string dotnetHost;
+    readonly Task<ResolvedToolset> toolset;
     readonly string wrapperExe;
-    // F# front-end (fsc-mutato), resolved softly: null on an SDK without the FSharp
-    // toolset or a dev layout without the wrapper — C#-only runs must not care.
-    readonly string? fscDll;
     readonly string? fscWrapperDll;
-    // Where each was looked for, so a run that can't route an F# compile can say which was missing.
-    readonly string fscPath;
     readonly string fscWrapperPath;
     // Only decides whether live build progress is attached at all — see BuildProgress, which is
     // interactive-only. Mirrors RunUi.Create's rule so both halves of a run agree on plainness.
@@ -43,6 +38,8 @@ internal sealed class BuildTooling
     // Redirects every build AND every property read into a private output tree (see
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
+
+    private sealed record ResolvedToolset(string Dotnet, string CscDll, string FscPath, string? FscDll);
 
     /// <summary>The MSBuild Configuration every build AND every property read runs under
     /// (--configuration, default Debug). One value for both, or TargetPath /
@@ -108,17 +105,14 @@ internal sealed class BuildTooling
         this.time = time;
         this.projectDir = projectDir;
         Configuration = configuration;
-        (dotnet, cscDll) = FindCsc(projectDir);
+        var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
+        var roots = CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists);
+        // The host we will interrogate and use for property reads right away; locating csc.dll
+        // runs on a background task so it overlaps with the initial MSBuild property probes.
+        dotnetHost = roots.Count > 0 ? Path.Combine(roots[0], hostName) : hostName;
+        toolset = Task.Run(() => ResolveToolset(projectDir, roots, dotnetHost));
         propertyReads = new PropertyReads(ReadProps);
         wrapperExe = ResolveWrapper(wrapperOverride);
-        // The real fsc ships in the SAME SDK as the resolved csc (<sdk>/FSharp/fsc.dll),
-        // so deriving it keeps both compilers pinned to one SDK by construction.
-        var fsc = Path.Combine(
-            Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cscDll)!)!)!,
-            "FSharp",
-            "fsc.dll");
-        fscPath = fsc;
-        fscDll = File.Exists(fsc) ? fsc : null;
         // fsc-mutato is a plain managed dll (the Fsc task launches DotnetFscCompilerPath
         // as `dotnet <dll>` — no apphost needed), bundled beside the CLI like csc-mutato.
         var fscWrapper = Path.Combine(
@@ -130,6 +124,20 @@ internal sealed class BuildTooling
         fscWrapperDll = File.Exists(fscWrapper) ? fscWrapper : null;
         this.plain = plain;
         isolation = sharedOutput ? [] : IsolationProps(projectDir);
+    }
+
+    ResolvedToolset Toolset() => toolset.GetAwaiter().GetResult();
+
+    static ResolvedToolset ResolveToolset(string projectDir, List<string> roots, string host)
+    {
+        var (dotnet, cscDll) = FindCsc(projectDir, roots, host);
+        // The real fsc ships in the SAME SDK as the resolved csc (<sdk>/FSharp/fsc.dll),
+        // so deriving it keeps both compilers pinned to one SDK by construction.
+        var fsc = Path.Combine(
+            Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(cscDll)!)!)!,
+            "FSharp",
+            "fsc.dll");
+        return new ResolvedToolset(dotnet, cscDll, fsc, File.Exists(fsc) ? fsc : null);
     }
 
     // A mutato build emits MUTANTS. They must never land where the target's normal build
@@ -162,12 +170,13 @@ internal sealed class BuildTooling
     //
     // One relative BaseIntermediateOutputPath also gives every project in a FOLDER the same restore
     // output, because MSBuildProjectExtensionsPath (project.assets.json, nuget.g.props/targets) defaults
-    // to it. A repo with several project files in one folder keeps them apart in its own build, but
-    // under one shared path the last restore wins and the others compile against its assets.
-    // A global property can't name the project, so a second file sets the path per project,
-    // obj/mutato/<project>/, through CustomBeforeDirectoryBuildProps. It has to be that hook:
-    // Microsoft.Common.props defaults MSBuildProjectExtensionsPath and imports nuget.g.props right
-    // after Directory.Build.props, BEFORE CustomBeforeMicrosoftCommonProps (too late for this).
+    // to it, and relocating it forces a second NuGet restore even when the repo is already restored.
+    // CustomBeforeDirectoryBuildProps chains mutato.restore.after.props onto
+    // CustomAfterDirectoryBuildProps so it runs after Directory.Build.props and
+    // UseArtifactsOutputPath.props, BEFORE Microsoft.Common.props defaults MSBuildProjectExtensionsPath
+    // and imports nuget.g.props. When an existing restore is already on disk (artifacts/obj/<project>/
+    // or a single-project folder's obj/), reusing it avoids a redundant restore without touching build
+    // outputs; otherwise each project restores privately into obj/mutato/<project>/ with NuGetAudit off.
     // RestoreOutputPath and ProjectAssetsFile follow MSBuildProjectExtensionsPath on their own.
     // Intermediate and bin output stay where they were: siblings already differ there by
     // project-named files, target framework or artifacts pivot.
@@ -192,8 +201,10 @@ internal sealed class BuildTooling
         // mark the WHOLE graph stale and defeat cross-run incrementality.
         WriteIfChanged(props, """
             <!-- Generated by mutato. Re-adds the default-item excludes that relocating
-                 BaseIntermediateOutputPath/BaseOutputPath would otherwise drop, and imports the
-                 CustomBeforeMicrosoftCommonProps this file displaced. -->
+                 BaseIntermediateOutputPath/BaseOutputPath would otherwise drop, imports the
+                 CustomBeforeMicrosoftCommonProps this file displaced, and routes only the
+                 target project(s) through the compiler wrapper so every other project in the
+                 graph compiles directly with the SDK's shared compiler. -->
             <Project>
               <PropertyGroup>
                 <_MutatoDisplacedProps>$([System.Environment]::GetEnvironmentVariable('CustomBeforeMicrosoftCommonProps'))</_MutatoDisplacedProps>
@@ -204,13 +215,21 @@ internal sealed class BuildTooling
               <PropertyGroup>
                 <DefaultItemExcludes>$(DefaultItemExcludes);bin/**;obj/**</DefaultItemExcludes>
               </PropertyGroup>
+              <Target Name="_MutatoSelectWrapper" BeforeTargets="CoreCompile" Condition="'$(_MutatoWrapAssemblies)' != ''">
+                <PropertyGroup Condition="$(_MutatoWrapAssemblies.Contains('|$(TargetFileName.ToLowerInvariant())|'))">
+                  <CscToolPath Condition="'$(_MutatoCscToolPath)' != ''">$(_MutatoCscToolPath)</CscToolPath>
+                  <CscToolExe Condition="'$(_MutatoCscToolExe)' != ''">$(_MutatoCscToolExe)</CscToolExe>
+                  <UseSharedCompilation>false</UseSharedCompilation>
+                  <DotnetFscCompilerPath Condition="'$(_MutatoFscCompilerPath)' != ''">&quot;$(_MutatoFscCompilerPath)&quot;</DotnetFscCompilerPath>
+                </PropertyGroup>
+              </Target>
             </Project>
             """);
         var restore = Path.Combine(dir, "mutato.restore.props");
         WriteIfChanged(restore, """
-            <!-- Generated by mutato. Gives each project its own restore output in the isolated tree,
-                 so projects that share a folder don't share project.assets.json, and imports the
-                 CustomBeforeDirectoryBuildProps this file displaced. -->
+            <!-- Generated by mutato. Imports any displaced CustomBeforeDirectoryBuildProps and
+                 chains mutato.restore.after.props onto CustomAfterDirectoryBuildProps so restore-path
+                 decisions run after Directory.Build.props and UseArtifactsOutputPath.props. -->
             <Project>
               <PropertyGroup>
                 <_MutatoDisplacedRestoreProps>$([System.Environment]::GetEnvironmentVariable('CustomBeforeDirectoryBuildProps'))</_MutatoDisplacedRestoreProps>
@@ -218,7 +237,25 @@ internal sealed class BuildTooling
               </PropertyGroup>
               <Import Project="$(_MutatoDisplacedRestoreProps)" Condition="'$(_MutatoDisplacedRestoreProps)' != '' and '$(_MutatoDisplacedRestoreProps)' != '$(MSBuildThisFileFullPath)'" />
               <PropertyGroup>
-                <MSBuildProjectExtensionsPath Condition="'$(MSBuildProjectExtensionsPath)' == ''">$(BaseIntermediateOutputPath)$(MSBuildProjectName)/</MSBuildProjectExtensionsPath>
+                <CustomAfterDirectoryBuildProps Condition="'$(CustomAfterDirectoryBuildProps)' == ''">$(MSBuildThisFileDirectory)mutato.restore.after.props</CustomAfterDirectoryBuildProps>
+                <CustomAfterDirectoryBuildProps Condition="'$(CustomAfterDirectoryBuildProps)' != '' and !$(CustomAfterDirectoryBuildProps.Contains('$(MSBuildThisFileDirectory)mutato.restore.after.props'))">$(CustomAfterDirectoryBuildProps);$(MSBuildThisFileDirectory)mutato.restore.after.props</CustomAfterDirectoryBuildProps>
+              </PropertyGroup>
+            </Project>
+            """);
+        var restoreAfter = Path.Combine(dir, "mutato.restore.after.props");
+        WriteIfChanged(restoreAfter, """
+            <!-- Generated by mutato. Reuses an existing NuGet restore (artifacts/obj/<project>/ or a
+                 single-project folder's obj/) when already present so builds avoid a redundant second
+                 restore without touching the user's build outputs; otherwise gives each project its
+                 own restore output inside obj/mutato/<project>/ with NuGetAudit disabled. -->
+            <Project>
+              <PropertyGroup Condition="'$(MSBuildProjectExtensionsPath)' == ''">
+                <_MutatoOrigExtPath Condition="'$(UseArtifactsOutput)' == 'true' and '$(ArtifactsPath)' != '' and '$(IncludeProjectNameInArtifactsPaths)' == 'true'">$(ArtifactsPath)/obj/$(ArtifactsProjectName)/</_MutatoOrigExtPath>
+                <_MutatoOrigExtPath Condition="'$(_MutatoOrigExtPath)' == '' and '$(UseArtifactsOutput)' != 'true' and $([System.IO.Directory]::GetFiles('$(MSBuildProjectDirectory)', '*.*proj').Length) == 1">$(MSBuildProjectDirectory)/obj/</_MutatoOrigExtPath>
+                <MSBuildProjectExtensionsPath Condition="'$(_MutatoOrigExtPath)' != '' and Exists('$(_MutatoOrigExtPath)project.assets.json') and Exists('$(_MutatoOrigExtPath)$(MSBuildProjectFile).nuget.g.props')">$(_MutatoOrigExtPath)</MSBuildProjectExtensionsPath>
+                <_MutatoOwnRestore Condition="'$(MSBuildProjectExtensionsPath)' == ''">true</_MutatoOwnRestore>
+                <MSBuildProjectExtensionsPath Condition="'$(_MutatoOwnRestore)' == 'true'">$(BaseIntermediateOutputPath)$(MSBuildProjectName)/</MSBuildProjectExtensionsPath>
+                <NuGetAudit Condition="'$(_MutatoOwnRestore)' == 'true'">false</NuGetAudit>
               </PropertyGroup>
             </Project>
             """);
@@ -447,7 +484,7 @@ internal sealed class BuildTooling
         }
 
         proj = PathCanon.Full(proj);
-        var stamp = Stamp(EngineHash(), cscDll, proj, projTf, Configuration, request);
+        var stamp = Stamp(EngineHash(), Toolset().CscDll, proj, projTf, Configuration, request);
         return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp, Configuration,
             compiled);
     }
@@ -525,7 +562,7 @@ internal sealed class BuildTooling
     /// <summary>Why this build can't route <paramref name="proj"/>'s compile through its wrapper, or null when it can:
     /// <see cref="BuildViaWrapper"/> redirects the Fsc task only when fsc-mutato and the SDK's fsc.dll are both there,
     /// and otherwise the plain compiler builds an F# target.</summary>
-    public string? NotWrappedWhy(string proj) => NotWrappedWhy(proj, fscWrapperPath, fscPath);
+    public string? NotWrappedWhy(string proj) => NotWrappedWhy(proj, fscWrapperPath, Toolset().FscPath);
 
     internal static string? NotWrappedWhy(string proj, string fscWrapper, string fsc) =>
         InstrumentationRequest.FrontEndFor(proj) != InstrumentationFrontEnd.Fsc ? null
@@ -759,7 +796,8 @@ internal sealed class BuildTooling
 
         var catBefore = File.Exists(catFile) ? File.GetLastWriteTimeUtc(catFile) : default;
         TargetCompiles.Reset(catFile);
-        BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse);
+        BuildViaWrapper(proj, projTf, request.ToEnvironment(), noIncremental: !cache.CanReuse,
+            wrapAssemblies: request.OnlyAssembly.Length > 0 ? [request.OnlyAssembly] : null);
         if (Competing(TakeCompiles(catFile), request.OnlyAssembly) is { } competing)
         {
             SetupLog.Refuse(competing);
@@ -848,7 +886,7 @@ internal sealed class BuildTooling
     public void Build(string proj, string projTf)
     {
         var errFile = RunTemp.Current.NewFile("build-errors");
-        var psi = new ProcessStartInfo(dotnet)
+        var psi = new ProcessStartInfo(Toolset().Dotnet)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -936,17 +974,23 @@ internal sealed class BuildTooling
     // forcings apply only when the instrument stamp missed — on a stamp match the
     // build runs plainly incremental and an unchanged target skips Csc on purpose
     // (the persisted catalog stands in for the wrapper's output; see InstrumentCache).
-    public void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv, bool noIncremental)
+    internal static string WrapAssembliesProp(IEnumerable<string> assemblies) =>
+        "|" + string.Join('|', assemblies.Select(a => a.ToLowerInvariant())) + "|";
+
+    public void BuildViaWrapper(string proj, string projTf, Dictionary<string, string> extraEnv, bool noIncremental,
+        IReadOnlyList<string>? wrapAssemblies = null)
     {
+        var resolved = Toolset();
         var errFile = RunTemp.Current.NewFile("build-errors");
-        var psi = new ProcessStartInfo(dotnet)
+        var psi = new ProcessStartInfo(resolved.Dotnet)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             WorkingDirectory = projectDir
         };
-        foreach (var a in new[]
+        var targetScoped = Isolated && wrapAssemblies is { Count: > 0 };
+        var args = new List<string>
         {
             "build",
             proj,
@@ -954,11 +998,21 @@ internal sealed class BuildTooling
             Configuration,
             "-f",
             projTf,
-            $"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}",
-            "/p:CscToolExe=" + Path.GetFileName(wrapperExe),
-            "/p:UseSharedCompilation=false",
-            ErrorsOnlyLogger(errFile)
-        }.Concat(NonAuthoritative).Concat(isolation))
+        };
+        if (targetScoped)
+        {
+            args.Add("/p:_MutatoWrapAssemblies=" + WrapAssembliesProp(wrapAssemblies!));
+            args.Add($"/p:_MutatoCscToolPath={Path.GetDirectoryName(wrapperExe)}");
+            args.Add("/p:_MutatoCscToolExe=" + Path.GetFileName(wrapperExe));
+        }
+        else
+        {
+            args.Add($"/p:CscToolPath={Path.GetDirectoryName(wrapperExe)}");
+            args.Add("/p:CscToolExe=" + Path.GetFileName(wrapperExe));
+            args.Add("/p:UseSharedCompilation=false");
+        }
+        args.Add(ErrorsOnlyLogger(errFile));
+        foreach (var a in args.Concat(NonAuthoritative).Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -976,16 +1030,18 @@ internal sealed class BuildTooling
 
         // F# targets: redirect the Fsc task the same way (the property is inert on
         // C#-only graphs; fsc-mutato scopes itself with the same MUTATO_ONLY env).
-        // Value quoted like the SDK's own default — the task splices it into a command
-        // line verbatim, and an install path can carry spaces.
-        if (fscWrapperDll is not null && fscDll is not null)
+        // Under target-scoped wrapping, _MutatoSelectWrapper wraps the path in quotes;
+        // otherwise quote it directly like the SDK's own default.
+        if (fscWrapperDll is not null && resolved.FscDll is not null)
         {
-            psi.ArgumentList.Add($"/p:DotnetFscCompilerPath=\"{fscWrapperDll}\"");
-            psi.Environment[EnvKnobs.RealFsc.Name] = fscDll;
+            psi.ArgumentList.Add(targetScoped
+                ? $"/p:_MutatoFscCompilerPath={fscWrapperDll}"
+                : $"/p:DotnetFscCompilerPath=\"{fscWrapperDll}\"");
+            psi.Environment[EnvKnobs.RealFsc.Name] = resolved.FscDll;
         }
 
-        psi.Environment[EnvKnobs.DotnetHost.Name] = dotnet;
-        psi.Environment[EnvKnobs.RealCsc.Name] = cscDll;
+        psi.Environment[EnvKnobs.DotnetHost.Name] = resolved.Dotnet;
+        psi.Environment[EnvKnobs.RealCsc.Name] = resolved.CscDll;
         // No MUTATO_RUNTIME: with it unset the wrapper INJECTS the runtime source into the
         // target (self-contained) rather than /reference-ing a shared Mutato.Runtime.dll.
         // Only the request decides what is instrumented: a payload key inherited from the caller's shell would, under a
@@ -1245,7 +1301,7 @@ internal sealed class BuildTooling
     // One evaluation's read of names: whether it succeeded, the values, and what MSBuild said.
     PropertyRead ReadProps(string proj, string? projTf, string[] names)
     {
-        var psi = new ProcessStartInfo(dotnet)
+        var psi = new ProcessStartInfo(dotnetHost)
         {
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -1361,15 +1417,9 @@ internal sealed class BuildTooling
     // and the analyzers MSBuild feeds it come from the same Roslyn, and a mismatch trips
     // CS9057 ("analyzer references a newer compiler than the currently running version"),
     // e.g. with side-by-side previews. So resolve the target's SDK version first and use its csc.
-    static (string dotnet, string cscDll) FindCsc(string projectDir)
+    static (string dotnet, string cscDll) FindCsc(string projectDir, List<string> roots, string host)
     {
         var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
-        var roots = CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists);
-        // The host we will actually invoke — and, below, the one we interrogate. Ask the chain
-        // named authoritative, not whichever `dotnet` a bare PATH lookup hits: two roots with
-        // different SDK sets can answer the same global.json differently, and the version we
-        // ask for is the version we then go looking for a csc under.
-        var host = roots.Count > 0 ? Path.Combine(roots[0], hostName) : hostName;
 
         // The SDK version `dotnet` resolves from the TARGET repo's directory — this walks up
         // to its global.json, so it is exactly what the build (also run there) will use. Must

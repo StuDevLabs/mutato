@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -30,7 +32,7 @@ static class Generators
                 try
                 {
                     var path = Path.GetFullPath(ar.FilePath, baseDir);
-                    if (!File.Exists(path))
+                    if (!File.Exists(path) || !MayContainGenerators(path))
                     {
                         continue;
                     }
@@ -77,12 +79,53 @@ static class Generators
                 log($"[csc-mutato] {generators.Count} source generator(s) contributed {trees.Count} tree(s)");
             }
 
-            return ((CSharpCompilation)updated, new GeneratorRun(ran, trees));
+            // When no generator emitted a tree for the unmutated sources, there is no generated
+            // code for the backstop to regenerate over mutated method bodies.
+            return ((CSharpCompilation)updated, trees.Count > 0 ? new GeneratorRun(ran, trees) : null);
         }
         catch (Exception e)
         {
             log($"[csc-mutato] generator pass skipped: {e.Message}");
             return (comp, null);
+        }
+    }
+
+    /// <summary>Inspects PE metadata without loading the assembly so diagnostic-only analyzers
+    /// that reference no Roslyn generator type are skipped.</summary>
+    internal static bool MayContainGenerators(string assemblyPath)
+    {
+        try
+        {
+            using var stream = File.OpenRead(assemblyPath);
+            using var pe = new PEReader(stream);
+            if (!pe.HasMetadata)
+            {
+                return false;
+            }
+
+            var reader = pe.GetMetadataReader();
+            foreach (var handle in reader.TypeReferences)
+            {
+                var tr = reader.GetTypeReference(handle);
+                if (!reader.StringComparer.Equals(tr.Namespace, "Microsoft.CodeAnalysis"))
+                {
+                    continue;
+                }
+
+                if (reader.StringComparer.Equals(tr.Name, "GeneratorAttribute")
+                    || reader.StringComparer.Equals(tr.Name, "ISourceGenerator")
+                    || reader.StringComparer.Equals(tr.Name, "IIncrementalGenerator"))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException
+            or InvalidOperationException)
+        {
+            return true;
         }
     }
 
@@ -92,7 +135,10 @@ static class Generators
         {
         }
 
-        public Assembly LoadFromPath(string fullPath) => Assembly.LoadFrom(fullPath);
+        public System.Reflection.Assembly LoadFromPath(string fullPath) => System
+            .Reflection
+            .Assembly
+            .LoadFrom(fullPath);
     }
 
     // Minimal AdditionalText over a file on disk — Roslyn ships no public concrete type.

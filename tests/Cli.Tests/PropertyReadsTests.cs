@@ -142,6 +142,29 @@ public class PropertyReadsTests
     }
 
     [Test]
+    public async Task Starting_the_same_ahead_read_twice_evaluates_only_once()
+    {
+        var msbuild = new Msbuild();
+        var reads = new PropertyReads(msbuild.Evaluate);
+
+        reads.PropsAhead([("Multi.csproj", "net10.0", Target)]);
+        reads.PropsAhead([("Multi.csproj", "net10.0", Target)]);
+
+        await Assert.That(msbuild.Evaluations.Count).IsEqualTo(1);
+        await Assert.That(reads.Props("Multi.csproj", "net10.0", Target).Values![0])
+            .IsEqualTo("TargetFileName@net10.0");
+    }
+
+    [Test]
+    public async Task Wrap_assemblies_property_formats_lowercase_pipe_delimited_names()
+    {
+        await Assert.That(BuildTooling.WrapAssembliesProp(["Polly.dll"]))
+            .IsEqualTo("|polly.dll|");
+        await Assert.That(BuildTooling.WrapAssembliesProp(["Core.dll", "Extras.DLL"]))
+            .IsEqualTo("|core.dll|extras.dll|");
+    }
+
+    [Test]
     public async Task A_read_beside_the_framework_is_not_read_ahead_again()
     {
         var msbuild = new Msbuild();
