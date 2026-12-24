@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Mutato;
 
 namespace Rewriter.Tests;
@@ -73,6 +74,10 @@ public class ResponseFileTests
             var indentedComment = Path.Combine(dir, "indented-comment.rsp");
             File.WriteAllText(indentedComment, "  #/out:Other.dll\n/out:Target.dll\n");
             await Assert.That(ResponseFile.TryExtractOutputFileName(["@" + indentedComment], out _)).IsFalse();
+
+            var inlineComment = Path.Combine(dir, "inline-comment.rsp");
+            File.WriteAllText(inlineComment, "/out:Target.dll # /out:Other.dll\nProgram.cs\n");
+            await Assert.That(ResponseFile.TryExtractOutputFileName(["@" + inlineComment], out _)).IsFalse();
 
             // A '#' inside a path or switch (not a comment line) keeps the fast path active.
             var hashPath = Path.Combine(dir, "hash-path.rsp");
@@ -160,49 +165,9 @@ public class ResponseFileTests
         var dir = NewTempDir();
         try
         {
-            // Compile a real incremental generator that emits a tree ONLY when a conditional
-            // expression appears in source — 0 trees for unmutated code, 1 tree after mutation.
-            var genSource = """
-                using System.Linq;
-                using Microsoft.CodeAnalysis;
-                using Microsoft.CodeAnalysis.CSharp.Syntax;
-
-                [Generator]
-                public sealed class ConditionalTriggeredGenerator : IIncrementalGenerator
-                {
-                    public void Initialize(IncrementalGeneratorInitializationContext context)
-                    {
-                        var hasConditional = context.SyntaxProvider
-                            .CreateSyntaxProvider(
-                                static (n, _) => n is ConditionalExpressionSyntax,
-                                static (ctx, _) => true)
-                            .Collect()
-                            .Select(static (items, _) => items.Length > 0);
-                        context.RegisterSourceOutput(hasConditional, static (spc, found) =>
-                        {
-                            if (found)
-                            {
-                                spc.AddSource("Triggered.g.cs", "internal static class TriggeredMarker { }");
-                            }
-                        });
-                    }
-                }
-                """;
-            var genDll = Path.Combine(dir, "ConditionalTriggeredGenerator.dll");
-            var genRefs = new List<MetadataReference>(Snippets.Refs)
-            {
-                MetadataReference.CreateFromFile(typeof(CSharpSyntaxTree).Assembly.Location),
-                MetadataReference.CreateFromFile(typeof(IIncrementalGenerator).Assembly.Location),
-            };
-            var genComp = CSharpCompilation.Create(
-                "ConditionalTriggeredGenerator",
-                [CSharpSyntaxTree.ParseText(genSource, Snippets.ParseOpts)],
-                genRefs,
-                new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-            var emit = genComp.Emit(genDll);
-            await Assert.That(emit.Success).IsTrue()
-                .Because(string.Join("\n", emit.Diagnostics));
-
+            // Load the fixture generator from the test assembly itself so cleanup never
+            // deletes a mapped DLL on Windows.
+            var genDll = typeof(ConditionalTriggeredGenerator).Assembly.Location;
             var pristineTree = CSharpSyntaxTree.ParseText("public static class C { public static int F(int x) => x + 1; }",
                 Snippets.ParseOpts, Path.Combine(dir, "C.cs"));
             var comp = CSharpCompilation.Create(
@@ -238,3 +203,27 @@ public class ResponseFileTests
         }
     }
 }
+
+/// <summary>Incremental generator fixture that emits a tree only when a conditional expression appears.</summary>
+#pragma warning disable RS1036, RS1041
+[Generator]
+public sealed class ConditionalTriggeredGenerator : IIncrementalGenerator
+{
+    public void Initialize(IncrementalGeneratorInitializationContext context)
+    {
+        var hasConditional = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (n, _) => n is ConditionalExpressionSyntax,
+                static (_, _) => true)
+            .Collect()
+            .Select(static (items, _) => items.Length > 0);
+        context.RegisterSourceOutput(hasConditional, static (spc, found) =>
+        {
+            if (found)
+            {
+                spc.AddSource("Triggered.g.cs", "internal static class TriggeredMarker { }");
+            }
+        });
+    }
+}
+#pragma warning restore RS1036, RS1041

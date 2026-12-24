@@ -79,14 +79,9 @@ internal static class ResponseFile
                     return false;
                 }
 
-                if (HasCommentLine(rspText))
+                foreach (var (raw, value) in Tokenize(rspText))
                 {
-                    return false;
-                }
-
-                foreach (var (_, value) in Tokenize(rspText))
-                {
-                    if (value.StartsWith('@'))
+                    if (value.StartsWith('@') || raw.StartsWith('#'))
                     {
                         return false;
                     }
@@ -131,19 +126,6 @@ internal static class ResponseFile
         if (env(EnvKnobs.Only.Name) is { Length: > 0 } only)
         {
             return !string.Equals(only, outputFileName, StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
-    }
-
-    private static bool HasCommentLine(string rspText)
-    {
-        foreach (var line in rspText.AsSpan().EnumerateLines())
-        {
-            if (line.TrimStart().StartsWith('#'))
-            {
-                return true;
-            }
         }
 
         return false;
