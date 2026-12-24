@@ -19,11 +19,16 @@ internal static class VerdictReason
     /// <param name="trustedKill">A kill the history saw last run by the same test, kept without a second read.</param>
     /// <param name="requeued">Re-scored after a cooperative timeout.</param>
     public static string WarmPath(SweepKind kind, KillReread reread, SurvivorRead survivor, bool cleanReplayed,
-        bool sharedRedecided, int carriedFrom, bool fileReadVoided, bool trustedKill, bool requeued)
+        bool sharedRedecided, int carriedFrom, bool fileReadVoided, bool trustedKill, bool requeued,
+        bool overstayRedecided = false)
     {
         if (cleanReplayed)
         {
             return "fresh worker, re-decided after its failing test failed again with no mutant active";
+        }
+        if (overstayRedecided)
+        {
+            return "fresh worker, re-decided after a sibling test overstayed following a failure";
         }
         if (sharedRedecided || kind == SweepKind.SharedFailureRecheck)
         {

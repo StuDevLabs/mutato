@@ -68,6 +68,17 @@ internal sealed class RunSink : IMutatoRunSink
             return (inSet, passedTests.Count - inSet);
         }
     }
+
+    /// <summary>Atomic snapshot of the run's verdict counters and first-failure fields, for a watchdog thread
+    /// emitting an already-observed clean kill before exiting while sibling tests are still running.</summary>
+    public (int Passed, int Failed, double TestMillis, string? FirstFailedUid, string? FirstFailDetail, int CreditedSkips, int PassedTests) Snapshot()
+    {
+        lock (this)
+        {
+            return (Passed, Failed, TestMillis, FirstFailedUid, FirstFailDetail,
+                skippedTests.Count(u => !passedTests.Contains(u)), passedTests.Count);
+        }
+    }
     /// <summary>Test uid -> whether any of its results was a pass or a failure. Only the coverage pass sets it, and
     /// writes out the uids that never had one: the tests that skip themselves at run time. A mutant run
     /// leaves it null and records nothing.</summary>

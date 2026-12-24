@@ -83,7 +83,7 @@ internal sealed partial class WarmSweep
         private int warmTmo;
         private bool fileReadVoided, fileControlClean;
 
-        private bool cleanReplayed, replaySkippedTrusted, replayPassed, cleanReplayToCold;
+        private bool cleanReplayed, overstayRedecided, replaySkippedTrusted, replayPassed, cleanReplayToCold;
 
         // The deciding run's failing test passed with no mutant active, right after it or alone in a new worker.
         private bool killVouched;
@@ -407,6 +407,11 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
+            if (res is { Failed: > 0, Cancelled: false, KilledBy: { } survivorKiller })
+            {
+                PromoteKillerFirst(survivorKiller);
+            }
+
             res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
             if (res is { Failed: 0, Cancelled: false })
             {
@@ -518,6 +523,11 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
+            if (res is { Failed: > 0, Cancelled: false, KilledBy: { } warmKiller })
+            {
+                PromoteKillerFirst(warmKiller);
+            }
+
             res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
             return true;
         }
@@ -554,6 +564,29 @@ internal sealed partial class WarmSweep
                 return true;
             }
 
+            if (res.Value.WorkerExiting)
+            {
+                if (decidedFresh)
+                {
+                    // Already decided in a fresh worker, and this worker is exiting anyway: KeepOrRecycleWorkerAsync
+                    // replaces it before the next mutant, and VetFreshReadAsync still vets a FreshRead kill alone.
+                    return true;
+                }
+
+                // The warm worker observed a clean kill but exited because a sibling test did not unwind after bail.
+                // Re-decide in a fresh worker with the failing test first so it confirms and replays cleanly.
+                overstayRedecided = true;
+                if (!await MoveToFreshWorkerAsync("overstay-after-kill"))
+                {
+                    return false;
+                }
+
+                PromoteKillerFirst(killer);
+                res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
+                await HandleFreshReplayOutcomeAsync();
+                return true;
+            }
+
             if (await ReplayCleanOrConsumeAsync(killer))
             {
                 replayPassed = true;
@@ -575,6 +608,12 @@ internal sealed partial class WarmSweep
             }
 
             res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
+            await HandleFreshReplayOutcomeAsync();
+            return true;
+        }
+
+        private async Task HandleFreshReplayOutcomeAsync()
+        {
             if (res is { Failed: 0, Cancelled: false } && !res.Value.UnderRan(tests.Length))
             {
                 // Every covering test passed here, yet the warm worker held something that failed the
@@ -594,7 +633,14 @@ internal sealed partial class WarmSweep
                     Interlocked.Increment(ref sweep.Reads.Replay.Overturned);
                 }
             }
-            else if (res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } again }
+            else if (res is
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    GuardKill: false,
+                    WorkerExiting: false,
+                    KilledBy: { } again
+                }
                 && !sweep.abort.IsCancellationRequested)
             {
                 // Killed again where nothing ran before it. Replay once more: a failure now is this
@@ -605,8 +651,21 @@ internal sealed partial class WarmSweep
                     poisonedBy = again;
                 }
             }
+        }
 
-            return true;
+        private void PromoteKillerFirst(string killer)
+        {
+            var idx = Array.FindIndex(tests, t => string.Equals(t.Uid, killer, StringComparison.Ordinal));
+            if (idx <= 0)
+            {
+                return;
+            }
+
+            var promoted = new (string Uid, int BudgetMs)[tests.Length];
+            promoted[0] = tests[idx];
+            Array.Copy(tests, 0, promoted, 1, idx);
+            Array.Copy(tests, idx + 1, promoted, idx + 1, tests.Length - idx - 1);
+            tests = promoted;
         }
 
         // Consumes the worker's inline clean-replay outcome when the deciding RUN already ran it; otherwise falls back
@@ -684,7 +743,7 @@ internal sealed partial class WarmSweep
             {
                 // No fresh worker on the way out. A kill with a failure already in doubt goes with the ones
                 // handed back, which the run withdraws, so it is left unscored rather than Killed.
-                if (firstReading && !RedoneFresh && !cleanReplayed
+                if (firstReading && !RedoneFresh && !cleanReplayed && !overstayRedecided
                     && sweep.sharedFailures.TakeOnAbort(sharedKiller, sharedHash, m, sharedFile, lane.Worker.TraceId))
                 {
                     sweep.SharedSuspects.Add(m);
@@ -693,7 +752,7 @@ internal sealed partial class WarmSweep
                 return true;
             }
 
-            if (RedoneFresh || cleanReplayed)
+            if (RedoneFresh || cleanReplayed || overstayRedecided)
             {
                 sweep.sharedFailures.Vouch(sharedKiller, sharedHash);
                 return true;
@@ -737,7 +796,14 @@ internal sealed partial class WarmSweep
             // fails with no mutant active means the mutant poisoned this worker, which goes before the next
             // mutant inherits it.
             if (CleanReplayOn && !sweep.abort.IsCancellationRequested
-                && res is { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } freshFailed }
+                && res is
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    GuardKill: false,
+                    WorkerExiting: false,
+                    KilledBy: { } freshFailed
+                }
                 && sweep.replayable.GetValueOrDefault(freshFailed, true) && !await ReplayCleanOrConsumeAsync(
                     freshFailed))
             {
@@ -918,7 +984,8 @@ internal sealed partial class WarmSweep
             // Which path decided this verdict, for the report's statusReason: a mutant
             // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
             path = VerdictReason.WarmPath(sweep.sweepKind, reread, survivor.Read, cleanReplayed, sharedRedecided,
-                carriedFrom, fileReadVoided, seenBefore || replaySkippedTrusted, sweep.requeuedOnce.ContainsKey(m.Id));
+                carriedFrom, fileReadVoided, seenBefore || replaySkippedTrusted, sweep.requeuedOnce.ContainsKey(m.Id),
+                overstayRedecided);
 
             if (freshUnvetted)
             {
@@ -1133,6 +1200,11 @@ internal sealed partial class WarmSweep
             if (ReferenceEquals(lane.Worker, sizedWorker))
             {
                 ObserveMutant();
+            }
+
+            if (r.WorkerExiting)
+            {
+                return await lane.ReplaceWorkerAsync("overstay-after-kill", midMutant: false);
             }
 
             var held = sweep.MeasureLane(lane.Worker, lane.Number);

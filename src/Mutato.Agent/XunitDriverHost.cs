@@ -66,9 +66,13 @@ internal sealed class XunitDriverHost : ITestHost
 
     public Task RunAllAsync(RunSink sink, CancellationToken ct) => driver.RunAllAsync(sink);
 
-    public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
+    public Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct) =>
-        new(CancelledOverride: await driver.RunTestsAsync(uids, sink, ct));
+        RunTestsAsync(uids, timeoutMs, failFast, sink, ct, caseBudgets: null);
+
+    public async Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
+        RunSink sink, CancellationToken ct, IReadOnlyDictionary<string, int>? caseBudgets) =>
+        new(CancelledOverride: await driver.RunTestsAsync(uids, sink, ct, failFast, caseBudgets));
 
     /// <summary>The cold one-shot on the same driver: see <see cref="ColdOneShot"/>.</summary>
     public static async Task<int> RunCold(string testDll, TestSelection? selection, TimeProvider time)

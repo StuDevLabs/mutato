@@ -433,4 +433,28 @@ public class WorkerProtocolTests
         await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - PInfinity")!.Value.CleanReplay).IsNull();
         await Assert.That(RunResult.Parse("RES 9 0 1 0 0 12.3 5.5 abc - - - PNaN")!.Value.CleanReplay).IsNull();
     }
+
+    [Test]
+    public async Task Res_round_trips_worker_exiting_marker_and_omits_it_when_false()
+    {
+        var normal = WorkerProtocol.FormatRes(9, 0, 1, cancelled: false, "A", "boom", runMs: 12.3, testMs: 5.5,
+            messageHash: "abc");
+        await Assert.That(normal).StartsWith("RES 9 0 1 0 0 12.3 5.5 abc\t");
+        await Assert.That(RunResult.Parse(normal)!.Value.WorkerExiting).IsFalse();
+
+        var exiting = WorkerProtocol.FormatRes(9, 0, 1, cancelled: false, "A", "boom", runMs: 12.3, testMs: 5.5,
+            messageHash: "abc", workerExiting: true);
+        await Assert.That(exiting).StartsWith("RES 9 0 1 0 0 12.3 5.5 abc - - - - X\t");
+        var parsed = RunResult.Parse(exiting)!.Value;
+        await Assert.That(parsed.WorkerExiting).IsTrue();
+        await Assert.That(parsed.CleanReplay).IsNull();
+        await Assert.That(parsed.KilledBy).IsEqualTo("A");
+        await Assert.That(parsed.Detail).IsEqualTo("boom");
+
+        var exitingWithReplay = WorkerProtocol.FormatRes(9, 0, 1, cancelled: false, "A", "boom", runMs: 12.3,
+            testMs: 5.5, cleanReplay: new CleanReplayOutcome(Passed: false, Ms: 1.5), workerExiting: true);
+        var parsedReplay = RunResult.Parse(exitingWithReplay)!.Value;
+        await Assert.That(parsedReplay.WorkerExiting).IsTrue();
+        await Assert.That(parsedReplay.CleanReplay).IsEqualTo(new CleanReplayOutcome(Passed: false, Ms: 1.5));
+    }
 }

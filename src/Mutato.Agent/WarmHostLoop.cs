@@ -68,6 +68,12 @@ internal interface ITestHost
     /// platform's own --timeout option on the fresh application each run builds.</summary>
     Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
         RunSink sink, CancellationToken ct);
+
+    /// <summary><see cref="RunTestsAsync(IReadOnlyList{string}, int, bool, RunSink, CancellationToken)"/> with the
+    /// orchestrator's per-test budgets, for hosts that size execution stages from them.</summary>
+    Task<HostRunOutcome> RunTestsAsync(IReadOnlyList<string> uids, int timeoutMs, bool failFast,
+        RunSink sink, CancellationToken ct, IReadOnlyDictionary<string, int>? caseBudgets) =>
+        RunTestsAsync(uids, timeoutMs, failFast, sink, ct);
 }
 
 /// <summary>Framework-level outcome of one <see cref="ITestHost.RunTestsAsync"/> call — the
@@ -91,6 +97,11 @@ internal static class WarmHostLoop
     /// <summary>What a RUN's budget is armed to while no test runs: far enough never to fire, so it stands
     /// paused until the next start arms what is left.</summary>
     private const int PausedMs = int.MaxValue;
+
+    /// <summary>Grace after a clean first-failure bail for in-flight sibling tests to unwind after
+    /// <c>Poison()</c>. Past this, an uncancellable sibling is stuck and the worker emits the observed clean kill
+    /// before exiting rather than stalling until an outer silence hard kill.</summary>
+    private const int BailUnwindGraceMs = 1000;
 
     /// <summary>The warm preamble, run BEFORE the host adapter is built: flip on the
     /// user-visible host flag, claim the real stdout for the IPC channel and re-route
@@ -127,7 +138,7 @@ internal static class WarmHostLoop
     /// <param name="time">The clock of every budget, watchdog and heartbeat the loop keeps. The woven deadline inside
     /// the mutated code keeps its own.</param>
     public static async Task ServeAsync(ITestHost host, TextReader commands, TextWriter ipc, TimeProvider time,
-        string? hostName = null, string? fallbackReason = null)
+        string? hostName = null, string? fallbackReason = null, Action<int>? exit = null)
     {
         ipc.WriteLine(WorkerProtocol.FormatReady(host.TestCount, hostName, fallbackReason));
 
@@ -197,7 +208,7 @@ internal static class WarmHostLoop
 
             if (RunCommand.Parse(line) is { } run)
             {
-                await RunMutantAsync(host, ipc, time, run);
+                await RunMutantAsync(host, ipc, time, run, exit ?? Environment.Exit);
             }
         }
     }
@@ -408,7 +419,8 @@ internal static class WarmHostLoop
     private static int injectRunOrdinal, injectSqueezeOrdinal;
     private static readonly HashSet<int> injectSqueezed = new();
 
-    private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, TimeProvider time, RunCommand cmd)
+    private static async Task RunMutantAsync(ITestHost host, TextWriter ipc, TimeProvider time, RunCommand cmd,
+        Action<int> exitProcess)
     {
         if (InjectHang)
         {
@@ -461,10 +473,25 @@ internal static class WarmHostLoop
         // Throttled PRG heartbeats on test completion -> orchestrator hard-kills on
         // INACTIVITY (silence) instead of waiting out the full total budget.
         long prgLast = 0;
+        int resWritten = 0;
+
+        void EmitRes(int passed, int failedCount, bool isCancelled, bool isGuardKill, int carried,
+            double elapsedRunMs, double elapsedTestMs, string? firstFailedUid, string? firstFailDetail,
+            string? msgHash, int skippedCount, int passedTestCount, Reach reachValue, CleanReplayOutcome? replay,
+            bool workerExiting)
+        {
+            if (Interlocked.Exchange(ref resWritten, 1) == 0)
+            {
+                ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, passed, failedCount, isCancelled,
+                    firstFailedUid, firstFailDetail, carried, elapsedRunMs, elapsedTestMs, msgHash,
+                    guardKill: isGuardKill, skipped: skippedCount, passedTests: passedTestCount,
+                    reach: reachValue, cleanReplay: replay, workerExiting: workerExiting));
+            }
+        }
 
         async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled, bool Bailed, bool GuardFirst)> RunOnce(
             string[] runUids, HashSet<string> runRequested, Dictionary<string, int> runCaseBudget, int runTimeoutMs,
-            bool failFast, bool reportTicks, Action? onOverstayExit)
+            bool failFast, bool reportTicks, bool reportOverstay, Action<RunSink, bool, bool>? onOverstayExit)
         {
             // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
             // covering tests are pure waste. Cancelling the token stops the framework (where it
@@ -475,6 +502,7 @@ internal static class WarmHostLoop
             // The run's first failure came after a woven guard threw: the deadline ended it, not an assertion.
             // Read at the first failure, before the bail's own ArmDeadline(1) fires guards of its own.
             bool guardFirst = false;
+            long bailAt = -1;
 
             // Total budget on the token (cooperative: a hung mutant that honours it unwinds
             // and the worker stays warm; a truly-stuck native wait rides the orchestrator's
@@ -604,6 +632,7 @@ internal static class WarmHostLoop
                 {
                     guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
                     bailed = true;
+                    Volatile.Write(ref bailAt, Clock.NowMs(time));
                     Poison();
                 },
                 OnCaseStarting = (uid, _) =>
@@ -681,6 +710,31 @@ internal static class WarmHostLoop
                             }
                         }
 
+                        // After a clean first-failure bail, Poison() has already fired. If a sibling test is
+                        // stuck in an uncancellable wait past BailUnwindGraceMs, emit the observed clean kill
+                        // and exit now rather than riding a large sibling budget into an outer silence kill.
+                        var bailedAt = Volatile.Read(ref bailAt);
+                        if (bailedAt >= 0 && !guardFirst && onOverstayExit is not null
+                            && now - bailedAt >= BailUnwindGraceMs)
+                        {
+                            bool stillRunning;
+                            lock (gate)
+                            {
+                                stillRunning = !stopped && running.Count > 0;
+                                if (stillRunning)
+                                {
+                                    stopped = true;
+                                }
+                            }
+
+                            if (stillRunning && !wdStop.IsCancellationRequested)
+                            {
+                                onOverstayExit(sink, bailed, guardFirst);
+                                exitProcess(WorkerExit.Overstay);
+                                return;
+                            }
+                        }
+
                         foreach (var kv in inflight)
                         {
                             if (now - kv.Value.Start <= kv.Value.Budget)
@@ -700,7 +754,7 @@ internal static class WarmHostLoop
                                     return;
                                 }
 
-                                if (onOverstayExit is null)
+                                if (reportOverstay && !bailed)
                                 {
                                     WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
                                 }
@@ -709,8 +763,18 @@ internal static class WarmHostLoop
                             await Task.Delay(TimeSpan.FromMilliseconds(500), time).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
-                                onOverstayExit?.Invoke();
-                                Environment.Exit(WorkerExit.Overstay);
+                                lock (gate)
+                                {
+                                    if (stopped)
+                                    {
+                                        return;
+                                    }
+
+                                    stopped = true;
+                                }
+
+                                onOverstayExit?.Invoke(sink, bailed, guardFirst);
+                                exitProcess(WorkerExit.Overstay);
                             }
 
                             return;
@@ -722,7 +786,7 @@ internal static class WarmHostLoop
             HostRunOutcome outcome = default;
             try
             {
-                outcome = await host.RunTestsAsync(runUids, runTimeoutMs, failFast, sink, cts.Token);
+                outcome = await host.RunTestsAsync(runUids, runTimeoutMs, failFast, sink, cts.Token, runCaseBudget);
             }
             catch (OperationCanceledException) { }
             finally
@@ -738,9 +802,40 @@ internal static class WarmHostLoop
             return (outcome, sink, cts.IsCancellationRequested, bailed, guardFirst);
         }
 
+        void OnDecidingOverstay(RunSink sink, bool wasBailed, bool wasGuardFirst)
+        {
+            if (!wasBailed || wasGuardFirst)
+            {
+                return;
+            }
+
+            var (passed, failedCount, testMillis, firstUid, firstDetail, skippedCount, passedTestCount) =
+                sink.Snapshot();
+            if (failedCount <= 0 || firstUid is null)
+            {
+                return;
+            }
+
+            MutantContext.ActiveId = 0;
+            MutantContext.DisarmDeadline();
+            var carried = CarriedExceptions.EndRun();
+            var elapsedRunMs = time.GetElapsedTime(commandStarted).TotalMilliseconds;
+            var reachValue = cmd.MutantId == 0 ? Reach.Ran : ReachOf(host, sink);
+            var msgHash = firstDetail is { } msg ? WorkerProtocol.MessageHash(msg) : null;
+            EmitRes(passed, failedCount, isCancelled: false, isGuardKill: false, carried, elapsedRunMs, testMillis,
+                firstUid, firstDetail, msgHash, skippedCount, passedTestCount, reachValue, replay: null,
+                workerExiting: true);
+        }
+
         var guardsBefore = MutantContext.GuardFiredCount;
         var (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
-            uids, requestedUids, caseBudget, cmd.TimeoutMs, failFast: true, reportTicks: true, onOverstayExit: null);
+            uids, requestedUids, caseBudget, cmd.TimeoutMs, failFast: true, reportTicks: true, reportOverstay: true,
+            onOverstayExit: OnDecidingOverstay);
+        if (Volatile.Read(ref resWritten) != 0)
+        {
+            return;
+        }
+
         var testMs = rsink.TestMillis;
         // A fail-fast abort can tear the session down before the failing test's result
         // reaches the sink — the failure is dropped from BOTH the message stream and
@@ -758,7 +853,13 @@ internal static class WarmHostLoop
             && rsink.Failed == 0 && rsink.AccountedTests < requested)
         {
             (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
-                uids, requestedUids, caseBudget, cmd.TimeoutMs, failFast: false, reportTicks: true, onOverstayExit: null);
+                uids, requestedUids, caseBudget, cmd.TimeoutMs, failFast: false, reportTicks: true,
+                reportOverstay: true, onOverstayExit: OnDecidingOverstay);
+            if (Volatile.Read(ref resWritten) != 0)
+            {
+                return;
+            }
+
             testMs += rsink.TestMillis;
         }
 
@@ -785,18 +886,10 @@ internal static class WarmHostLoop
         var reach = cmd.MutantId == 0 ? Reach.Ran : ReachOf(host, rsink);
         var messageHash = rsink.FirstFailDetail is { } message ? WorkerProtocol.MessageHash(message) : null;
 
-        int resWritten = 0;
-
-        void WriteRes(CleanReplayOutcome? replay)
-        {
-            if (Interlocked.Exchange(ref resWritten, 1) == 0)
-            {
-                ipc.WriteLine(WorkerProtocol.FormatRes(cmd.MutantId, rsink.Passed, failed, cancelled,
-                    rsink.FirstFailedUid, rsink.FirstFailDetail, carriedFrom, runMs, testMs, messageHash,
-                    guardKill: guardKill, skipped: rsink.CreditedSkips, passedTests: rsink.PassedTests,
-                    reach: reach, cleanReplay: replay));
-            }
-        }
+        void WriteRes(CleanReplayOutcome? replay, bool workerExiting = false) =>
+            EmitRes(rsink.Passed, failed, cancelled, guardKill, carriedFrom, runMs, testMs,
+                rsink.FirstFailedUid, rsink.FirstFailDetail, messageHash, rsink.CreditedSkips, rsink.PassedTests,
+                reach, replay, workerExiting);
 
         CleanReplayOutcome? cleanReplay = null;
         if (cmd.CleanReplay && cmd.MutantId != 0
@@ -820,8 +913,9 @@ internal static class WarmHostLoop
             var replayUids = new[] { killer };
             var replayRequested = new HashSet<string>(StringComparer.Ordinal) { killer };
 
-            void OnReplayOverstay() => WriteRes(new CleanReplayOutcome(Passed: false,
-                time.GetElapsedTime(replayStarted).TotalMilliseconds));
+            void OnReplayOverstay(RunSink sink, bool wasBailed, bool wasGuardFirst) => WriteRes(
+                new CleanReplayOutcome(Passed: false, time.GetElapsedTime(replayStarted).TotalMilliseconds),
+                workerExiting: true);
 
             async Task<(bool Passed, bool CleanKill)> RunKillerOnceAsync(int activeMutantId)
             {
@@ -834,14 +928,23 @@ internal static class WarmHostLoop
                     var stepGuardsBefore = MutantContext.GuardFiredCount;
                     var (rOutcome, rSink, rTokenCancelled, rBailed, rGuardFirst) = await RunOnce(
                         replayUids, replayRequested, replayBudgets, replayBudget, failFast: true, reportTicks: false,
-                        onOverstayExit: OnReplayOverstay);
+                        reportOverstay: false, onOverstayExit: OnReplayOverstay);
+                    if (Volatile.Read(ref resWritten) != 0)
+                    {
+                        return (false, false);
+                    }
+
                     if (host.FailFastMayDropFailure
                         && rOutcome.CancelledOverride != true && !rOutcome.FrameworkSawFailure
                         && rSink.Failed == 0 && rSink.AccountedTests < 1)
                     {
                         (rOutcome, rSink, rTokenCancelled, rBailed, rGuardFirst) = await RunOnce(
                             replayUids, replayRequested, replayBudgets, replayBudget, failFast: false, reportTicks: false,
-                            onOverstayExit: OnReplayOverstay);
+                            reportOverstay: false, onOverstayExit: OnReplayOverstay);
+                        if (Volatile.Read(ref resWritten) != 0)
+                        {
+                            return (false, false);
+                        }
                     }
 
                     bool rCancelled = (rOutcome.CancelledOverride ?? rTokenCancelled) && !rBailed;

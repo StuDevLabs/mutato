@@ -1,3 +1,5 @@
+using System.Text.Json.Nodes;
+
 namespace Engine.Tests;
 
 /// <summary>
@@ -30,6 +32,46 @@ public class XunitV3FourTests
         await Assert.That(r.StdOut).DoesNotContain("host: xunit");
         await Assert.That(r.StdOut).Contains("baseline green (2 tests)");
         await AssertScored(r, report);
+    }
+
+    [Test]
+    public async Task Staged_execution_preserves_ordered_fixture_classes_and_kills_with_fast_test_first()
+    {
+        Harness.CleanFixture("XunitV3Four");
+        var fx = Harness.Fixture("XunitV3Four");
+        var report = Path.Combine(Harness.ScratchDir("xunit-v3-four-staged"), "report.json");
+
+        var r = Harness.Mutate("XunitV3Four",
+            [
+                "--project", Path.Combine(fx, "XunitV3Four", "XunitV3Four.csproj"),
+                "--test-project", Path.Combine(fx, "XunitV3Four.Tests", "XunitV3Four.Tests.csproj"),
+                "--filter", "XunitV3Four.Staged",
+                "--exclude-test-class", "XunitV3Four.Tests.OtherTests",
+                "--json", report,
+                "--workers", "2",
+                "--no-history",
+            ]);
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because($"exit {r.ExitCode}:\n" + r.Merged);
+        await Assert.That(r.StdOut).Contains("host: xunit — xunit.v3 4.0.2 beside the tests");
+
+        var rows = Harness.ParseReport(report);
+        // OrderedFixtureTests stays intact: the unchecked mutant survives rather than failing B_Check out of order.
+        await Assert.That(rows).Contains(m => m.Replacement == "x - 1" && m.Status == "Survived").Because(r.StdOut);
+        await Assert.That(rows).Contains(m => m.Replacement == "x / 2" && m.Status == "Killed").Because(r.StdOut);
+        await Assert.That(rows).Contains(m => m.Replacement == "x / 3" && m.Status == "Killed").Because(r.StdOut);
+
+        // Staged execution runs the 0ms test before the 250ms sibling, so Fast_kills scores the kill.
+        var json = JsonNode.Parse(File.ReadAllText(report))!;
+        var names = json["testFiles"]!.AsObject()
+            .SelectMany(f => f.Value!["tests"]!.AsArray())
+            .ToDictionary(t => t!["id"]!.GetValue<string>(), t => t!["name"]!.GetValue<string>());
+        var fastMutant = json["files"]!.AsObject()
+            .SelectMany(f => f.Value!["mutants"]!.AsArray())
+            .Single(m => m!["replacement"]!.GetValue<string>() == "x / 3")!;
+        var killers = fastMutant["killedBy"]!.AsArray().Select(id => names[id!.GetValue<string>()]).ToArray();
+        await Assert.That(killers).IsEquivalentTo(["XunitV3Four.Tests.FastKillerTests.Fast_kills"]).Because(r.StdOut);
     }
 
     private static async Task AssertScored(ProcResult r, string report)
