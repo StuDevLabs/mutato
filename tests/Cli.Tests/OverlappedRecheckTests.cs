@@ -178,8 +178,9 @@ public class OverlappedRecheckTests
                 narrowed: new Dictionary<int, string[]> { [3] = ["T1"] });
 
             // Mutant 1 is in warmCovered -> claimed and queued cold. Mutant 4 was reused (not in warmCovered) -> left
-            // for post-warm reconciliation so reuse is withdrawn first. Mutant 3 is narrowed -> widened on failed
-            // idempotence.
+            // for post-warm reconciliation so reuse is withdrawn first. Mutant 3 is narrowed -> widening on failed
+            // idempotence schedules all covering tests for future reads while keeping 3 in DecidedNarrowed() until a
+            // full-covering-test reading actually settles it.
             sweep.NotifyRecheck([m1, reused], new HashSet<int> { 2 }, failedIdempotence: true);
             // Calling a second time must not double-queue mutant 1.
             sweep.NotifyRecheck([m1], new HashSet<int> { 2 }, failedIdempotence: false);
@@ -189,8 +190,14 @@ public class OverlappedRecheckTests
             await Assert.That(sweep.ReroutedCold.ContainsKey(1)).IsTrue();
             await Assert.That(sweep.ReroutedCold.ContainsKey(4)).IsTrue();
             await Assert.That(sweep.FirstTouchLeftWarm).IsEquivalentTo(new[] { 2 });
-            await Assert.That(sweep.DecidedNarrowed()).IsEmpty();
+            await Assert.That(sweep.RunsNarrowed(m3)).IsFalse();
+            await Assert.That(sweep.CoveringOf(m3)).IsEquivalentTo(new[] { "T1", "T2" });
+            await Assert.That(sweep.DecidedNarrowed()).IsEquivalentTo(new[] { 3 });
             await Assert.That(ui.ColdQueuedIds).IsEquivalentTo(new[] { 1 });
+
+            // Once a full-covering-test reading settles mutant 3, it leaves DecidedNarrowed().
+            sweep.MarkDecidedFull(3);
+            await Assert.That(sweep.DecidedNarrowed()).IsEmpty();
 
             // Closing notifications blocks any late notification before coldQueue is completed.
             sweep.CloseRecheckNotifications();
@@ -224,6 +231,134 @@ public class OverlappedRecheckTests
 
         tcs.SetResult(new RecheckOutcome(new RecheckResult(1, 5, 0), null, 0, null));
         await Assert.That(pending.IsCompleted).IsTrue();
+    }
+
+    [Test]
+    public async Task OutputFolder_uses_private_copies_while_writes_are_pending_and_shares_once_confirmed_clean()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-overlap-folder-");
+        try
+        {
+            var buildOut = Directory.CreateDirectory(Path.Combine(dir.FullName, "out")).FullName;
+            var tests = Path.Combine(buildOut, "Fake.Tests.dll");
+            File.WriteAllBytes(tests, [1, 2, 3]);
+            using var folder = new OutputFolder(tests, copies: true);
+
+            // While an overlapped recheck is pending, lane workers get distinct private copies.
+            folder.WritesPending = true;
+            using var pendingA = folder.For(lane: true);
+            using var pendingB = folder.For(lane: true);
+            await Assert.That(pendingA.Dir).IsNotEqualTo(pendingB.Dir);
+            await Assert.That(pendingA.Dir).IsNotEqualTo(buildOut);
+
+            // Once pass 2 confirms no writes, subsequent lane workers share one copy.
+            folder.WritesPending = false;
+            using var sharedA = folder.For(lane: true);
+            using var sharedB = folder.For(lane: true);
+            await Assert.That(sharedA.Dir).IsEqualTo(sharedB.Dir);
+            await Assert.That(sharedA.Dir).IsNotEqualTo(pendingA.Dir);
+
+            // If pass 2 did report writes before clearing WritesPending, lane workers keep private copies.
+            folder.Writes = new OutputFolderWrites([('+', "out.txt")]);
+            using var afterWritesA = folder.For(lane: true);
+            using var afterWritesB = folder.For(lane: true);
+            await Assert.That(afterWritesA.Dir).IsNotEqualTo(afterWritesB.Dir);
+            await Assert.That(afterWritesA.Dir).IsNotEqualTo(sharedA.Dir);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
+    [Arguments(false, false, true)]
+    public async Task RouteAsync_exempts_aborted_pending_recheck_from_RecheckUnanswered(bool routeAborted,
+        bool outcomeAborted, bool expectedUnanswered)
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-overlap-route-abort-");
+        try
+        {
+            var tests = Path.Combine(dir.FullName, "Fake.Tests.dll");
+            File.WriteAllBytes(tests, []);
+            var covFile = Path.Combine(dir.FullName, "cov.tsv");
+            File.WriteAllLines(covFile, ["1\tTestA"]);
+
+            var time = new FakeTimeProvider();
+            var targetProj = Path.Combine(dir.FullName, "Lib.csproj");
+            var plan = new RunPlan(
+                new MutationConfig(),
+                new BuildTooling(dir.FullName, null, true, time, false, "Debug"),
+                targetProj,
+                [targetProj],
+                null,
+                tests,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "xunit",
+                2,
+                false,
+                1,
+                10,
+                0,
+                RecheckMode.On,
+                false,
+                false,
+                new HashSet<GatedOperator>(),
+                false,
+                true,
+                false,
+                null,
+                null,
+                true,
+                null,
+                null,
+                ReuseMode.None,
+                true,
+                false,
+                false)
+            { Time = time };
+            var target = new BuiltTarget(targetProj, "Lib.dll", 0, 10);
+            using var suite = new Suite(plan, tests, idBases: null, [target], [0], name: "Fake.Tests");
+            var ui = new CapturingUi();
+            await suite.SettleHostAsync([], CancellationToken.None, gated: "xunit");
+            suite.OpenPool(run: null, ui);
+            var history = new SuiteHistory(suite);
+            history.Prepare(historyFile: null);
+            var coverage = new SuiteCoverage(suite, history);
+
+            var pending = new PendingRecheck("recheck",
+                Task.FromResult(new RecheckOutcome(Recheck: null, RecheckFile: null, PeakBytes: 0, LateWrites: null,
+                    Aborted: outcomeAborted)),
+                () =>
+                {
+                });
+            var baselineProp = typeof(SuiteCoverage).GetProperty(nameof(SuiteCoverage.Baseline))!;
+            baselineProp.SetValue(coverage, new BaselineOutcome(Passed: 1, Failed: 0, CovFile: covFile, Recheck: null,
+                RecheckFile: null, SuiteWallMs: 50, Quirks: [], PendingRecheck: pending));
+
+            await coverage.RouteAsync(ui, [Mut(1)], historyFile: null, historyKeys: null, runBegan: 0,
+                aborted: routeAborted);
+
+            await Assert.That(coverage.RecheckUnanswered).IsEqualTo(expectedUnanswered);
+            await Assert.That(ui.Notes.Any(n => n.Contains("did not complete", StringComparison.Ordinal)))
+                .IsEqualTo(expectedUnanswered);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 
     [Test, NotInParallel("gui-session")]

@@ -309,7 +309,8 @@ internal static partial class Orchestrator
             if (!plan.BaselineOnly)
             {
                 // Over the mutants of the targets it reaches (ADR 0002).
-                await s.Coverage.RouteAsync(ui, s.Suite.Mine(catalog), historyFile, historyKeys, runBegan);
+                await s.Coverage.RouteAsync(ui, s.Suite.Mine(catalog), historyFile, historyKeys, runBegan,
+                    abort.Token.IsCancellationRequested);
             }
             s.CoverWall = plan.Time.GetElapsedTime(runBegan) - coverStart;
             scored.Add(s);

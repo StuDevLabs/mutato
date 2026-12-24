@@ -52,10 +52,13 @@ internal sealed partial class WarmSweep
     // one. A copy because building a scheduler must not reorder the caller's CoverageData —
     // the map the report sinks receive stays exactly as the coverage pass wrote it.
     private readonly Dictionary<int, string[]> covTests;
-    // The survivors that run only the covering tests they haven't survived yet, which covTests holds, and every covering
-    // test of the ones that then had to run them all.
+    // The survivors that run only the covering tests they haven't survived yet, which covTests holds; widened holds
+    // the full covering tests scheduled for subsequent readings, while decidedFull tracks mutants actually settled by
+    // a full-covering-test reading (kept separate so widening mid-sweep does not hide an already-settled or in-flight
+    // narrowed survivor from reconciliation).
     private readonly IReadOnlyDictionary<int, string[]> narrowed;
     private readonly ConcurrentDictionary<int, string[]> widened = new();
+    private readonly ConcurrentDictionary<int, byte> decidedFull = new();
     private readonly Func<Mutant, string[]> allCovering;
     // The classes of a mutant's covering tests, as --exclude-test-class takes them.
     private readonly Func<Mutant, IEnumerable<string>> classesOf;
@@ -476,16 +479,21 @@ internal sealed partial class WarmSweep
 
     /// <summary>The tests a lane runs <paramref name="m"/> against: those covering it, or for a narrowed survivor the
     /// ones it hasn't survived yet, until <see cref="Widen"/>.</summary>
-    private string[] CoveringOf(Mutant m) => widened.GetValueOrDefault(m.Id) ?? covTests[m.Id];
+    internal string[] CoveringOf(Mutant m) => widened.GetValueOrDefault(m.Id) ?? covTests[m.Id];
 
     /// <summary>Whether a lane runs only some of the tests covering <paramref name="m"/>.</summary>
-    private bool RunsNarrowed(Mutant m) => narrowed.ContainsKey(m.Id) && !widened.ContainsKey(m.Id);
+    internal bool RunsNarrowed(Mutant m) => narrowed.ContainsKey(m.Id) && !widened.ContainsKey(m.Id);
 
     private void Widen(Mutant m) => widened.TryAdd(m.Id, allCovering(m));
 
-    /// <summary>The mutants a lane decided on the covering tests they hadn't survived yet, without running the
-    /// rest.</summary>
-    public HashSet<int> DecidedNarrowed() => narrowed.Keys.Where(id => !widened.ContainsKey(id)).ToHashSet();
+    /// <summary>Records that <paramref name="mutantId"/> was settled by a reading over all of its covering tests.
+    /// </summary>
+    internal void MarkDecidedFull(int mutantId) => decidedFull.TryAdd(mutantId, 0);
+
+    /// <summary>The narrowed mutants that have not yet been decided by a full-covering-test reading: retained until a
+    /// full reading settles them, even if <see cref="Widen"/> already scheduled full tests for later readings.
+    /// </summary>
+    public HashSet<int> DecidedNarrowed() => narrowed.Keys.Where(id => !decidedFull.ContainsKey(id)).ToHashSet();
 
     /// <summary>Runs each named test by itself under its mutant. Tests that share a snapshot file run
     /// one after another, so nothing here can collide. <paramref name="freshWorkers"/> makes the mutant

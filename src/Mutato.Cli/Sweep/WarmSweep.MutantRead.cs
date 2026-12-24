@@ -678,6 +678,10 @@ internal sealed partial class WarmSweep
             if (clean is null && !sweep.abort.IsCancellationRequested)
             {
                 await RefuseOnHostErrorAsync();
+                if (leftOut == 0)
+                {
+                    sweep.MarkDecidedFull(m.Id);
+                }
             }
 
             return clean is { Failed: 0, Cancelled: false } replayed
@@ -1020,6 +1024,10 @@ internal sealed partial class WarmSweep
             }
 
             await RefuseOnHostErrorAsync();
+            if (leftOut == 0)
+            {
+                sweep.MarkDecidedFull(m.Id);
+            }
 
             var unanswered = MutantDecision.SettleUnanswered(
                 new UnansweredReading(sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),
@@ -1072,6 +1080,10 @@ internal sealed partial class WarmSweep
 
         private void SettleAnswered(RunResult r)
         {
+            if (leftOut == 0)
+            {
+                sweep.MarkDecidedFull(m.Id);
+            }
             Interlocked.Add(ref sweep.Runs.WarmMs, ReadMs);
             var settlement = MutantDecision.Settle(
                 new WarmReading(r, tests.Length, sweep.sweepKind, sweep.confirmCold.Contains(m.Id), FreshReadFlags(),

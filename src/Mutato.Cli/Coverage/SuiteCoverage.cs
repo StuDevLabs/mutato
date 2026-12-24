@@ -347,7 +347,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
     /// cold, warm, warm-first or off-flow, and which no test covers (recorded NoCoverage). Reads this suite's view
     /// of the run history (<paramref name="historyFile"/>, keyed by <paramref name="historyKeys"/>).</summary>
     public async Task RouteAsync(RunUi ui, IReadOnlyList<Mutant> catalog, RunHistory? historyFile,
-        Dictionary<int, ulong>? historyKeys, long runBegan)
+        Dictionary<int, ulong>? historyKeys, long runBegan, bool aborted = false)
     {
         var baseline = Baseline;
         Data = CoverageMap.Load(baseline.CovFile);
@@ -393,11 +393,13 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         await history.ReadAsync(baseline, coverage, catalog, historyFile, historyKeys, ui);
 
         ColdBudget = ColdBudget.For(baseline.SuiteWallMs);
+        var pendingAborted = false;
         // If an overlapped recheck already finished while coverage and history were loading, fold it in now so
         // routing has its final answer before the sweep starts.
         if (baseline.PendingRecheck is { IsCompleted: true } finished)
         {
-            var outcome = finished.Completion.GetAwaiter().GetResult();
+            var outcome = await finished.Completion;
+            pendingAborted = (aborted || outcome.Aborted) && outcome.Recheck is null;
             baseline = ApplyPendingBeforeRoute(outcome, ui);
         }
         Routes = SuiteRoutes.Route(catalog, coverage, suite.Several, RecheckView, plan.Workers,
@@ -411,7 +413,8 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
             preFirstTouchCold = Routes.Cold.ToList();
         }
         history.Routed(Routes);
-        RecheckUnanswered = baseline.PendingRecheck is null && IsRecheckUnanswered(baseline, plan, FirstTouch);
+        RecheckUnanswered = baseline.PendingRecheck is null && !pendingAborted
+            && IsRecheckUnanswered(baseline, plan, FirstTouch);
         if (RecheckUnanswered)
         {
             // Requested but no reply: the worker died or hung on the second pass.
@@ -486,9 +489,9 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
             PendingRecheck = null,
         };
         ui.RecheckFinished();
-        if (outcome.LateWrites is { } lateWrites && suite.Pool.Folder.Writes is null)
+        if (outcome.LateWrites is { } lateWrites)
         {
-            suite.Pool.Folder.Writes = lateWrites;
+            suite.Pool.Folder.Writes ??= lateWrites;
             if (suite.FolderWritesLine() is { } writesLine)
             {
                 ui.Note(writesLine);
@@ -506,7 +509,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         history.Routed(Routes);
         // A pass cut short by Ctrl-C was aborted by the user, not lost to a hang or crash: don't flag it unanswered
         // or reset the build's clean streak in history.
-        RecheckUnanswered = !(aborted && outcome.Recheck is null)
+        RecheckUnanswered = !((aborted || outcome.Aborted) && outcome.Recheck is null)
             && IsRecheckUnanswered(Baseline, suite.Plan, FirstTouch);
         if (RecheckUnanswered)
         {
@@ -529,9 +532,9 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
             PendingRecheck = null,
         };
         ui.RecheckFinished();
-        if (outcome.LateWrites is { } lateWrites && suite.Pool.Folder.Writes is null)
+        if (outcome.LateWrites is { } lateWrites)
         {
-            suite.Pool.Folder.Writes = lateWrites;
+            suite.Pool.Folder.Writes ??= lateWrites;
         }
         RecheckView = new BaselineOutcomeView(Baseline.Passed, outcome.Recheck, outcome.RecheckFile,
             Baseline.RememberedRecheck,

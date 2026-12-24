@@ -12,7 +12,7 @@ namespace Mutato.Cli.Coverage;
 
 /// <summary>What an overlapped second unmutated pass produced once its worker finished.</summary>
 internal sealed record RecheckOutcome(RecheckResult? Recheck, string? RecheckFile, long PeakBytes,
-    OutputFolderWrites? LateWrites);
+    OutputFolderWrites? LateWrites, bool Aborted = false);
 
 /// <summary>A second unmutated pass running in the background on the coverage worker while the sweep starts.
 /// Disposing cancels the worker if the run stops before awaiting <see cref="Completion"/>.</summary>
@@ -268,10 +268,14 @@ internal static partial class SuiteBaseline
 
                 if (overlapRecheck && cov is { Passed: > 0 } cOk)
                 {
-                    // Pass 1 already ran the whole suite in covFolder: detect output-folder writes before warm lanes
-                    // open a shared copy, and re-check after pass 2 in case only the second run writes there.
+                    // Pass 1 already ran the whole suite in covFolder: detect any first-pass writes now, and keep warm
+                    // workers in private copies until pass 2 confirms the suite does not write on a second invocation.
                     var writesAfterFirst = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
                     pool.Folder.Writes = writesAfterFirst;
+                    if (writesAfterFirst is null)
+                    {
+                        pool.Folder.WritesPending = true;
+                    }
                     var firstPeak = afterFirst?.PeakBytes ?? 0;
                     var cancelled = 0;
                     var completion = Task.Run(() => RunOverlappedSecondPassAsync(covWorker, covFolder, folderBefore,
@@ -384,10 +388,20 @@ internal static partial class SuiteBaseline
             var (result, file) = await RunSecondPassAsync(covWorker, pool, ui, run, attempt, suiteWall, scope,
                 reportProgress: false, cancelled);
             var peakBytes = Math.Max(firstPeakBytes, covWorker.Usage()?.PeakBytes ?? 0);
+            var wasAborted = cancelled();
             OutputFolderWrites? lateWrites = null;
-            if (!writesAlreadyDetected && !cancelled())
+            if (!writesAlreadyDetected && !wasAborted)
             {
                 lateWrites = OutputFolderPrint.Diff(folderBefore, OutputFolderPrint.Take(covFolder.Dir));
+                if (lateWrites is not null)
+                {
+                    // Set Writes before clearing WritesPending so no spawn observes both unset.
+                    pool.Folder.Writes = lateWrites;
+                }
+                if (result is not null)
+                {
+                    pool.Folder.WritesPending = false;
+                }
             }
             try
             {
@@ -397,7 +411,7 @@ internal static partial class SuiteBaseline
             {
                 covWorker.Kill("bye-failed");
             }
-            return new RecheckOutcome(result, file, peakBytes, lateWrites);
+            return new RecheckOutcome(result, file, peakBytes, lateWrites, Aborted: wasAborted && result is null);
         }
         finally
         {
