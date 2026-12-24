@@ -308,7 +308,7 @@ internal static partial class Orchestrator
             if (!plan.BaselineOnly)
             {
                 // Over the mutants of the targets it reaches (ADR 0002).
-                s.Coverage.Route(ui, s.Suite.Mine(catalog), historyFile, historyKeys, runBegan);
+                await s.Coverage.RouteAsync(ui, s.Suite.Mine(catalog), historyFile, historyKeys, runBegan);
             }
             s.CoverWall = plan.Time.GetElapsedTime(runBegan) - coverStart;
             scored.Add(s);
@@ -402,6 +402,10 @@ internal static partial class Orchestrator
         var coldRuns = SuiteReports.ColdRuns(swept);
         SuiteReports.Tag(run, outcome, stats, coldOutcome, coldRuns, sweeps, abort.Aborted,
             several ? scored.Count : null);
+        foreach (var s in scored)
+        {
+            await s.History.EnsureTestCodesAsync(ui);
+        }
         var observed = RunObservations.Observe(ui, run, swept, catalog, outcome, several);
         var exitCode = SuiteReports.Write(ui, outcome, plan, suites, scored, catalog, keyCatalog, targets, stats,
             coldOutcome, coldRuns, displayName, new PhaseTimes(tBuild, tCoverage, tWarm, tTotal, tAudit),

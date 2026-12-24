@@ -227,12 +227,15 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             ui.Note(memoryNote);
         }
 
+        var startLanes = covered.Growth is { StartLanes: > 0 } g
+            ? Math.Max(plan.Workers, g.StartLanes)
+            : plan.Workers;
         if (run is not null)
         {
             RunTrace.Event(run, "run.config",
                 RunTrace.Field("requested_host", plan.Host ?? "auto"),
                 RunTrace.Field("effective_host", baseline.WorkerHost ?? effHost),
-                RunTrace.Field("lanes", plan.Workers),
+                RunTrace.Field("lanes", startLanes),
                 RunTrace.Field("lanes_target", covered.Growth?.Target ?? plan.Workers),
                 RunTrace.Field("coverage_cpu_ms", baseline.SuiteCpu.TotalMilliseconds),
                 RunTrace.Field("coverage_worker_peak_bytes", baseline.WorkerPeakBytes),
@@ -270,7 +273,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // which reserves every planned lane until the audit's start.
         var laneSweep = new StrongBox<WarmSweep?>(sweep);
         var coldAdmission = ColdAdmission.ForMachine(pool.Cpu, plan.Workers, memory,
-            () => laneSweep.Value?.Lanes ?? new LaneCount(0, 0));
+            () => laneSweep.Value?.Lanes ?? new LaneCount(0, 0), plannedLanes: startLanes);
         // A mutant a warm lane sent on from a fresh worker says so: it isn't first-touch.
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit,
@@ -352,12 +355,14 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
 
         var warmPhase = RunTrace.Phase(run, "warm");
         sweep.TracePhase = warmPhase;
-        sweep.LaneCeilingBytes = memory.LaneCeilingBytes;
+        sweep.LaneCeilingBytes = memory.LaneCeilingFor(startLanes);
         try
         {
             await sweep.RunAsync(
-                plan.Workers,
-                covered.Growth is null ? null : covered.Growth with { ColdRunsLive = () => coldAdmission.Active });
+                startLanes,
+                covered.Growth is { } growth && growth.Target > startLanes
+                    ? growth with { ColdRunsLive = () => coldAdmission.Active }
+                    : null);
         }
         finally
         {

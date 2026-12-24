@@ -54,8 +54,11 @@ internal sealed record MemoryPlan(
     /// <summary>What a lane may hold after a mutant before it is replaced: its share of the budget beside one cold run,
     /// and never less than a cold run, which runs the whole suite. A lane holding more has kept what its tests left
     /// behind; 0 when the plan has no sizes.</summary>
-    public long LaneCeilingBytes => ColdBytes > 0 && Lanes > 0
-        ? Math.Max(ColdBytes, (BudgetBytes - OwnBytes - ColdBytes) / Lanes)
+    public long LaneCeilingBytes => LaneCeilingFor(Lanes);
+
+    /// <summary><see cref="LaneCeilingBytes"/> when the sweep starts with <paramref name="lanes"/> warm lanes.</summary>
+    public long LaneCeilingFor(int lanes) => ColdBytes > 0 && lanes > 0
+        ? Math.Max(ColdBytes, (BudgetBytes - OwnBytes - ColdBytes) / lanes)
         : 0;
 
     /// <summary>How many of <paramref name="slots"/> cold runs fit the budget at once with no lane beside them: what
