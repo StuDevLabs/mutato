@@ -84,6 +84,33 @@ public class RecheckPlanTests
     }
 
     [Test]
+    public async Task PlanKill_tracks_whether_an_initial_fresh_reading_already_satisfied_the_reread()
+    {
+        var warmFirst = new MutantPriors(WarmFirst: true);
+        var offFlow = new MutantPriors(RereadKill: true);
+        var survivor = new MutantPriors(SurvivedLastRun: true);
+        var trusted = new MutantPriors(WarmFirst: true, TrustedKill: true, KnownKillers: ["T.Kills"]);
+
+        // First run in a fresh worker: skips spawning a second worker, and records the satisfied rule.
+        await Assert.That(RecheckPlan.PlanKill(Failed, warmFirst, carried: false, ranFresh: true, aborting: false))
+            .IsEqualTo((KillReread.None, KillReread.WarmFirst));
+        await Assert.That(RecheckPlan.PlanKill(Failed, offFlow, carried: false, ranFresh: true, aborting: false))
+            .IsEqualTo((KillReread.None, KillReread.OffFlow));
+        await Assert.That(RecheckPlan.PlanKill(Failed, survivor, carried: false, ranFresh: true, aborting: false))
+            .IsEqualTo((KillReread.None, KillReread.Survivor));
+
+        // After a same-worker retry (ranFresh cleared to false): still schedules the fresh re-read.
+        await Assert.That(RecheckPlan.PlanKill(Failed, offFlow, carried: false, ranFresh: false, aborting: false))
+            .IsEqualTo((KillReread.OffFlow, KillReread.None));
+
+        // Ordinary warm kills and history-trusted kills record no fresh-kill rule.
+        await Assert.That(RecheckPlan.PlanKill(Failed, default, carried: false, ranFresh: true, aborting: false))
+            .IsEqualTo((KillReread.None, KillReread.None));
+        await Assert.That(RecheckPlan.PlanKill(Failed, trusted, carried: false, ranFresh: true, aborting: false))
+            .IsEqualTo((KillReread.None, KillReread.None));
+    }
+
+    [Test]
     public async Task A_survivor_last_run_killed_is_read_again_in_any_sweep()
     {
         var killed = new MutantPriors(KilledLastRun: true);

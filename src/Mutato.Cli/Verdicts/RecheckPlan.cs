@@ -96,8 +96,8 @@ internal static class RecheckPlan
         res is { Failed: > 0, Cancelled: false, KilledBy: { } by } && p.TrustsKillBy(by);
 
     /// <summary>The fresh-worker read a reading that isn't a clean pass (a kill, a timeout, no answer) gets.
-    /// <paramref name="ranFresh"/> is whether the reading already ran first in a fresh worker, where nothing ran
-    /// before it.</summary>
+    /// <paramref name="ranFresh"/> is whether the retained reading already ran first in a fresh worker, where nothing
+    /// ran before it.</summary>
     public static KillReread ForKill(RunResult? res, MutantPriors p, bool carried, bool ranFresh, bool aborting)
     {
         if (carried || ranFresh || aborting || res is { Failed: 0, Cancelled: false })
@@ -110,6 +110,16 @@ internal static class RecheckPlan
             : p.RereadKill && !seen ? KillReread.OffFlow
                 : p.SurvivedLastRun ? KillReread.Survivor
                     : KillReread.None;
+    }
+
+    /// <summary>Plans a kill's fresh-worker re-read: <c>Reread</c> when another worker is still needed, or
+    /// <c>AlreadyFresh</c> when <paramref name="ranFresh"/> already satisfied that rule on the retained reading
+    /// (false after any same-worker retry).</summary>
+    public static (KillReread Reread, KillReread AlreadyFresh) PlanKill(RunResult? res, MutantPriors p, bool carried,
+        bool ranFresh, bool aborting)
+    {
+        var needed = ForKill(res, p, carried, ranFresh: false, aborting);
+        return ranFresh ? (KillReread.None, needed) : (needed, KillReread.None);
     }
 
     /// <summary>The fresh read a warm survivor gets: <paramref name="res"/> is the reading after any kill re-read,
