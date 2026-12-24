@@ -1,8 +1,11 @@
+using System.Net;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Mutato.Cli;
 using Mutato.Cli.Model;
 using Mutato.Cli.Records;
 using Mutato.Cli.Verdicts;
+using TUnit.Assertions.Enums;
 
 namespace Cli.Tests;
 
@@ -93,20 +96,26 @@ public class HtmlReportStartTests
 
             var aMutants = files[0].GetProperty("mutants");
             await Assert.That(aMutants[0].GetProperty("endLine").GetInt32()).IsEqualTo(3);
-            await Assert.That(aMutants[0].GetProperty("ml").GetArrayLength()).IsEqualTo(1);
-            await Assert.That(aMutants[0].GetProperty("ml")[0].GetString()).Contains("-");
+            await Assert.That(VisibleLines(aMutants[0])).IsEquivalentTo(
+                new[] { "    int F(int x) => x - 1;" },
+                CollectionOrdering.Matching);
 
             await Assert.That(aMutants[1].GetProperty("endLine").GetInt32()).IsEqualTo(4);
-            await Assert.That(aMutants[1].GetProperty("ml").GetArrayLength()).IsEqualTo(2);
+            await Assert.That(VisibleLines(aMutants[1])).IsEquivalentTo(
+                new[] { "    int F(int x) => x", "+ 2;" },
+                CollectionOrdering.Matching);
 
             // Multi-line verbatim string crossing snippet start falls back cleanly to full-file lexing.
             await Assert.That(aMutants[2].GetProperty("endLine").GetInt32()).IsEqualTo(5);
-            await Assert.That(aMutants[2].GetProperty("ml").GetArrayLength()).IsEqualTo(1);
-            await Assert.That(aMutants[2].GetProperty("ml")[0].GetString()).Contains("x");
+            await Assert.That(VisibleLines(aMutants[2])).IsEquivalentTo(
+                new[] { "x\";" },
+                CollectionOrdering.Matching);
 
             var bMutants = files[1].GetProperty("mutants");
             await Assert.That(bMutants[0].GetProperty("endLine").GetInt32()).IsEqualTo(3);
-            await Assert.That(bMutants[0].GetProperty("ml")[0].GetString()).Contains("!=");
+            await Assert.That(VisibleLines(bMutants[0])).IsEquivalentTo(
+                new[] { "    bool G(int x) => x != 0;" },
+                CollectionOrdering.Matching);
 
             // Test names remain in deterministic file/mutant order.
             var testNames = doc
@@ -115,11 +124,18 @@ public class HtmlReportStartTests
                 .EnumerateArray()
                 .Select(e => e.GetString()!)
                 .ToList();
-            await Assert.That(testNames).IsEquivalentTo(new[] { "T1", "T2" });
+            await Assert.That(testNames).IsEquivalentTo(new[] { "T1", "T2" }, CollectionOrdering.Matching);
         }
         finally
         {
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    private static List<string> VisibleLines(JsonElement mutant) =>
+        mutant
+            .GetProperty("ml")
+            .EnumerateArray()
+            .Select(line => WebUtility.HtmlDecode(Regex.Replace(line.GetString()!, "<[^>]+>", "")))
+            .ToList();
 }
