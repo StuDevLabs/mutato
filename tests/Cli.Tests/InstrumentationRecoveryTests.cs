@@ -239,6 +239,19 @@ public class InstrumentationRecoveryTests
     }
 
     [Test]
+    public async Task Members_that_call_InlineIL_are_said_in_the_build_summary()
+    {
+        var rec = RoundTrip(Record("ok", "", [File("Helpers.cs", 2, 2)]) with
+        {
+            Excluded = [new(Exclusions.InlineIl, Exclusions.Member, 3)],
+        });
+
+        await Assert.That(rec.BuildLines()).IsEquivalentTo([
+            "  not mutated: 3 members left unmutated as InlineIL.Fody rewrites their IL",
+        ]);
+    }
+
+    [Test]
     public async Task A_record_without_warnings_reads_as_none()
     {
         var rec = Written("""{"Outcome":"ok","Collected":3,"Kept":3,"Files":[]}""")!;

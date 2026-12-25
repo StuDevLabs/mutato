@@ -175,6 +175,13 @@ been one. Switch-expression arms are not table entries and keep their per-arm mu
 `CreateInitialValue(id) => id switch { PropertyId.Display => new CssKeyword("inline"), … }` maps a
 property to its initial value, and its survivors are real "initial value never asserted" gaps.
 
+**The creation can be left out.** `string[] X = { "a", … }` on a field or auto-property is the same
+table as `string[] X = new string[] { "a", … }` and collapses in the same places, with the same
+threshold, routing and `--data-detail` entries. The bare initializer is no expression of its own, so
+both arms of the schema spell the creation out, from the declared type. The shapes that keep their
+entries' mutants are the ones the spelled form keeps: a local, a multi-dimensional array (each row is
+an initializer) and the outer array of a jagged one (each inner table collapses on its own).
+
 **Deferred:** a bare `int[]`/`List<T>` **local** that merely *happens* never to be mutated. Proving
 that needs whole-method flow analysis, and a mutable-typed local is a weaker proxy for reference
 data (more likely an algorithm table whose per-entry survivors are *real* gaps). Left per-element
