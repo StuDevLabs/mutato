@@ -1,4 +1,7 @@
 using System.Collections.Concurrent;
+using System.Threading.Channels;
+using Microsoft.Extensions.Time.Testing;
+using Mutato;
 using Mutato.Cli.Sweep;
 
 namespace Cli.Tests;
@@ -105,5 +108,115 @@ public class LaneQueueTests
         await Assert.That(sweep.Reads.Count(r => r is { Lane: 3, Mutant: 1 })).IsEqualTo(2);
         await Assert.That(sweep.Queue.IsEmpty).IsTrue();
         await Assert.That(sweep.LanesStarted).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task A_fresh_lane_prefers_fresh_items_while_a_warm_lane_takes_regular_items_first()
+    {
+        var queue = new LaneQueue<int>([10, 20], preferFresh: [1, 2]) { Allowed = 2 };
+        var freshTaken = new List<int>();
+        var warmTaken = new List<int>();
+
+        // Fresh lane takes one item from the fresh queue.
+        await queue.ReadAsync(1, () => true, m =>
+        {
+            freshTaken.Add(m);
+            return Task.FromResult(false);
+        }, preferFreshItem: () => true);
+
+        // Warm lane takes one item from the regular queue.
+        await queue.ReadAsync(2, () => true, m =>
+        {
+            warmTaken.Add(m);
+            return Task.FromResult(false);
+        }, preferFreshItem: () => false);
+
+        await Assert.That(freshTaken).IsEquivalentTo([1]);
+        await Assert.That(warmTaken).IsEquivalentTo([10]);
+        await Assert.That(queue.IsEmpty).IsFalse();
+        await Assert.That(queue.Untaken).IsEquivalentTo([2, 20]);
+
+        // Warm lane drains the remaining regular item first, then drains the remaining fresh item.
+        await queue.ReadAsync(2, () => true, m =>
+        {
+            warmTaken.Add(m);
+            return Task.FromResult(true);
+        }, preferFreshItem: () => false);
+
+        await Assert.That(warmTaken).IsEquivalentTo([10, 20, 2]);
+        await Assert.That(queue.IsEmpty).IsTrue();
+        await Assert.That(queue.Untaken).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_fresh_lane_falls_back_to_regular_items_when_no_fresh_items_remain()
+    {
+        var queue = new LaneQueue<int>([10, 20], preferFresh: [1]) { Allowed = 1 };
+        var taken = new List<int>();
+
+        await queue.ReadAsync(1, () => true, m =>
+        {
+            taken.Add(m);
+            return Task.FromResult(true);
+        }, preferFreshItem: () => true);
+
+        await Assert.That(taken).IsEquivalentTo([1, 10, 20]);
+        await Assert.That(queue.IsEmpty).IsTrue();
+    }
+
+    [Test]
+    public async Task Scoring_sweep_marks_mutants_whose_kill_needs_a_fresh_worker_as_fresh_preferring()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-prefer-fresh-");
+        try
+        {
+            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
+            File.WriteAllBytes(fakeTests, []);
+            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
+                selection: null, new FakeTimeProvider());
+
+            var mutants = Enumerable.Range(1, 7).Select(id => new Mutant
+            {
+                Id = id,
+                DeclaringType = "T",
+                MethodName = "M",
+                Operator = "Arithmetic",
+                Symbol = "+ -> -",
+                Source = new SourceInfo("A.cs", id, 1, id, 2, "x + 1"),
+            }).ToList();
+
+            var coverage = new CoverageData(
+                mutants.ToDictionary(m => m.Id, _ => new[] { "T1" }),
+                new Dictionary<string, double> { ["T1"] = 10 },
+                new Dictionary<string, double>());
+
+            var coldChannel = Channel.CreateUnbounded<Mutant>();
+            var sweep = new WarmSweep(pool, new PlainRunUi(new FakeTimeProvider()), coverage, mutants,
+                timeoutSec: 10, suiteWallMs: 100, CancellationToken.None, new VerdictLedger(),
+                confirmCold: (new HashSet<int> { 2, 3, 4 }, coldChannel.Writer),
+                typeInitFirst: new HashSet<int> { 3 },
+                rereadKills: new HashSet<int> { 5, 6 },
+                trustedKills: new HashSet<int> { 4, 6 },
+                survivedLastRun: new HashSet<int> { 7 });
+
+            // 1: ordinary warm mutant.
+            await Assert.That(sweep.PrefersFreshWorker(1)).IsFalse();
+            // 2: warm-first mutant whose kill would re-read in a fresh worker.
+            await Assert.That(sweep.PrefersFreshWorker(2)).IsTrue();
+            // 3: type-initializer warm-first mutant — its kill is not re-read.
+            await Assert.That(sweep.PrefersFreshWorker(3)).IsFalse();
+            // 4: warm-first with a trusted known kill — its kill is not re-read.
+            await Assert.That(sweep.PrefersFreshWorker(4)).IsFalse();
+            // 5: off-flow mutant whose kill would re-read in a fresh worker.
+            await Assert.That(sweep.PrefersFreshWorker(5)).IsTrue();
+            // 6: off-flow with a trusted known kill — its kill is not re-read.
+            await Assert.That(sweep.PrefersFreshWorker(6)).IsFalse();
+            // 7: last-run survivor whose kill is re-read in a fresh worker.
+            await Assert.That(sweep.PrefersFreshWorker(7)).IsTrue();
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 }

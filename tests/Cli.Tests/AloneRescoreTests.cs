@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli;
 
@@ -307,5 +308,63 @@ public class AloneRescoreTests
         });
         // Every one was read alone, so no verdict on the page rests on the first reading.
         await Assert.That(notes[0].Caution).IsFalse();
+    }
+
+    [Test]
+    public async Task Alone_re_score_orders_the_held_kills_trigger_test_first()
+    {
+        Mutant Mut(int id) => new()
+        {
+            Id = id,
+            DeclaringType = "T",
+            MethodName = "M",
+            Operator = "Arithmetic",
+            Symbol = "+ -> -",
+            Source = new SourceInfo("A.cs", id, 1, id, 2, "x + 1"),
+        };
+
+        var m1 = Mut(1);
+        var m2 = Mut(2);
+        var m3 = Mut(3);
+        var killed = new Verdict(MutantStatus.Killed, 100, "timeout");
+        HeldKill[] held =
+        [
+            new(m1, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: true, TriggerTest: "SlowTrigger"),
+            new(m2, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: false, TriggerTest: null),
+            new(m3, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: true, TriggerTest: ""),
+        ];
+
+        var order = Rechecks.AloneTestOrder(held);
+        await Assert.That(order.Keys).IsEquivalentTo([1]);
+        await Assert.That(order[1]).IsEquivalentTo(["SlowTrigger"]);
+
+        var dir = Directory.CreateTempSubdirectory("mutato-alone-order-");
+        try
+        {
+            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
+            File.WriteAllBytes(fakeTests, []);
+            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
+                selection: null, new FakeTimeProvider());
+
+            var coverage = new CoverageData(
+                new Dictionary<int, string[]>
+                {
+                    [1] = ["Fast", "Medium", "SlowTrigger"],
+                    [2] = ["Fast", "Medium", "SlowTrigger"],
+                },
+                new Dictionary<string, double> { ["Fast"] = 5, ["Medium"] = 20, ["SlowTrigger"] = 500 },
+                new Dictionary<string, double>());
+
+            var sweep = new WarmSweep(pool, new PlainRunUi(new FakeTimeProvider()), coverage, [m1, m2],
+                timeoutSec: 10, suiteWallMs: 525, CancellationToken.None, new VerdictLedger(),
+                SweepKind.AloneRescore, knownKillers: order);
+
+            await Assert.That(sweep.CoveringOf(m1)).IsEquivalentTo(["SlowTrigger", "Fast", "Medium"]);
+            await Assert.That(sweep.CoveringOf(m2)).IsEquivalentTo(["Fast", "Medium", "SlowTrigger"]);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
     }
 }

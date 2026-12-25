@@ -142,7 +142,7 @@ internal sealed partial class WarmSweep
 
             // Nothing ran in this worker before this mutant: what its tests find cached, the mutant built.
             // Cleared inside RunGatedAsync if the passed-count gate retries in the same worker.
-            readingFresh = !ReferenceEquals(lane.Worker, lane.LastSized);
+            readingFresh = lane.IsFresh;
             SizeBefore();
             res = await RunGatedAsync(cleanReplay: CanInlineReplayFirst(readingFresh));
             if (!await RedoCarriedFailureAsync())
@@ -244,7 +244,7 @@ internal sealed partial class WarmSweep
         // before it: a lane's first worker is, any later one is replaced first.
         private async Task<bool> StartInFreshWorkerIfDueAsync()
         {
-            if (!FreshWorkerEach(sweep.sweepKind) || !ReferenceEquals(lane.Worker, lane.LastSized)
+            if (!FreshWorkerEach(sweep.sweepKind) || lane.IsFresh
                 || await MoveToFreshWorkerAsync(sweep.SweepTag))
             {
                 return true;
@@ -1122,7 +1122,7 @@ internal sealed partial class WarmSweep
                 case Settled.Held:
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
                     sweep.HeldForAlone[m.Id] = new HeldKill(m, envelope, unanswered.NoTest, unanswered.Margin,
-                        unanswered.HeldKill, Hard: true, unanswered.Spun);
+                        unanswered.HeldKill, Hard: true, unanswered.Spun, lane.Worker.LastRunOverstayed);
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
                     break;
                 case Settled.NoTestTwice:
@@ -1205,7 +1205,7 @@ internal sealed partial class WarmSweep
                 case Settled.Held:
                     sweep.ledger.Record(m.Id, settlement.Verdict);
                     sweep.HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, settlement.Margin, settlement.HeldKill,
-                        Hard: false, settlement.Spun);
+                        Hard: false, settlement.Spun, r.KilledBy);
                     TraceVerdict(status, settlement.Trace, r.Passed, r.Failed);
                     break;
                 default:

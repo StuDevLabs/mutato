@@ -886,6 +886,8 @@ internal sealed class BuildTooling
         "/p:WarningsAsErrors=",
         "/p:EnforceCodeStyleInBuild=false",
         "/p:CodeAnalysisTreatWarningsAsErrors=false",
+        "/p:EnableSourceLink=false",
+        "/p:EmbedUntrackedSources=false",
     ];
 
     // Plain (incremental) build — used for the TEST project, which is never instrumented.

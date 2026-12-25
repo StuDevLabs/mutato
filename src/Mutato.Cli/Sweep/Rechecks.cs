@@ -152,7 +152,7 @@ internal static class Rechecks
         ui.Note($"  alone     : re-scoring {held.Count} kill(s) on one lane with nothing else running — {kinds}, "
             + "beside other lanes …");
         var rescore = new WarmSweep(pool, ui, coverage, held.Select(h => h.M).ToList(), plan.TimeoutSec, suiteWallMs,
-            abort, ledger, SweepKind.AloneRescore)
+            abort, ledger, SweepKind.AloneRescore, knownKillers: AloneTestOrder(held))
         {
             TracePhase = phase,
             StreakExempt = held.Where(h => h.Spun).Select(h => h.M.Id).ToHashSet(),
@@ -184,6 +184,12 @@ internal static class Rechecks
         ui.Note(
             $"  alone     : {sweep.AloneTally.Lead} in {plan.Time.GetElapsedTime(began).TotalSeconds:F1}s: {sweep.AloneTally.Outcome}");
     }
+
+    /// <summary>The covering test each held kill overstayed or hit a deadline on, so the alone re-score runs it
+    /// first instead of paying for unrelated earlier tests when a hang repeats.</summary>
+    internal static Dictionary<int, string[]> AloneTestOrder(IEnumerable<HeldKill> held) =>
+        held.Where(h => !string.IsNullOrEmpty(h.TriggerTest))
+            .ToDictionary(h => h.M.Id, h => new[] { h.TriggerTest! });
 
     /// <summary>Records the held kills the alone pass stopped before reading (<paramref name="untaken"/>) as unconfirmed,
     /// and returns how many. They count in none of the sweep's timeout totals, which break down the kills in the score.

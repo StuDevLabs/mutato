@@ -118,4 +118,11 @@ public class ConfigurationTests
         await Assert.That(hint).Contains("--no-optimize");
         await Assert.That(hint).Contains("--configuration Release");
     }
+
+    [Test]
+    public async Task Non_authoritative_builds_disable_source_link_and_untracked_source_embedding()
+    {
+        await Assert.That(BuildTooling.NonAuthoritative).Contains("/p:EnableSourceLink=false");
+        await Assert.That(BuildTooling.NonAuthoritative).Contains("/p:EmbedUntrackedSources=false");
+    }
 }
