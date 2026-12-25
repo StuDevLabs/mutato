@@ -67,6 +67,10 @@ internal static class CliApp
         {
             Description = "MSBuild configuration to build and mutate (default: Debug). Use the one the suite's own CI runs: a suite that is only green in Release (allocation, GC-lifetime or timing assertions) needs Release, which also stops #if DEBUG code that never ships from being mutated and scored"
         };
+        var msbuildProperty = new Option<string[]>("--msbuild-property", "-p")
+        {
+            Description = "MSBuild global property to pass to builds and property evaluations, as Name=Value (repeatable, e.g. -p:EnableSourceLink=true or --msbuild-property MyFlag=1). Overrides mutato's non-authoritative build defaults and merges over msbuild-properties in the config"
+        };
         var filter = new Option<string?>("--filter")
         {
             Description = "restrict mutation to these namespaces, types or members, by full name (comma-separated, e.g. \"MyLib.Retry,MyLib.Parsing.Lexer.Next\"; one overload as \"MyLib.Parsing.Lexer.Next(string, int)\" or its signature, as survivors prints it). An entry that names nothing stops the run with exit 1 and suggests the nearest names"
@@ -212,6 +216,7 @@ internal static class CliApp
             testsProject,
             tf,
             configuration,
+            msbuildProperty,
             filter,
             files,
             excludeFiles,
@@ -320,7 +325,8 @@ internal static class CliApp
                 NoPrecompile: pr.GetValue(noPrecompile),
                 NoOptimize: pr.GetValue(noOptimize),
                 Gui: pr.GetValue(gui),
-                GuiFeed: pr.GetValue(guiFeed));
+                GuiFeed: pr.GetValue(guiFeed),
+                MsbuildProperty: pr.GetValue(msbuildProperty) is { Length: > 0 } msbuildProps ? msbuildProps : null);
             if (pr.GetValue(runDir) is { } reportTo)
             {
                 using var reporter = RunReporter.Start(reportTo, time);

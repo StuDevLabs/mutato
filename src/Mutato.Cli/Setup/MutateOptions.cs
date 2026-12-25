@@ -47,4 +47,6 @@ internal sealed record MutateOptions(
     /// <summary>Open the run's window (--gui, docs/run-gui).</summary>
     bool Gui = false,
     /// <summary>Also write the window's feed to this file (--gui-feed, hidden), with or without the window.</summary>
-    string? GuiFeed = null);
+    string? GuiFeed = null,
+    /// <summary>MSBuild properties (--msbuild-property / -p, repeatable Name=Value); null when none was given.</summary>
+    string[]? MsbuildProperty = null);

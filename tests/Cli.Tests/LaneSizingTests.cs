@@ -91,6 +91,8 @@ public class LaneSizingTests
         const long own = 512L << 20;
         // Budget 15 GB - 0.5 GB own = 14.5 GB; 4 cold = 4 GB -> room for 10 warm lanes of 16 upfront.
         await Assert.That(LaneSizing.InitialLanes(4, 16, worker, 4, worker, own, 15 * Gb)).IsEqualTo(10);
+        // Counting a live overlapped recheck worker (+1 cold) lowers upfront lanes to stay within the same budget.
+        await Assert.That(LaneSizing.InitialLanes(4, 16, worker, 5, worker, own, 15 * Gb)).IsEqualTo(9);
         // Tight budget: never below baseLanes.
         await Assert.That(LaneSizing.InitialLanes(8, 16, 2 * Gb, 8, 2 * Gb, own, 12 * Gb)).IsEqualTo(8);
         // Unknown sizes: stay at baseLanes until the sweep measures lanes.

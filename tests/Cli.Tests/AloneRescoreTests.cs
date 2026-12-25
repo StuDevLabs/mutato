@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli;
+using TUnit.Assertions.Enums;
 
 namespace Cli.Tests;
 
@@ -359,8 +360,10 @@ public class AloneRescoreTests
                 timeoutSec: 10, suiteWallMs: 525, CancellationToken.None, new VerdictLedger(),
                 SweepKind.AloneRescore, knownKillers: order);
 
-            await Assert.That(sweep.CoveringOf(m1)).IsEquivalentTo(["SlowTrigger", "Fast", "Medium"]);
-            await Assert.That(sweep.CoveringOf(m2)).IsEquivalentTo(["Fast", "Medium", "SlowTrigger"]);
+            await Assert.That(sweep.CoveringOf(m1))
+                .IsEquivalentTo(["SlowTrigger", "Fast", "Medium"], CollectionOrdering.Matching);
+            await Assert.That(sweep.CoveringOf(m2))
+                .IsEquivalentTo(["Fast", "Medium", "SlowTrigger"], CollectionOrdering.Matching);
         }
         finally
         {

@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Microsoft.Extensions.Time.Testing;
 using Mutato;
 using Mutato.Cli.Sweep;
+using TUnit.Assertions.Enums;
 
 namespace Cli.Tests;
 
@@ -143,7 +144,7 @@ public class LaneQueueTests
             return Task.FromResult(true);
         }, preferFreshItem: () => false);
 
-        await Assert.That(warmTaken).IsEquivalentTo([10, 20, 2]);
+        await Assert.That(warmTaken).IsEquivalentTo([10, 20, 2], CollectionOrdering.Matching);
         await Assert.That(queue.IsEmpty).IsTrue();
         await Assert.That(queue.Untaken).IsEmpty();
     }
@@ -160,7 +161,7 @@ public class LaneQueueTests
             return Task.FromResult(true);
         }, preferFreshItem: () => true);
 
-        await Assert.That(taken).IsEquivalentTo([1, 10, 20]);
+        await Assert.That(taken).IsEquivalentTo([1, 10, 20], CollectionOrdering.Matching);
         await Assert.That(queue.IsEmpty).IsTrue();
     }
 

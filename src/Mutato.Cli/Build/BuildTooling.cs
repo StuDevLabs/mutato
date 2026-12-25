@@ -38,6 +38,11 @@ internal sealed class BuildTooling
     // Redirects every build AND every property read into a private output tree (see
     // IsolationProps). Empty when --shared-output opts back out.
     readonly string[] isolation;
+    // Resolved user MSBuild properties (config + CLI overrides/unsets), and the command-line
+    // arguments derived from them for builds (merged with DefaultBuildProperties) and evaluations.
+    readonly IReadOnlyDictionary<string, string?> userBuildProperties;
+    readonly string[] buildProps;
+    readonly string[] evalProps;
 
     private sealed record ResolvedToolset(string Dotnet, string CscDll, string FscPath, string? FscDll);
 
@@ -50,6 +55,10 @@ internal sealed class BuildTooling
     {
         get;
     }
+
+    /// <summary>Stable key for user-configured MSBuild properties (empty when none are set), for run-history setup
+    /// scoping.</summary>
+    public string BuildPropertiesKey => BuildPropertiesHash(userBuildProperties);
 
     /// <summary>A failed build throws <see cref="BuildFailedException"/> instead of printing its errors and ending the
     /// process: set while a run builds suites discovery found, which it can leave out.</summary>
@@ -100,11 +109,15 @@ internal sealed class BuildTooling
         new[] { cli, config }.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v))?.Trim() ?? DefaultConfiguration;
 
     public BuildTooling(string projectDir, string? wrapperOverride, bool plain, TimeProvider time,
-        bool sharedOutput = false, string configuration = DefaultConfiguration)
+        bool sharedOutput = false, string configuration = DefaultConfiguration,
+        IReadOnlyDictionary<string, string?>? msbuildProperties = null)
     {
         this.time = time;
         this.projectDir = projectDir;
         Configuration = configuration;
+        userBuildProperties = msbuildProperties ?? new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        buildProps = BuildPropertyArgs(userBuildProperties);
+        evalProps = EvalPropertyArgs(userBuildProperties);
         var hostName = OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet";
         var roots = CandidateDotnetRoots(Environment.GetEnvironmentVariable, File.Exists);
         // The host we will interrogate and use for property reads right away; locating csc.dll
@@ -490,14 +503,16 @@ internal sealed class BuildTooling
         }
 
         proj = PathCanon.Full(proj);
-        var stamp = Stamp(EngineHash(), Toolset().CscDll, proj, projTf, Configuration, request);
+        var stamp = Stamp(EngineHash(), Toolset().CscDll, proj, projTf, Configuration, request,
+            msbuildProperties: userBuildProperties);
         return new InstrumentCache(Path.Combine(Path.GetDirectoryName(proj)!, "obj", "mutato"), stamp, Configuration,
             compiled);
     }
 
     /// <param name="env">The environment the build inherits; the process's own when null.</param>
     internal static string Stamp(string engine, string csc, string proj, string projTf, string configuration,
-        InstrumentationRequest request, Func<string, string?>? env = null) => string.Join("\n", new[]
+        InstrumentationRequest request, Func<string, string?>? env = null,
+        IReadOnlyDictionary<string, string?>? msbuildProperties = null) => string.Join("\n", new[]
     {
         "format: 1",
         $"mutato: {Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion}",
@@ -511,6 +526,9 @@ internal sealed class BuildTooling
         // (InstrumentCache) already keep them apart; this line is what makes a stray reuse
         // across them impossible, and lets `cat` on the stamp say which one built it.
         $"configuration: {configuration}",
+        // User MSBuild properties can alter conditional compilation, target outputs, or PDB metadata.
+        // Omitted when none are set so existing stamps stay unchanged.
+        BuildPropertiesLine(msbuildProperties),
         // The request's own lines (scope + flags) are DERIVED from the same fields its
         // env payload is written from — a knob added to the env cannot miss the stamp.
         // Includes the --since changed-file SET (not ranges — those filter CLI-side per
@@ -879,16 +897,169 @@ internal sealed class BuildTooling
     // force, and a newer SDK's new warnings in it fail the build the same way, so it is cleared too.
     // A compiler warning an .editorconfig raises to error still fails, as it does in the repo's own
     // build. Real compiler errors (CSxxxx) still fail the build.
-    internal static readonly string[] NonAuthoritative =
+    internal static readonly IReadOnlyList<(string Name, string Value)> DefaultBuildProperties =
     [
-        "/p:RunAnalyzers=false",
-        "/p:TreatWarningsAsErrors=false",
-        "/p:WarningsAsErrors=",
-        "/p:EnforceCodeStyleInBuild=false",
-        "/p:CodeAnalysisTreatWarningsAsErrors=false",
-        "/p:EnableSourceLink=false",
-        "/p:EmbedUntrackedSources=false",
+        ("RunAnalyzers", "false"),
+        ("TreatWarningsAsErrors", "false"),
+        ("WarningsAsErrors", ""),
+        ("EnforceCodeStyleInBuild", "false"),
+        ("CodeAnalysisTreatWarningsAsErrors", "false"),
+        ("EnableSourceLink", "false"),
+        ("EmbedUntrackedSources", "false"),
     ];
+
+    internal static readonly string[] NonAuthoritative =
+        [.. DefaultBuildProperties.Select(p => $"/p:{p.Name}={p.Value}")];
+
+    static readonly HashSet<string> ManagedBuildProperties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "BaseIntermediateOutputPath",
+        "BaseOutputPath",
+        "CscToolPath",
+        "CscToolExe",
+        "DotnetFscCompilerPath",
+        "CustomBeforeMicrosoftCommonTargets",
+        "CustomAfterMicrosoftCommonTargets",
+    };
+
+    static readonly Regex ValidMsbuildPropertyName = new(@"^[A-Za-z_][A-Za-z0-9_-]*$", RegexOptions.Compiled);
+
+    /// <summary>Merges config <c>msbuild-properties</c> and CLI <c>--msbuild-property</c> (<c>Name=Value</c>) into a
+    /// validated case-insensitive map. CLI wins per key; a <c>null</c> value in config unsets a default or inherited
+    /// property so the project's own MSBuild settings decide.</summary>
+    internal static IReadOnlyDictionary<string, string?> ResolveBuildProperties(
+        string[]? cli, IReadOnlyDictionary<string, string?>? config)
+    {
+        var merged = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        if (config is not null)
+        {
+            foreach (var (name, value) in config)
+            {
+                ValidatePropertyName(name);
+                merged[name] = value;
+            }
+        }
+        if (cli is not null)
+        {
+            foreach (var entry in cli)
+            {
+                var eq = entry.IndexOf('=');
+                if (eq < 0)
+                {
+                    throw ExitException.Refused(
+                        $"--msbuild-property '{entry}' must be Name=Value");
+                }
+                var name = entry[..eq];
+                ValidatePropertyName(name);
+                merged[name] = entry[(eq + 1)..];
+            }
+        }
+        return merged;
+    }
+
+    static void ValidatePropertyName(string name)
+    {
+        if (string.IsNullOrEmpty(name) || !ValidMsbuildPropertyName.IsMatch(name))
+        {
+            throw ExitException.Refused($"invalid MSBuild property name '{name}'");
+        }
+        if (string.Equals(name, "Configuration", StringComparison.OrdinalIgnoreCase))
+        {
+            throw ExitException.Refused(
+                $"use --configuration (or configuration in config) instead of MSBuild property '{name}'");
+        }
+        if (string.Equals(name, "TargetFramework", StringComparison.OrdinalIgnoreCase))
+        {
+            throw ExitException.Refused(
+                $"use --target-framework (or target-framework in config) instead of MSBuild property '{name}'");
+        }
+        if (ManagedBuildProperties.Contains(name) || name.StartsWith("_Mutato", StringComparison.OrdinalIgnoreCase))
+        {
+            throw ExitException.Refused(
+                $"MSBuild property '{name}' is managed by mutato and cannot be overridden");
+        }
+    }
+
+    static string FormatPropArg(string prefix, string name, string value) =>
+        $"{prefix}{name}={value.Replace(";", "%3B")}";
+
+    /// <summary>The <c>/p:Name=Value</c> arguments for <c>dotnet build</c>: <see cref="DefaultBuildProperties"/>
+    /// with any user overrides applied, any <c>null</c>-unset defaults omitted, and any extra user properties
+    /// appended.</summary>
+    internal static string[] BuildPropertyArgs(IReadOnlyDictionary<string, string?>? userProperties)
+    {
+        if (userProperties is not { Count: > 0 })
+        {
+            return NonAuthoritative;
+        }
+        var args = new List<string>(DefaultBuildProperties.Count + userProperties.Count);
+        var defaultNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, defaultValue) in DefaultBuildProperties)
+        {
+            defaultNames.Add(name);
+            if (userProperties.TryGetValue(name, out var overrideValue))
+            {
+                if (overrideValue is not null)
+                {
+                    args.Add(FormatPropArg("/p:", name, overrideValue));
+                }
+            }
+            else
+            {
+                args.Add(FormatPropArg("/p:", name, defaultValue));
+            }
+        }
+        foreach (var (name, value) in userProperties)
+        {
+            if (!defaultNames.Contains(name) && value is not null)
+            {
+                args.Add(FormatPropArg("/p:", name, value));
+            }
+        }
+        return [.. args];
+    }
+
+    /// <summary>The <c>-p:Name=Value</c> arguments for <c>dotnet msbuild -getProperty:</c>: non-null user properties
+    /// so conditional project logic evaluates the same way as during builds.</summary>
+    internal static string[] EvalPropertyArgs(IReadOnlyDictionary<string, string?>? userProperties) =>
+        userProperties is not { Count: > 0 }
+            ? []
+            : [
+                .. userProperties.Where(kv => kv.Value is not null).Select(
+                    kv => FormatPropArg("-p:", kv.Key, kv.Value!))
+            ];
+
+    static string? BuildPropertiesLine(IReadOnlyDictionary<string, string?>? userProperties) =>
+        userProperties is not { Count: > 0 }
+            ? null
+            : "msbuild: " + string.Join(", ", userProperties
+                .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(kv => kv.Value is null
+                    ? $"{kv.Key}=<unset>"
+                    : $"{kv.Key}={kv.Value.Replace("\r", "\\r").Replace("\n", "\\n")}"));
+
+    /// <summary>Human-readable summary of user-set MSBuild properties for setup output.</summary>
+    internal static string FormatBuildProperties(IReadOnlyDictionary<string, string?> userProperties) =>
+        string.Join(", ", userProperties
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(kv => kv.Value is null ? $"{kv.Key}=(project default)" : $"{kv.Key}={kv.Value}"));
+
+    static string BuildPropertiesHash(IReadOnlyDictionary<string, string?>? userProperties)
+    {
+        if (userProperties is not { Count: > 0 })
+        {
+            return "";
+        }
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (var (name, value) in userProperties.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            var entry = value is null
+                ? $"{name.ToLowerInvariant()}\0unset\0"
+                : $"{name.ToLowerInvariant()}\0set\0{value}\0";
+            hash.AppendData(System.Text.Encoding.UTF8.GetBytes(entry));
+        }
+        return Convert.ToHexStringLower(hash.GetHashAndReset())[..16];
+    }
 
     // Plain (incremental) build — used for the TEST project, which is never instrumented.
     public void Build(string proj, string projTf)
@@ -902,7 +1073,7 @@ internal sealed class BuildTooling
             WorkingDirectory = projectDir
         };
         foreach (var a in new[] { "build", proj, "-c", Configuration, "-f", projTf, ErrorsOnlyLogger(errFile) }
-            .Concat(NonAuthoritative).Concat(isolation))
+            .Concat(buildProps).Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -1020,7 +1191,7 @@ internal sealed class BuildTooling
             args.Add("/p:UseSharedCompilation=false");
         }
         args.Add(ErrorsOnlyLogger(errFile));
-        foreach (var a in args.Concat(NonAuthoritative).Concat(isolation))
+        foreach (var a in args.Concat(buildProps).Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
@@ -1371,7 +1542,7 @@ internal sealed class BuildTooling
             $"-getProperty:{string.Join(',', names)}",
             $"-p:Configuration={Configuration}",
             "-nologo"
-        }.Concat(isolation))
+        }.Concat(evalProps).Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
