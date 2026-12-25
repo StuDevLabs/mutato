@@ -340,7 +340,12 @@ public class HitMemoTests
                 host.Current = "B";
                 MutantContext.IsActive(11);
 
-                await Assert.That(MutantContext.Coverage[11]).IsEquivalentTo(new[] { "A", "B", MutantContext.TypeInit });
+                await Assert.That(MutantContext.Coverage[11]).IsEquivalentTo(new[]
+                {
+                    "A",
+                    "B",
+                    MutantContext.TypeInit
+                });
             }
             finally
             {
@@ -388,6 +393,33 @@ public class HitMemoTests
             }
             finally
             {
+                MutantContext.AsyncFlow = false;
+            }
+        });
+
+    [Test]
+    public async Task Single_test_off_flow_sentinel_hit_does_not_hide_running_test_attribution() =>
+        await Recording(async host =>
+        {
+            MutantContext.AsyncFlow = true;
+            MutantContext.SetSingleTest(true);
+            try
+            {
+                // Off-flow hit resolves to "*" first in single-test mode.
+                host.Current = null;
+                MutantContext.IsActive(31);
+
+                // The running test's own hit on the same mutant must still record its id.
+                host.Current = "A";
+                MutantContext.IsActive(31);
+                MutantContext.IsActive(31);
+
+                await Assert.That(MutantContext.Coverage[31]).IsEquivalentTo(new[] { "*", "A" });
+                await Assert.That(host.Resolved).IsEqualTo(2);
+            }
+            finally
+            {
+                MutantContext.SetSingleTest(false);
                 MutantContext.AsyncFlow = false;
             }
         });

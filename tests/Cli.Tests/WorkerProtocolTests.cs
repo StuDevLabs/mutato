@@ -263,6 +263,24 @@ public class WorkerProtocolTests
     }
 
     [Test]
+    public async Task HasOtherApprovalAssembly_detects_non_verify_approval_dlls_in_test_dir()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-approval-dlls").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "Verify.dll"), "");
+            await Assert.That(SnapshotFiles.HasOtherApprovalAssembly(dir)).IsFalse();
+
+            File.WriteAllText(Path.Combine(dir, "Shouldly.dll"), "");
+            await Assert.That(SnapshotFiles.HasOtherApprovalAssembly(dir)).IsTrue();
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
     public async Task Underran_flags_only_a_completed_zero_failure_shortfall()
     {
         // The load-bearing gate: a zero-failure run that matched fewer tests

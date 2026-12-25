@@ -49,9 +49,7 @@ internal static partial class SnapshotFiles
                 var info = new FileInfo(file);
                 stamps[file] = (info.Length, info.LastWriteTimeUtc.Ticks);
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
 
         return stamps;
@@ -126,6 +124,37 @@ internal static partial class SnapshotFiles
             }
         }
         return removed;
+    }
+
+    /// <summary>True when <paramref name="testDir"/> contains another approval library whose <c>.received.</c>
+    /// workflow is not known to compare strictly in memory, so a lazy mid-sweep load in a worker cannot bypass
+    /// survivor re-reads.</summary>
+    public static bool HasOtherApprovalAssembly(string? testDir)
+    {
+        if (string.IsNullOrEmpty(testDir) || !Directory.Exists(testDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(testDir, "*.dll", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                if (name.Equals("Shouldly", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ApprovalTests", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("Snapshooter", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        return false;
     }
 
     private static IEnumerable<string> Find(string root, string marker = Marker) =>

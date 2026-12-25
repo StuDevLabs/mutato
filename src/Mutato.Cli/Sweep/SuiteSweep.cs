@@ -484,6 +484,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         var verifyInMemoryOnly = baseline.Quirks.Any(q => q.Quirk == QuirkSwitches.VerifyUniquePrefix
             && q.Outcome == QuirkOutcome.Applied
             && q.Detail.Contains("(in-memory compare)", StringComparison.Ordinal))
+            && !SnapshotFiles.HasOtherApprovalAssembly(testDir)
             && !SnapshotFiles.VerifiedChanged(suite.SnapshotRoot, suite.VerifiedBefore);
         await Rechecks.SnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
             effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, plan.Time.GetElapsedTime(runBegan), warmFirstIds,

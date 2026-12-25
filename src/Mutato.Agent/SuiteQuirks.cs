@@ -90,9 +90,9 @@ internal static class SuiteQuirks
             // with mutated outputs during a mutation run.
             try
             {
-                assembly.GetType("DiffEngine.BuildServerDetector", throwOnError: false)?
-                    .GetProperty("Detected", BindingFlags.Public | BindingFlags.Static)?
-                    .SetValue(null, true);
+                assembly.GetType("DiffEngine.BuildServerDetector", throwOnError: false)?.GetProperty(
+                    "Detected",
+                    BindingFlags.Public | BindingFlags.Static)?.SetValue(null, true);
             }
             catch
             {

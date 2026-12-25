@@ -39,7 +39,8 @@ internal sealed partial class WarmSweep
         private readonly Lane lane;
         private readonly Mutant m;
         private readonly bool quietUi;
-        private readonly LaneQueue<Mutant> requeueQueue;
+        private readonly LaneQueue<QueuedMutant> requeueQueue;
+        private readonly int attempt;
         private readonly string[] covering;
         // How many of its covering tests it leaves out, having survived them in an earlier run.
         private readonly int leftOut;
@@ -105,13 +106,14 @@ internal sealed partial class WarmSweep
         private TimeProvider Time => sweep.pool.Time;
 
         public MutantRead(WarmSweep sweep, Lane lane, Mutant m, bool quietUi = false,
-            LaneQueue<Mutant>? requeueQueue = null)
+            LaneQueue<QueuedMutant>? requeueQueue = null, int attempt = 0)
         {
             this.sweep = sweep;
             this.lane = lane;
             this.m = m;
             this.quietUi = quietUi || sweep.auditPass;
             this.requeueQueue = requeueQueue ?? sweep.queue;
+            this.attempt = attempt;
             covering = sweep.CoveringOf(m);
             leftOut = sweep.RunsNarrowed(m) ? sweep.allCovering(m).Length - covering.Length : 0;
             ranUids = covering;
@@ -558,7 +560,14 @@ internal sealed partial class WarmSweep
 
             var warmFirst = reread == KillReread.WarmFirst;
             if (warmFirst && CleanReplayOn && sweep.sweepKind == SweepKind.Scoring
-                && res is { Failed: > 0, Cancelled: false, GuardKill: false, WorkerExiting: false, KilledBy: { } killer }
+                && res is
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    GuardKill: false,
+                    WorkerExiting: false,
+                    KilledBy: { } killer
+                }
                 && sweep.replayable.GetValueOrDefault(killer, true))
             {
                 if (await ReplayCleanOrConsumeAsync(killer))
@@ -1398,8 +1407,7 @@ internal sealed partial class WarmSweep
                 }
             }
 
-            sweep.startedMutants.TryRemove(m.Id, out _);
-            requeueQueue.Enqueue(m);
+            requeueQueue.Enqueue(new QueuedMutant(m, attempt + 1));
         }
 
         // The drift watch. Budgets never move, so this

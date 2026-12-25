@@ -338,7 +338,8 @@ internal static class Rechecks
 
         if (verifyInMemoryOnly)
         {
-            ui.Note("  snapshots : skipped survivor re-reads (Verify compares in memory before writing .received., so collisions cannot pass a failing mutant)");
+            ui.Note(
+                "  snapshots : skipped survivor re-reads (Verify compares in memory before writing .received., so collisions cannot pass a failing mutant)");
             return;
         }
 

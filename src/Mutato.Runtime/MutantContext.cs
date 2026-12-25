@@ -577,6 +577,7 @@ namespace Mutato
         private static bool[] _memoOffFlow;
         [ThreadStatic]
         private static int _memoEpoch;
+
         private sealed class FlowMemo
         {
             public ExecutionContext LastEc;
@@ -784,12 +785,20 @@ namespace Mutato
 
         // The first hit of a mutant in a generation: resolve, record, and stamp the generation, unless the
         // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
+        // On an AsyncFlow host (where RunningTest is null), an off-flow "*" hit must not stamp the shared memo,
+        // or a subsequent hit from the running test itself would skip Hit and drop that test's id.
         private static void HitOncePerTest(int mutantId, int gen)
         {
             var test = ResolveTest(out var offFlow);
+            var suppressStamp = _asyncFlow[0] && string.Equals(test, "*", StringComparison.Ordinal);
             lock (_gate)
             {
                 Record(mutantId, test, offFlow);
+                if (suppressStamp)
+                {
+                    return;
+                }
+
                 var gens = _genMemo[0];
                 if (gens != null && (uint)mutantId < MemoCap && Volatile.Read(ref _testGen[0]) == gen)
                 {
@@ -905,24 +914,26 @@ namespace Mutato
         public static void EnterTypeInit()
         {
             _typeInitDepth.Value = _typeInitDepth.Value + 1;
-            Interlocked.Increment(ref _typeInitActive[0]);
-            Volatile.Write(ref _fastMemo[0], null);
+            lock (_gate)
+            {
+                Volatile.Write(ref _typeInitActive[0], _typeInitActive[0] + 1);
+                Volatile.Write(ref _fastMemo[0], null);
+            }
         }
 
         /// <summary>Closes what <see cref="EnterTypeInit"/> opened.</summary>
         public static void ExitTypeInit()
         {
-            if (Interlocked.Decrement(ref _typeInitActive[0]) == 0)
+            lock (_gate)
             {
-                lock (_gate)
+                var remaining = _typeInitActive[0] - 1;
+                Volatile.Write(ref _typeInitActive[0], remaining);
+                if (remaining == 0 && !_seenOnly[0])
                 {
-                    if (Volatile.Read(ref _typeInitActive[0]) == 0 && !_seenOnly[0])
+                    var gens = _genMemo[0];
+                    if (gens != null)
                     {
-                        var gens = _genMemo[0];
-                        if (gens != null)
-                        {
-                            Volatile.Write(ref _fastMemo[0], gens);
-                        }
+                        Volatile.Write(ref _fastMemo[0], gens);
                     }
                 }
             }

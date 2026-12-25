@@ -15,7 +15,7 @@ namespace Mutato.Cli.Infra;
 internal static class ProcessTreeCpu
 {
     private const int ScClkTckLinux = 2;
-    private const int MaxDepth = 8;
+    private const int MaxReconcileAttempts = 3;
 
     private static readonly long TicksPerClockTick = ReadTicksPerClockTick();
 
@@ -66,35 +66,69 @@ internal static class ProcessTreeCpu
     private static ulong? ReadTreeTicks(int rootPid)
     {
         var visited = new HashSet<int>();
-        return ReadSubtreeTicks(rootPid, visited, 0);
-    }
+        var pending = new Queue<int>();
 
-    private static ulong? ReadSubtreeTicks(int pid, HashSet<int> visited, int depth)
-    {
-        if (!visited.Add(pid) || depth > MaxDepth)
+        for (var attempt = 0; attempt < MaxReconcileAttempts; attempt++)
         {
-            return 0;
-        }
-
-        if (ReadStatTicks(pid) is not { } own)
-        {
-            return depth == 0 ? null : 0;
-        }
-
-        var total = own;
-        var taskDir = $"/proc/{pid}/task";
-        try
-        {
-            Span<byte> buf = stackalloc byte[1024];
-            foreach (var tidDir in Directory.EnumerateDirectories(taskDir))
+            if (ReadStatParts(rootPid) is not { } rootBefore)
             {
-                var childrenPath = Path.Combine(tidDir, "children");
-                if (!TryReadSmallFile(childrenPath, buf, out var len) || len == 0)
+                return null;
+            }
+
+            visited.Clear();
+            pending.Clear();
+            visited.Add(rootPid);
+            ulong total = rootBefore.Own + rootBefore.WaitedChildren;
+            EnqueueChildren(rootPid, visited, pending);
+
+            while (pending.Count > 0)
+            {
+                var pid = pending.Dequeue();
+                if (ReadStatParts(pid) is not { } child)
                 {
                     continue;
                 }
 
-                var span = buf[..len];
+                total += child.Own + child.WaitedChildren;
+                EnqueueChildren(pid, visited, pending);
+            }
+
+            // If the root process reaped a child during the walk, its cutime/cstime grew after we sampled
+            // rootBefore and that child's ticks may have dropped out of the live walk. Re-read so the sample
+            // stays consistent.
+            if (ReadStatParts(rootPid) is not { } rootAfter)
+            {
+                return null;
+            }
+
+            if (rootAfter.WaitedChildren == rootBefore.WaitedChildren || attempt == MaxReconcileAttempts - 1)
+            {
+                return total;
+            }
+        }
+
+        return null;
+    }
+
+    private static void EnqueueChildren(int pid, HashSet<int> visited, Queue<int> pending)
+    {
+        var taskDir = $"/proc/{pid}/task";
+        try
+        {
+            foreach (var tidDir in Directory.EnumerateDirectories(taskDir))
+            {
+                var childrenPath = Path.Combine(tidDir, "children");
+                byte[] bytes;
+                try
+                {
+                    bytes = File.ReadAllBytes(childrenPath);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                ReadOnlySpan<byte> span = bytes;
                 while (span.Length > 0)
                 {
                     while (span.Length > 0 && span[0] <= (byte)' ')
@@ -113,9 +147,9 @@ internal static class ProcessTreeCpu
                     }
 
                     span = span[consumed..];
-                    if (childPid > 0 && ReadSubtreeTicks(childPid, visited, depth + 1) is { } childTicks)
+                    if (childPid > 0 && visited.Add(childPid))
                     {
-                        total += childTicks;
+                        pending.Enqueue(childPid);
                     }
                 }
             }
@@ -124,20 +158,37 @@ internal static class ProcessTreeCpu
         {
             // Process or task exited while walking its children.
         }
-
-        return total;
     }
 
     /// <summary>Reads <c>utime + stime + cutime + cstime</c> (fields 14–17) from <c>/proc/&lt;pid&gt;/stat</c>.</summary>
-    internal static ulong? ReadStatTicks(int pid)
+    internal static ulong? ReadStatTicks(int pid) =>
+        ReadStatParts(pid) is { } parts ? parts.Own + parts.WaitedChildren : null;
+
+    private static (ulong Own, ulong WaitedChildren)? ReadStatParts(int pid)
     {
-        Span<byte> buf = stackalloc byte[1024];
-        if (!TryReadSmallFile($"/proc/{pid}/stat", buf, out var len) || len == 0)
+        Span<byte> stackBuf = stackalloc byte[1024];
+        if (!TryReadSmallFile($"/proc/{pid}/stat", stackBuf, out var len) || len == 0)
         {
             return null;
         }
 
-        var data = buf[..len];
+        if (len < stackBuf.Length)
+        {
+            return ParseStatParts(stackBuf[..len]);
+        }
+
+        try
+        {
+            return ParseStatParts(File.ReadAllBytes($"/proc/{pid}/stat"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static (ulong Own, ulong WaitedChildren)? ParseStatParts(ReadOnlySpan<byte> data)
+    {
         var close = data.LastIndexOf((byte)')');
         if (close < 0 || close + 2 >= data.Length)
         {
@@ -157,7 +208,7 @@ internal static class ProcessTreeCpu
             span = span[(sp + 1)..];
         }
 
-        ulong sum = 0;
+        Span<ulong> vals = stackalloc ulong[4];
         for (var i = 0; i < 4; i++)
         {
             if (!Utf8Parser.TryParse(span, out ulong val, out var consumed) || consumed == 0)
@@ -165,7 +216,7 @@ internal static class ProcessTreeCpu
                 return null;
             }
 
-            sum += val;
+            vals[i] = val;
             span = span[consumed..];
             if (span.Length > 0 && span[0] == (byte)' ')
             {
@@ -173,7 +224,7 @@ internal static class ProcessTreeCpu
             }
         }
 
-        return sum;
+        return (vals[0] + vals[1], vals[2] + vals[3]);
     }
 
     private static bool TryReadSmallFile(string path, Span<byte> buffer, out int bytesRead)

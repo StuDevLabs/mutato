@@ -65,7 +65,10 @@ internal sealed partial class WarmSweep
     // The per-mutant budget arithmetic (adaptive/inactivity/envelope), extracted so it is
     // unit-testable without a sweep — see SweepBudget.
     private readonly SweepBudget budget;
-    private readonly LaneQueue<Mutant> queue;
+
+    private readonly record struct QueuedMutant(Mutant Mutant, int Attempt);
+
+    private readonly LaneQueue<QueuedMutant> queue;
     // Mutants an overlapped recheck may still route another way, kept out of the queue until it lands: read before,
     // their verdict would depend on how fast the pass was.
     private readonly List<Mutant> waiting;
@@ -216,7 +219,9 @@ internal sealed partial class WarmSweep
     private const int ClaimCold = 2;
     private readonly ConcurrentDictionary<int, int> mutantClaim = new();
     // Deduplicates mutants promoted into the fresh-preferring queue while their original entry remains in queue.
-    private readonly ConcurrentDictionary<int, byte> startedMutants = new();
+    // Keyed by (mutantId, attempt) so a timeout requeue (attempt + 1) at the tail cannot be started early by a stale
+    // attempt-0 entry still sitting ahead in the main queue.
+    private readonly ConcurrentDictionary<(int MutantId, int Attempt), byte> startedMutants = new();
     private readonly ConcurrentDictionary<int, byte> promotedFresh = new();
     private readonly ConcurrentDictionary<string, byte> poisonedFiles = new(StringComparer.Ordinal);
     private readonly HashSet<int> waitingIds = new();
@@ -356,7 +361,7 @@ internal sealed partial class WarmSweep
     public bool StoppedOnHangs => stopAlone;
 
     /// <summary>The mutants this sweep never took from its queue: what the alone re-score left once it stopped.</summary>
-    public IReadOnlyCollection<Mutant> Untaken => queue.Untaken;
+    public IReadOnlyCollection<Mutant> Untaken => queue.Untaken.Select(q => q.Mutant).ToList();
 
     /// <summary>How the alone re-score of <see cref="HeldForAlone"/> came out.</summary>
     public AloneRescoreTally AloneTally;
@@ -490,11 +495,13 @@ internal sealed partial class WarmSweep
         if (kind == SweepKind.Scoring)
         {
             var byFresh = held[false].ToLookup(m => PrefersFreshWorker(m.Id));
-            queue = new LaneQueue<Mutant>(byFresh[false], byFresh[true]);
+            queue = new LaneQueue<QueuedMutant>(
+                byFresh[false].Select(m => new QueuedMutant(m, 0)),
+                byFresh[true].Select(m => new QueuedMutant(m, 0)));
         }
         else
         {
-            queue = new LaneQueue<Mutant>(held[false]);
+            queue = new LaneQueue<QueuedMutant>(held[false].Select(m => new QueuedMutant(m, 0)));
         }
 
         // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
@@ -1217,7 +1224,7 @@ internal sealed partial class WarmSweep
         await Task.WhenAny(recheck);
         foreach (var m in waiting)
         {
-            queue.Enqueue(m);
+            queue.Enqueue(new QueuedMutant(m, 0));
         }
     }
 
@@ -1312,7 +1319,7 @@ internal sealed partial class WarmSweep
             covTests.TryAdd(m.Id, allCovering(m));
         }
 
-        var rerunQueue = new LaneQueue<Mutant>(mutants.OrderBy(m => m.Id));
+        var rerunQueue = new LaneQueue<QueuedMutant>(mutants.OrderBy(m => m.Id).Select(m => new QueuedMutant(m, 0)));
         var lanes = Math.Clamp(workers, 1, mutants.Count);
         var spawnFailed = false;
 
@@ -1324,7 +1331,7 @@ internal sealed partial class WarmSweep
             {
                 await rerunQueue.ReadAsync(laneNumber, () => !abort.IsCancellationRequested && !Volatile.Read(
                         ref spawnFailed),
-                    async m =>
+                    async entry =>
                     {
                         if (lane.Worker is null || ReferenceEquals(lane.Worker, lane.LastSized))
                         {
@@ -1335,7 +1342,8 @@ internal sealed partial class WarmSweep
                             }
                         }
 
-                        var read = new MutantRead(this, lane, m, quietUi: true, requeueQueue: rerunQueue);
+                        var read = new MutantRead(this, lane, entry.Mutant, quietUi: true, requeueQueue: rerunQueue,
+                            attempt: entry.Attempt);
                         var next = await read.DecideAsync();
                         return next != AfterRead.EndLane
                             && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
@@ -1570,7 +1578,7 @@ internal sealed partial class WarmSweep
         int number,
         LaneGap gap,
         Worker worker,
-        LaneQueue<Mutant>? laneQueue = null)
+        LaneQueue<QueuedMutant>? laneQueue = null)
     {
         public int Number => number;
 
@@ -1625,7 +1633,7 @@ internal sealed partial class WarmSweep
     /// as does every swap on a sweep that gives each mutant a fresh worker (<see cref="FreshWorkerEach"/>).
     /// </param>
     private async Task<Worker?> SwapWorkerAsync(Worker? worker, string why, LaneGap gap, int lane, bool midMutant,
-        bool ownFolder = false, LaneQueue<Mutant>? laneQueue = null)
+        bool ownFolder = false, LaneQueue<QueuedMutant>? laneQueue = null)
     {
         gap.Open();
         worker?.Kill(why);
@@ -1737,15 +1745,16 @@ internal sealed partial class WarmSweep
 
         foreach (var other in warmByFile[file])
         {
-            if (waitingIds.Contains(other.Id)
-                || startedMutants.ContainsKey(other.Id)
+            if (!warmById.ContainsKey(other.Id)
+                || waitingIds.Contains(other.Id)
+                || startedMutants.ContainsKey((other.Id, 0))
                 || mutantClaim.ContainsKey(other.Id)
                 || !promotedFresh.TryAdd(other.Id, 0))
             {
                 continue;
             }
 
-            queue.EnqueueFresh(other);
+            queue.EnqueueFresh(new QueuedMutant(other, 0));
         }
     }
 
@@ -1792,10 +1801,11 @@ internal sealed partial class WarmSweep
         Interlocked.Increment(ref lanesStarted);
         var lane = new Lane(this, number, gap, first);
 
-        async Task<bool> ReadOneAsync(Mutant m)
+        async Task<bool> ReadOneAsync(QueuedMutant entry)
         {
+            var m = entry.Mutant;
             // Skip duplicate queue entries left behind when a mutant was promoted into the fresh-preferring queue.
-            if (!startedMutants.TryAdd(m.Id, 0))
+            if (!startedMutants.TryAdd((m.Id, entry.Attempt), 0))
             {
                 return true;
             }
@@ -1811,7 +1821,7 @@ internal sealed partial class WarmSweep
                 }
                 return true;
             }
-            var read = new MutantRead(this, lane, m);
+            var read = new MutantRead(this, lane, m, attempt: entry.Attempt);
             var next = await read.DecideAsync();
             if (next == AfterRead.RunAllTests)
             {
@@ -1820,7 +1830,7 @@ internal sealed partial class WarmSweep
                 {
                     return false;
                 }
-                read = new MutantRead(this, lane, m);
+                read = new MutantRead(this, lane, m, attempt: entry.Attempt);
                 next = await read.DecideAsync();
             }
             return next != AfterRead.EndLane
