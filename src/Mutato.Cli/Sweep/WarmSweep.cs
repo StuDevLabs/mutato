@@ -24,7 +24,7 @@ internal sealed partial class WarmSweep
     /// reading, and have no clean replay or unreached re-read of their own to catch what an earlier mutant left
     /// cached.</summary>
     public static bool FreshWorkerEach(SweepKind kind) =>
-        kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore;
+        kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore or SweepKind.UnstableTestRecheck;
 
     // Outer read deadline = the budget the worker is already honouring + this grace.
     private const int ResGraceMs = 1500;
@@ -35,6 +35,7 @@ internal sealed partial class WarmSweep
         SweepKind.SnapshotRecheck => SweepTags.Snapshot,
         SweepKind.SharedFailureRecheck => SweepTags.SharedFailure,
         SweepKind.AloneRescore => SweepTags.Alone,
+        SweepKind.UnstableTestRecheck => SweepTags.UnstableTest,
         _ => SweepTags.Scoring
     };
 
@@ -365,6 +366,15 @@ internal sealed partial class WarmSweep
 
     /// <summary>How the alone re-score of <see cref="HeldForAlone"/> came out.</summary>
     public AloneRescoreTally AloneTally;
+
+    /// <summary>What became of the kills that rested on a test that also fails with no mutant active.</summary>
+    public UnstableTally UnstableTally = UnstableTally.None;
+
+    /// <summary>The approved snapshot files that changed while the run was on.</summary>
+    public IReadOnlyList<string> ChangedSnapshots = [];
+
+    /// <summary>How the tests whose clean replay failed did alone, in workers no mutant had run in.</summary>
+    public readonly UnmutatedRuns Unmutated = new();
 
     /// <summary>Every warm run of the sweep so far was hard-killed with no test running.</summary>
     public bool Systemic => Runs.Systemic;
@@ -837,9 +847,31 @@ internal sealed partial class WarmSweep
     /// ended its run. The worker says so (RunResult.GuardKill), because not every host names the exception
     /// type in its failure text.</summary>
 
+    /// <summary>Whether <paramref name="uids"/>, run in order in a worker of their own with no mutant active, all
+    /// passed, and the first test that failed when one did. Neither when the run gave no such answer.</summary>
+    public async Task<(bool Passed, string? FailedBy)> PassesUnmutatedAsync(string[] uids)
+    {
+        var (_, result) = await RunFreshAsync(0, uids, SweepTags.UnstableTestControl, TracePhase);
+        if (result is not { Cancelled: false, SnapshotFile: null } r || r.UnderRan(uids.Length))
+        {
+            return (false, null);
+        }
+
+        if (uids is [var only])
+        {
+            Unmutated.Record(only, r);
+        }
+        else if (r.KilledBy is { } by)
+        {
+            Unmutated.FailedInSuite(by, r.Detail);
+        }
+
+        return (r.Failed == 0, r.KilledBy);
+    }
+
     // Not a guard kill: the worker's mark covers the hosts whose failure text carries only the
     // exception's message, and the text check the rest.
-    private static bool IsCleanKill(RunResult? r) =>
+    internal static bool IsCleanKill(RunResult? r) =>
         r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null, GuardKill: false } k
         && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true;
 
@@ -879,6 +911,12 @@ internal sealed partial class WarmSweep
                 return null;
             }
 
+            // The second counts too: a test that can't pass twice fails a warm run whatever the mutant does.
+            if (r.Failed > 0 || !r.UnderRan(1))
+            {
+                Unmutated.Record(uid, r);
+            }
+
             // A run that matched nothing is a false too: the replay sends the same test the same way, so it can
             // never pass there either, and each kill by it would cost two fresh workers for nothing.
             if (r is not { Failed: 0 } || r.UnderRan(1))
@@ -895,7 +933,7 @@ internal sealed partial class WarmSweep
     /// <param name="coldTry">A try ahead of a cold run, which follows if the worker doesn't start: it gets <see
     /// cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not the cold run's hard kill, and memory counts it as one of
     /// the tries cold admission let through.</param>
-    private async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
+    internal async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
         Activity? span, ColdBudget? cold = null, bool coldTry = false)
     {
         var worker = cold is { } c
@@ -1148,7 +1186,8 @@ internal sealed partial class WarmSweep
 
     /// <summary>How the runs went, as an immutable record: what the report reads, so it never holds the live
     /// scheduler.</summary>
-    public SweepStats Stats() => new(Runs, HardKills.ToList(), new Dictionary<int, int>(BudgetOf), AloneTally);
+    public SweepStats Stats() => new(Runs, HardKills.ToList(), new Dictionary<int, int>(BudgetOf), AloneTally, UnstableTally,
+        ChangedSnapshots);
     // The largest a lane worker has grown, and the largest process of the run's own, both only ever
     // rising: a lane's size and a cold run's are what LaneSizing.Fits projects from.
     private long largestLaneBytes, largestProcessBytes;

@@ -495,7 +495,7 @@ internal static class RunQueries
             + $" — {t.Killed} killed, {t.Survived} survived, {t.NoCoverage} with no "
             + $"coverage{(t.Pending > 0 ? $", {t.Pending} never scored" : "")}"
             + (t.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(t.Unverified)}, listed as untrusted" : "")
-            + (t.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedNote(t.Unconfirmed)}, listed as untrusted" : "")
+            + (t.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedCount(t.Unconfirmed)}, listed as untrusted" : "")
             + (t.Ignored > 0 ? $"; {t.Ignored} ignored by disable comments, not in the score" : "");
         if (page.Diff is { } diff)
         {

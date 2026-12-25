@@ -125,5 +125,7 @@ public class TestHostEnvTests
         await Assert.That(psi.Environment["Verify_AssertOnly"]).IsEqualTo("true");
         await Assert.That(psi.Environment["Verify_FailFast"]).IsEqualTo("true");
         await Assert.That(psi.Environment["SNAPSHOOTER_STRICT_MODE"]).IsEqualTo("true");
+        // A build server to DiffEngine, so an older Verify's AutoVerify(includeBuildServer: false) accepts nothing.
+        await Assert.That(psi.Environment["BuildRunner"]).IsEqualTo("MyGet");
     }
 }

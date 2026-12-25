@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
@@ -115,6 +116,294 @@ internal static class Rechecks
         ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
             + $"re-decided in a fresh worker; {survived} of them survived there"
             + (left > 0 ? $"; {left} not re-decided (the run stopped first), left unscored." : "."));
+    }
+
+    // How often the unstable tests are run again with a mutant they alone killed, and without it.
+    private const int UnstablePairs = 3;
+
+    // How many unstable tests nothing had pointed at yet may fail the whole suite before the one being asked about does.
+    private const int OtherUnstableTests = 5;
+
+    // How often a mutant is decided again after one more test of the class turned out to be in doubt.
+    private const int UnstableRounds = 3;
+
+    /// <summary>
+    /// The kills that say what a test also said when it failed with no mutant active (<see
+    /// cref="UnmutatedRuns.Doubts"/>), as those of a test that calls a live service do once the service stops
+    /// answering. Each mutant is decided on its other tests first. When none of them kills it, the tests in doubt run
+    /// again in fresh workers, with the mutant and without it in turn: it survived if they pass with it, the kill
+    /// stands if they fail only with it every time, and otherwise nothing can tell, and it is left unconfirmed.
+    /// <para>
+    /// A test that only ever failed alone may instead need what an earlier test sets up, and its kills are sound. It is
+    /// tried alone once more, and then as part of the whole suite: it is unstable if it passes the first or fails the
+    /// second. All of it stops at <paramref name="limit"/>, but for warm runs already under way.
+    /// </para>
+    /// </summary>
+    public static async Task UnstableTestsAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
+        RunPlan plan, BaselineOutcome baseline, ColdBudget budget, VerdictLedger ledger,
+        IReadOnlyList<Mutant> warmCovered, IReadOnlyList<Mutant> coldMutants, int freshSlots, TimeSpan limit,
+        CancellationToken abort, Activity? run)
+    {
+        var unmutated = sweep.Unmutated;
+        unmutated.SecondPassFailed(
+            FirstTouchScan.ReadFailures(baseline.RecheckFile), coverage.CaseMs.Keys, coverage.Names.NameOf);
+        var kills = warmCovered.Concat(coldMutants).DistinctBy(m => m.Id)
+            .Where(m => ledger[m.Id] is { Status: MutantStatus.Killed, Unconfirmed: false, KilledBy: not null }
+                && !sweep.SnapshotKills.ContainsKey(m.Id))
+            .OrderBy(m => m.Id).ToList();
+        string[] onlyFailed =
+        [
+            .. kills.Where(m => unmutated.FailedTheSameWay(ledger[m.Id].KilledBy!, ledger[m.Id].Reason))
+                .Select(m => ledger[m.Id].KilledBy!).Distinct(StringComparer.Ordinal)
+                .Where(u => !unmutated.IsUnstable(u)),
+        ];
+        if (abort.IsCancellationRequested || (onlyFailed.Length == 0 && unmutated.Unstable().Count == 0))
+        {
+            return;
+        }
+
+        var began = plan.Time.GetTimestamp();
+
+        bool Stop() => abort.IsCancellationRequested || plan.Time.GetElapsedTime(began) > limit;
+
+        using var phase = RunTrace.Phase(run, "unstable-test");
+        sweep.TracePhase = phase;
+        await TellUnstableAsync(sweep, coverage, onlyFailed, Stop);
+        var inDoubt = unmutated.Doubts(u => WarmTimeShare.ClassOf(u, coverage));
+
+        bool Doubtful(Verdict v) => v is { Status: MutantStatus.Killed, KilledBy: { } by } && inDoubt(by, v.Reason);
+
+        var doubtful = kills.Where(m => Doubtful(ledger[m.Id])).ToList();
+        if (doubtful.Count == 0 || abort.IsCancellationRequested)
+        {
+            return;
+        }
+
+        ui.Note($"  unstable  : {doubtful.Count} kill(s) failed as a test did with no mutant active — re-deciding "
+            + "them …");
+
+        // As for the snapshot survivors: a mutant that runs outside any test, or that a cold run decided, needs the
+        // rest of the suite in a worker started with it active.
+        var warmIds = warmCovered.Select(m => m.Id).ToHashSet();
+
+        bool DecidedWarm(Mutant m) => warmIds.Contains(m.Id) && !coverage.Map[m.Id].Contains(CoverageMap.Sentinel)
+            && !sweep.KillRecheckCold.ContainsKey(m.Id) && !sweep.ReroutedCold.ContainsKey(m.Id);
+
+        IEnumerable<string> TestsOf(Mutant m) => DecidedWarm(m) ? coverage.Map[m.Id] : coverage.CaseMs.Keys;
+
+        // The verdicts reached so far. A mutant this doesn't reach keeps the reading it had, until it is weighed below.
+        var decided = new Dictionary<int, Verdict>();
+        var leftOut = doubtful.Select(m => ledger[m.Id].KilledBy!).ToHashSet(StringComparer.Ordinal);
+        leftOut.UnionWith(unmutated.Unstable());
+        var undecided = doubtful;
+        // What no other test kills, each with the tests that were left out when it was read.
+        var alone = new List<(Mutant Mutant, string[] Tests)>();
+        for (var round = 0; round < UnstableRounds && undecided.Count > 0 && !Stop(); round++)
+        {
+            var others = await DecideWithoutAsync(undecided, leftOut);
+            var again = new List<Mutant>();
+            var more = new List<string>();
+            foreach (var m in undecided)
+            {
+                var v = others[m.Id];
+                if (Doubtful(v))
+                {
+                    again.Add(m);
+                    more.Add(v.KilledBy!);
+                }
+                else if (v.Status == MutantStatus.Killed)
+                {
+                    decided[m.Id] = v;
+                }
+                else if (v.Status == MutantStatus.Survived)
+                {
+                    alone.Add((m, [.. TestsOf(m).Where(leftOut.Contains)]));
+                }
+            }
+            undecided = again;
+            leftOut.UnionWith(more);
+        }
+
+        // Sound only for a mutant whose other tests all passed, which `alone` holds.
+        var kept = new ConcurrentDictionary<int, byte>();
+        var survived = new ConcurrentDictionary<int, Verdict>();
+        await InFreshWorkersAsync(alone, async pair =>
+        {
+            var (m, tests) = pair;
+            for (var i = 0; i < UnstablePairs; i++)
+            {
+                if (Stop() || await RunAsync(m.Id, tests, SweepTags.UnstableTest) is not { } with)
+                {
+                    return;
+                }
+                if (with.Failed == 0)
+                {
+                    survived[m.Id] = new Verdict(MutantStatus.Survived, 0, null,
+                        Reason: VerdictReason.Warm(VerdictReason.UnstableTestPassed, with, 0));
+                    return;
+                }
+                if (await RunAsync(0, tests, SweepTags.UnstableTestControl) is not { Failed: 0 })
+                {
+                    return;
+                }
+            }
+            kept.TryAdd(m.Id, 0);
+        });
+
+        if (abort.IsCancellationRequested)
+        {
+            // Not all of them were read again, and which weren't can't be told from which survived.
+            SharedFailureRecheck.Withdraw(
+                doubtful.Select(m => m.Id),
+                ledger,
+                sweep.SnapshotKills,
+                sweep.SnapshotWithdrawn,
+                abort);
+            return;
+        }
+
+        int byOthers = 0, survivors = 0, unconfirmed = 0;
+        var killers = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var m in doubtful)
+        {
+            var first = ledger[m.Id];
+            killers.Add(first.KilledBy!);
+            if (decided.TryGetValue(m.Id, out var other))
+            {
+                ledger.Record(m.Id, other);
+                byOthers++;
+            }
+            else if (survived.TryGetValue(m.Id, out var passed))
+            {
+                ledger.Record(m.Id, passed);
+                sweep.SnapshotKills.TryRemove(m.Id, out _);
+                survivors++;
+            }
+            // Failed without the mutant too, or left unread when a limit stopped the passes.
+            else if (!kept.ContainsKey(m.Id))
+            {
+                ledger.Record(m.Id, first with { Unconfirmed = true, Unstable = true });
+                sweep.SnapshotKills.TryRemove(m.Id, out _);
+                unconfirmed++;
+            }
+        }
+
+        var classes = killers.Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
+            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        var tally = new UnstableTally([.. killers.Select(coverage.Names.NameOf).Order(StringComparer.Ordinal)], classes,
+            doubtful.Count, byOthers, survivors, unconfirmed);
+        sweep.UnstableTally = tally;
+        ui.Note($"  unstable  : {tally.Outcome} ({plan.Time.GetElapsedTime(began).TotalSeconds:F1}s) — {tally.Named(5)}"
+            + (tally.Exclude is { } exclude ? $"; {exclude} leaves them out" : ""));
+
+        // The mutants decided on their tests but for `without`, into a ledger of their own. One not read has no verdict.
+        async Task<VerdictLedger> DecideWithoutAsync(IReadOnlyList<Mutant> mutants, IReadOnlySet<string> without)
+        {
+            var others = new VerdictLedger();
+            var rest = coverage with
+            {
+                Map = coverage.Map.ToDictionary(
+                    kv => kv.Key,
+                    kv => kv.Value.Where(u => !without.Contains(u)).ToArray()),
+            };
+            var warm = new List<Mutant>();
+            var cold = new List<(Mutant Mutant, string[] Tests)>();
+            foreach (var m in mutants)
+            {
+                string[] tests = [.. TestsOf(m).Where(u => !without.Contains(u))];
+                if (tests.Length == 0)
+                {
+                    others.Record(m.Id, MutantStatus.Survived);
+                }
+                else if (DecidedWarm(m))
+                {
+                    warm.Add(m);
+                }
+                else
+                {
+                    cold.Add((m, tests));
+                }
+            }
+
+            if (warm.Count > 0)
+            {
+                var recheck = new WarmSweep(pool, ui, rest, warm, plan.TimeoutSec, baseline.SuiteWallMs, abort, others,
+                    SweepKind.UnstableTestRecheck)
+                { TracePhase = phase };
+                await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, warm.Count));
+                foreach (var (id, kill) in recheck.SnapshotKills)
+                {
+                    sweep.SnapshotKills[id] = kill;
+                }
+                sweep.TakeTimeouts(recheck);
+            }
+
+            await InFreshWorkersAsync(cold, async pair =>
+            {
+                if (await RunAsync(pair.Mutant.Id, pair.Tests, SweepTags.UnstableTest) is { } r)
+                {
+                    others.Record(pair.Mutant.Id, r.Failed > 0 ? MutantStatus.Killed : MutantStatus.Survived,
+                        killedBy: r.KilledBy, reason: VerdictReason.Warm(VerdictReason.WithoutUnstableTest, r, 0));
+                }
+            });
+            return others;
+        }
+
+        async Task InFreshWorkersAsync<T>(IReadOnlyList<T> items, Func<T, Task> read)
+        {
+            using var slots = new SemaphoreSlim(Math.Max(1, freshSlots));
+            await Task.WhenAll(items.Select(async item =>
+            {
+                await slots.WaitAsync(CancellationToken.None);
+                try
+                {
+                    if (!Stop())
+                    {
+                        await read(item);
+                    }
+                }
+                finally
+                {
+                    slots.Release();
+                }
+            }));
+        }
+
+        // A run that answered: a test failed on its own, or every one of them passed.
+        async Task<RunResult?> RunAsync(int mutant, string[] tests, string why) =>
+            await sweep.RunFreshAsync(mutant, tests, why, phase, budget) is { Result: { } r }
+                && (WarmSweep.IsCleanKill(r) || (r is { Failed: 0, Cancelled: false } && !r.UnderRan(tests.Length)))
+                ? r
+                : null;
+    }
+
+    // Which of `failed` are unstable. Each has failed alone with no mutant active, and never passed.
+    private static async Task TellUnstableAsync(WarmSweep sweep, CoverageData coverage, IReadOnlyList<string> failed,
+        Func<bool> stop)
+    {
+        foreach (var uid in failed)
+        {
+            if (stop())
+            {
+                return;
+            }
+
+            await sweep.PassesUnmutatedAsync([uid]);
+        }
+
+        // The whole suite passed before the sweep, so one that fails in it now is unstable, and leaves it. The run names
+        // the first failure only, which may be another unstable test's, so it goes on until none of `failed` is left to
+        // tell, the suite passes, or it has gone on for longer than a few such tests explain.
+        for (var left = failed.Count + OtherUnstableTests; left > 0 && failed.Any(
+            u => !sweep.Unmutated.IsUnstable(u)) && !stop(); left--)
+        {
+            var (_, by) = await sweep.PassesUnmutatedAsync(
+                [.. coverage.CaseMs.Keys.Where(u => !sweep.Unmutated.IsUnstable(u))]);
+            if (by is null)
+            {
+                return;
+            }
+        }
     }
 
     /// <summary>The timeout kills the scoring sweep held back as no verdict (<see cref="AloneRescore"/>),

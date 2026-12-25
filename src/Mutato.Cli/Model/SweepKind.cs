@@ -14,5 +14,8 @@ internal enum SweepKind
     SharedFailureRecheck,
     /// <summary>Hard kills the scoring sweep held back as no verdict (<see cref="Verdicts.AloneRescore"/>), each read again
     /// on one lane once nothing else runs.</summary>
-    AloneRescore
+    AloneRescore,
+    /// <summary>Kills by a test that also fails with no mutant active, each decided again in a fresh worker without
+    /// it.</summary>
+    UnstableTestRecheck
 }

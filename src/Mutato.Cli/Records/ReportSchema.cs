@@ -145,7 +145,7 @@ internal static class ReportSchema
                     unverified ? "unverified: Survived" : null,
                     unconfirmed ? $"unconfirmed: {Status(verdict.Status)}" : null,
                     unscored ? $"no score: {Status(verdict.Status)}" : null,
-                    verdict.Unconfirmed ? RunOutcome.UnconfirmedReason : null,
+                    verdict.Unconfirmed ? RunOutcome.WhyUnconfirmed(verdict) : null,
                     firstTouch ? RunOutcome.FirstTouchLeftWarmReason : null,
                     verdict.Reason ?? verdict.InferredReason,
                 ];

@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Reflection;
 
 namespace Mutato.Cli;
@@ -70,6 +71,55 @@ internal static class SuiteQuirks
             ? " (assert-only, fail-fast)"
             : "";
 
+    /// <summary>Stops a Verify without assert-only mode from accepting a changed snapshot. <c>AutoVerify</c> passes the
+    /// test and writes the mutant's output over the committed <c>.verified.</c> file. A global <c>AutoVerify</c> delegate
+    /// wins over the one a test sets, so ours says no for them; a suite that then sets the global one itself meets the
+    /// callbacks, which Verify runs before it accepts the change and which fail the test there.</summary>
+    private static void RefuseAutoVerify(Type settings)
+    {
+        foreach (var method in settings.GetMethods(BindingFlags.Public | BindingFlags.Static))
+        {
+            try
+            {
+                var parameters = method.GetParameters();
+                if (method.Name is not ("AutoVerify" or "OnVerifyMismatch" or "OnFirstVerify")
+                    || parameters is not [{ ParameterType: var type }, ..]
+                    || !typeof(Delegate).IsAssignableFrom(type)
+                    || type.GetMethod("Invoke") is not { } invoke)
+                {
+                    continue;
+                }
+
+                var args = invoke.GetParameters().Select(p => Expression.Parameter(p.ParameterType, p.Name)).ToArray();
+                Expression? body = method.Name == "AutoVerify"
+                    ? Expression.Constant(false)
+                    : args.LastOrDefault(a => a.Type == typeof(bool)) is { } autoVerify
+                        ? Expression.Call(((Func<bool, Task>)FailWhenAccepting).Method, autoVerify)
+                        : null;
+                if (body is null || body.Type != invoke.ReturnType)
+                {
+                    continue;
+                }
+
+                method.Invoke(null,
+                [
+                    Expression.Lambda(type, body, args).Compile(),
+                    .. parameters.Skip(1).Select(p => p.Name == "includeBuildServer" ? true : p.DefaultValue),
+                ]);
+            }
+            catch
+            {
+                // Best-effort; the run still reports any committed snapshot that changed.
+            }
+        }
+    }
+
+    private static Task FailWhenAccepting(bool autoVerify) =>
+        autoVerify
+            ? Task.FromException(new InvalidOperationException(
+                "The snapshot differs, and Verify's AutoVerify would have accepted the change. Mutato doesn't let a mutant's output become the snapshot."))
+            : Task.CompletedTask;
+
     private static void OnLoad(Assembly assembly)
     {
         if (assembly.IsDynamic)
@@ -113,6 +163,12 @@ internal static class SuiteQuirks
         try
         {
             var settings = assembly.GetType("VerifyTests.VerifierSettings", throwOnError: false);
+            var assertOnlyNote = AssertOnlyNote(assembly);
+            if (settings is not null && assertOnlyNote.Length == 0)
+            {
+                RefuseAutoVerify(settings);
+            }
+
             var disable = settings?.GetMethod(
                 "DisableRequireUniquePrefix",
                 BindingFlags.Public | BindingFlags.Static,
@@ -125,7 +181,6 @@ internal static class SuiteQuirks
             }
 
             disable.Invoke(null, null);
-            var assertOnlyNote = AssertOnlyNote(assembly);
             if (assertOnlyNote.Length == 0)
             {
                 // Older Verify writes .received. files on mismatch; skip attaching them as test attachments.

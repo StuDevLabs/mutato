@@ -77,6 +77,10 @@ internal static class TestHostEnv
         {
             psi.Environment[QuirkSwitches.VerifyAssertOnlyVariable] = "true";
             psi.Environment[QuirkSwitches.VerifyFailFastVariable] = "true";
+            // An older Verify's AutoVerify(includeBuildServer: false) accepts nothing on a build server. This is the
+            // one DiffEngine looks for that a suite is least likely to look for too. SuiteQuirks refuses every
+            // AutoVerify in our own workers; a cold run of the bare test app has only this.
+            psi.Environment["BuildRunner"] = "MyGet";
             // Snapshooter: prevent auto-creating or accepting new snapshots on mismatch during mutation runs.
             psi.Environment["SNAPSHOOTER_STRICT_MODE"] = "true";
         }
