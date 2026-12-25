@@ -47,7 +47,7 @@ internal static class RunReport
             ?? scans.FirstOrDefault(f => f.Remembered is not null)
             ?? scans[0];
         ui.Verdicts(outcome);
-        var grouped = MutantIdioms.Groups(outcome.Survivors);
+        var grouped = MutantIdioms.Groups(outcome.Survivors, ctx.TargetOf);
         var summary = new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.Runs.TimeoutKilled, TimeoutHard: sweep.Runs.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,

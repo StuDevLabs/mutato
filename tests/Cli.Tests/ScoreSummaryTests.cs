@@ -266,6 +266,21 @@ public class ScoreSummaryTests
     }
 
     [Test]
+    public async Task A_file_two_targets_compile_has_its_groups_counted_for_each()
+    {
+        const string table = "repeated-call:10:Map";
+        var o = Survivors(
+            Sourced(1, "Shared.cs", 10, table),
+            Sourced(2, "Shared.cs", 11, table),
+            Sourced(3, "Shared.cs", 10, table));
+
+        // One survivor alone in the second target's listing of the file is just a row there.
+        var perTarget = MutantIdioms.Groups(o.Survivors, m => m.Id < 3 ? "A.dll" : "B.dll");
+        await Assert.That(perTarget.Single().Select(m => m.Id)).IsEquivalentTo(new[] { 1, 2 });
+        await Assert.That(MutantIdioms.Groups(o.Survivors).Single().Count()).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task A_systemic_run_shows_no_score_and_says_why()
     {
         // Every warm run hard-killed with no test running, all of them Killed. 100.0% would be a lie.

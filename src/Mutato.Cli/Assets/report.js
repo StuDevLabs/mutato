@@ -79,7 +79,7 @@
     });
     byIdiom.forEach((ms, idiom) => {
       if (ms.length < 2) return;
-      // `repeated-call:LINE:METHOD`, as MutantIdioms.RepeatedCallee reads it.
+      // `repeated-call:START:METHOD`, as MutantIdioms.RepeatedCallee reads it.
       const g = { id: groups.length, ms, callee: /^repeated-call:\d+:(.*)$/.exec(idiom)?.[1] };
       groups.push(g);
       ms.forEach(m => groupOf.set(m, g));

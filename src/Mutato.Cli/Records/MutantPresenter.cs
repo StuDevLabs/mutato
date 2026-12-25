@@ -64,7 +64,8 @@ internal static class MutantPresenter
 
         // Survivors of one idiom print as one entry: they are the same gap once per overload, or once per table row.
         var grouped = MutantIdioms.Groups(mutants.Where(m => outcome.StatusOf(m) == MutantStatus.Survived))
-            .SelectMany(g => g, (g, m) => (Mutant: m, Group: g))
+            .Select(g => (First: g.MinBy(m => (m.Source!.StartLine, m.Id)), Members: g))
+            .SelectMany(g => g.Members, (g, m) => (Mutant: m, Group: g))
             .ToDictionary(x => x.Mutant, x => x.Group);
         foreach (var file in byFile)
         {
@@ -72,11 +73,11 @@ internal static class MutantPresenter
             sb.AppendLine($"╶─ {name} " + new string('─', Math.Max(0, 60 - name.Length)));
             foreach (var m in file.OrderBy(m => m.Source?.StartLine ?? 0).ThenBy(m => m.Id))
             {
-                if (grouped.GetValueOrDefault(m) is { } group)
+                if (grouped.TryGetValue(m, out var group))
                 {
-                    if (m == group.MinBy(x => (x.Source!.StartLine, x.Id)))
+                    if (m == group.First)
                     {
-                        sb.AppendLine(GroupLine([.. group]));
+                        sb.AppendLine(GroupLine([.. group.Members]));
                     }
                     continue;
                 }

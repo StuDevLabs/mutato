@@ -43,11 +43,11 @@ sealed partial class SchemataRewriter
             }
             if (callee is not null && end - start > DataTableMinElements)
             {
-                // The line tells two tables of one file apart.
-                var line = statements[start].GetLocation().GetLineSpan().StartLinePosition.Line + 1;
+                // Where the table starts tells two tables of one file apart, on one line too.
+                var position = statements[start].SpanStart;
                 for (var i = start; i < end; i++)
                 {
-                    _repeatedCalls[statements[i]] = $"repeated-call:{line}:{callee}";
+                    _repeatedCalls[statements[i]] = $"repeated-call:{position}:{callee}";
                 }
             }
             start = end;
@@ -68,17 +68,29 @@ sealed partial class SchemataRewriter
     private static string? CalleeName(ExpressionSyntax called) => called switch
     {
         // Map<Uri>("URL") and Map<Location>("GEO") are rows of one table.
-        GenericNameSyntax g => g.Identifier.Text,
-        IdentifierNameSyntax n => n.Identifier.Text,
+        SimpleNameSyntax n => n.Identifier.Text,
+        // `this.Names.Add` and `Names.Add` are one method on one receiver.
         MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } ma => ma.Name.Identifier.Text,
-        MemberAccessExpressionSyntax ma when IsNameChain(ma.Expression) =>
-            ma.Expression.WithoutTrivia() + "." + ma.Name.Identifier.Text,
+        MemberAccessExpressionSyntax ma when ReceiverName(ma.Expression) is { } receiver =>
+            receiver + "." + ma.Name.Identifier.Text,
         _ => null,
     };
 
+    // Plain names only: Cache<Uri> and Cache<Location> are two receivers.
+    private static string? ReceiverName(ExpressionSyntax receiver) =>
+        receiver is IdentifierNameSyntax or MemberAccessExpressionSyntax { Name: IdentifierNameSyntax }
+            ? CalleeName(receiver)
+            : null;
+
     private bool IsRowValue(ExpressionSyntax e) =>
-        IsDataValue(e) || e is TypeOfExpressionSyntax || _model.GetConstantValue(e).HasValue
+        (IsDataValue(e) && !ReadsMutableStatic(e)) || e is TypeOfExpressionSyntax || _model.GetConstantValue(e).HasValue
         // A method handed over, not called: `Map("STATUS", ResolveStatus)`.
         || (IsNameChain(e) && _model.GetSymbolInfo(e) is var info
             && (info.Symbol ?? info.CandidateSymbols.FirstOrDefault()) is IMethodSymbol);
+
+    // A static the calls may change between rows is no fixed value.
+    private bool ReadsMutableStatic(ExpressionSyntax e) =>
+        e.DescendantNodesAndSelf().OfType<IdentifierNameSyntax>().Any(n => _model.GetSymbolInfo(n).Symbol is
+            IFieldSymbol { IsStatic: true, IsReadOnly: false, IsConst: false }
+            or IPropertySymbol { IsStatic: true, SetMethod: not null });
 }

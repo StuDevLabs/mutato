@@ -178,7 +178,7 @@ internal static class MutantIdioms
 
     /// <summary>
     /// The method a table calls once per row (<c>Map("URL", typeof(Uri)); Map("GEO", typeof(Location)); …</c>), or
-    /// null for any other idiom. The value is <c>repeated-call:LINE:METHOD</c>, where LINE is the table's first line, so
+    /// null for any other idiom. The value is <c>repeated-call:START:METHOD</c>, where START is the table's offset in the file, so
     /// two tables of one file stay apart.
     /// </summary>
     public static string? RepeatedCallee(string? idiom) =>
@@ -187,11 +187,12 @@ internal static class MutantIdioms
             : null;
 
     /// <summary>The survivors the reports fold into one row: those of one idiom in one file, where there are at least
-    /// two of them (one alone is just a row). report.js applies the same rule.</summary>
-    public static IReadOnlyList<IGrouping<(string File, string Idiom), Mutant>> Groups(
-        IEnumerable<Mutant> survivors) =>
+    /// two of them (one alone is just a row). With <paramref name="targetOf"/>, a file two targets compile counts once
+    /// for each, as the HTML report lists it. report.js applies the same rule.</summary>
+    public static IReadOnlyList<IGrouping<(string? Target, string File, string Idiom), Mutant>> Groups(
+        IEnumerable<Mutant> survivors, Func<Mutant, string>? targetOf = null) =>
         [.. survivors
                 .Where(m => m.Idiom is not null && m.Source is not null)
-                .GroupBy(m => (m.Source!.File, m.Idiom!))
+                .GroupBy(m => (targetOf?.Invoke(m), m.Source!.File, m.Idiom!))
                 .Where(g => g.Count() >= 2)];
 }
