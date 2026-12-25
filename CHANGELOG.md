@@ -4,6 +4,75 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.11 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **Much faster coverage pass on suites with hot loops.** Recording which test reached a mutant now
+  has a fast path, so a test that hits the same code millions of times no longer dominates the run.
+  On 90 SharpCompress tests the first coverage pass went from 37 s to 3 s, and a suite that used to
+  hang there now finishes. (#1119, #1113)
+- **Fewer worker restarts in the warm sweep.** A mutant that leaves a worker in a bad state now costs
+  one restart instead of two, and a worker that still passes the clean replay is kept. A full
+  ical.net run dropped from 98 s to 79 s. Mutants that need a fresh worker go to one that is
+  already fresh, and a held kill's re-run starts with the test that triggered it. (#1107, #1119)
+- **Verify before 33.9: `AutoVerify(includeBuildServer: false)` no longer hides kills.** Verify
+  accepted the mutant's output as the new snapshot, so the mutant came back Survived and the
+  committed `.verified.*` file was overwritten. mutato now runs these suites as a build server, where
+  that setting doesn't accept changes. Snapshooter runs in strict mode too. Expect some survivors in
+  such suites to become kills. (#1119)
+- **Quicker finish for Verify suites.** Survivors are no longer read a second time when Verify is the
+  suite's only snapshot library and no `.verified.*` file changed during the run. (#1119)
+- **Lane counts allow for child processes (Linux).** The CPU used by tools a suite starts, such as
+  `node` or `tsc`, now counts when mutato decides how many workers to run. (#1119, #1112)
+- **Set MSBuild properties for mutato's builds.** Pass `-p:Name=Value` (`--msbuild-property`,
+  repeatable) or set `msbuild-properties` in the config file; `null` there drops one of mutato's
+  defaults or an inherited value. SourceLink and embedding untracked sources are now off by default
+  in these builds; `-p:EnableSourceLink=true` turns SourceLink back on. (#1107)
+- **No score where a run can't support one, in every output.** When every warm run got stuck in the
+  suite's set-up, the Stryker JSON still showed 100% killed. It now lists those mutants as `Ignored`,
+  and `results.json` and `status.json` carry a `noScore` reason. The HTML summary no longer says
+  "every covered mutant was killed" for such a run, or for an interrupted one. (#1105)
+- **F#: a mutated compile that fails stops the run.** It was recorded as "nothing to mutate" with exit
+  code 0, and cached. The run now quotes the first compiler error and exits 1. (#1103)
+- **A mutant's verdict no longer depends on how fast the second unmutated pass is.** A mutant reached
+  both from a type initializer and on first touch could be left unverified in one run and scored in
+  the next. It is now treated the same either way. (#1106)
+- **Kills by tests that also fail on their own are decided again.** A test that calls a rate-limited
+  service, say, fails now and then with no mutant active, and each such failure counted as a kill.
+  mutato now recognises those failures, decides the mutants again on other tests, and leaves a kill it
+  can't settle unconfirmed, out of the score. The summary names the tests and the
+  `--exclude-test-class` flag that leaves them out. (#1124, #1118)
+- **Snapshot suites on an old Verify no longer accept a mutant's output.** With `AutoVerify` on and a
+  Verify that has no assert-only mode, a mismatch now fails the test. A run also lists any approved
+  snapshots that changed while it was on. (#1124, #1117)
+- **No false kills from threads with a small stack.** mutato's stack guard could end such a thread
+  before it had run out of stack. (#1124, #1116)
+- **`xunit.runner.visualstudio` 2.3 suites run.** That adapter needs a target framework in the run
+  settings, which mutato now writes; before, the run failed to start. (#1124, #1110)
+- **Array tables written `T[] x = { … }` count as data tables**, as `new T[] { … }` already did, so
+  they get one mutant instead of a few for every entry. Bogus went from 949 survivors to 514.
+  (#1123, #1109)
+- **Tables filled by repeated calls take one row in the report.** More than eight calls in a row to the
+  same method with fixed values only, such as a constructor full of `Map("URL", typeof(Uri))`, show
+  their survivors as one row you can expand. Every mutant still runs and counts in the score. C# only.
+  (#1125, #1115)
+- **Fewer mutants lost to compile errors.** When a source generator copies a mutated method, only the
+  copy's source file goes back to unmutated code, not every file of that partial type. (#1123, #1108)
+- **Projects that use InlineIL.Fody build.** Members that call its API are left unmutated. When
+  another tool that runs after the compiler rejects a mutated file, the message names the file and the
+  `--exclude-files` value that leaves it out. (#1123, #1111)
+- **F#: `+` on strings is no longer mutated to `-`** where the source shows the operands are strings,
+  and `assert` is left alone, as `Debug.Assert` is. (#1122, #1114)
+- **Clearer setup errors.** A crash while loading a native library now says which one is missing and
+  what the test output has instead. A `ProjectReference` that differs from the real path only in case
+  says so. `doctor` checks the packages of the target framework a run would build. Failure messages no
+  longer carry terminal colour codes. (#1122, #1114)
+- **`// Stryker disable NullCoalescing` covers `??` mutants**, and `Assignment` covers `??=`.
+  `init --from-stryker` follows the same split. (#1104)
+
 ## 0.9.10 (2026-12)
 
 ```bash
