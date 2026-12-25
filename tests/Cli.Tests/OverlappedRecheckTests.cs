@@ -249,6 +249,40 @@ public class OverlappedRecheckTests
     }
 
     [Test]
+    public async Task A_mutant_waiting_for_the_second_pass_is_not_lost_when_every_lane_ends_first()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-overlap-waiting-");
+        try
+        {
+            // An empty test assembly: no worker starts, so the only lane ends at once.
+            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
+            File.WriteAllBytes(fakeTests, []);
+            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
+                selection: null, TimeProvider.System);
+            var coverage = new CoverageData(
+                new Dictionary<int, string[]> { [1] = ["T1"], [2] = ["T1"] },
+                new Dictionary<string, double> { ["T1"] = 10 },
+                new Dictionary<string, double>());
+            var sweep = new WarmSweep(pool, new CapturingUi(), coverage, [Mut(1), Mut(2)], timeoutSec: 10,
+                suiteWallMs: 100, CancellationToken.None, new VerdictLedger(),
+                awaitRecheck: new HashSet<int> { 2 });
+            var pass = new TaskCompletionSource();
+
+            var running = sweep.RunAsync(1, recheckPending: pass.Task);
+            var endedBeforeThePass = await Task.WhenAny(running, Task.Delay(TimeSpan.FromSeconds(2))) == running;
+            pass.SetResult();
+            await running;
+
+            await Assert.That(endedBeforeThePass).IsFalse();
+            await Assert.That(sweep.Untaken.Select(m => m.Id)).Contains(2);
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task PendingRecheck_cancel_and_dispose_signal_worker_and_track_completion()
     {
         var tcs = new TaskCompletionSource<RecheckOutcome>();

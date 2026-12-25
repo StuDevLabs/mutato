@@ -1157,6 +1157,10 @@ internal sealed partial class WarmSweep
             lanes.Add(GrowAsync(workers, growth!, starting, reservedLane, holdOne ? recheckPending : null));
         }
 
+        // Every lane can end while mutants still wait for the recheck, on a worker it couldn't replace. The extra lane
+        // below reads what the lanes left, so it has to start after those are queued.
+        lanes.Add(MoreQueuedAsync());
+
         using var stopWatching = new CancellationTokenSource();
         // Only where a lane has neighbours: one lane alone starves no one.
         var watching = Spin is { } spin && (workers > 1 || measureLanes)
@@ -1197,8 +1201,8 @@ internal sealed partial class WarmSweep
         }
     }
 
-    /// <summary>For a lane that found the queue empty: whether mutants waiting for the overlapped recheck have since
-    /// been queued. False when none waited, or the run is aborting.</summary>
+    /// <summary>Waits for the mutants held back for the overlapped recheck, and says whether they have been queued. False when
+    /// none waited, or the run is aborting.</summary>
     private async Task<bool> MoreQueuedAsync()
     {
         if (waiting.Count == 0)
