@@ -1,3 +1,4 @@
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Mutato.Cli.Build;
@@ -96,13 +97,14 @@ internal static class BaselineFailures
     /// it references) are searched for a copy the build didn't deploy.</param>
     /// <param name="paths">How folder names compare; <see cref="PathCanon.Comparer"/> unless a test reads another
     /// platform's file system.</param>
+    /// <param name="who">What couldn't load it, as the hint names it.</param>
     internal static string? NativeLibraryHint(IEnumerable<string> failures, string testOutput, string relativeTo,
-        string? testsProject, StringComparer? paths = null)
+        string? testsProject, StringComparer? paths = null, string who = "the failing tests")
     {
         var names = failures.SelectMany(f => NativeLoadFailure.Matches(f))
-            .Select(m => LibraryName(m.Groups["name"].Value))
-            .Where(n => n.Length > 0)
-            .Distinct(StringComparer.Ordinal)
+            .Select(m => (Name: LibraryName(m.Groups["name"].Value), Loads: LoadableExtensions(m.Groups["kind"].Value)))
+            .Where(n => n.Name.Length > 0)
+            .DistinctBy(n => n.Name, StringComparer.Ordinal)
             .Take(3)
             .ToList();
         if (names.Count == 0)
@@ -112,21 +114,29 @@ internal static class BaselineFailures
 
         var lines = new List<string>();
         var output = Path.GetRelativePath(relativeTo, testOutput);
-        foreach (var name in names)
+        foreach (var (name, loads) in names)
         {
-            if (CopiesOf(name, testOutput).FirstOrDefault() is { } deployed)
+            if (CopiesOf(name, testOutput, loads).FirstOrDefault() is { } deployed)
             {
-                lines.Add($"  hint: the failing tests couldn't load the native library '{name}', though the test output has "
+                lines.Add($"  hint: {who} couldn't load the native library '{name}', though the test output has "
                     + Path.GetRelativePath(testOutput, deployed) + ":");
                 lines.Add("  it, or a library it needs, didn't load from where the runtime looked. If `dotnet test` loads it,"
                     + " that's worth a bug report.");
                 continue;
             }
 
-            lines.Add($"  hint: the failing tests couldn't load the native library '{name}', and the test output ({output})"
+            lines.Add($"  hint: {who} couldn't load the native library '{name}', and the test output ({output})"
                 + " holds no copy of it.");
+            if (CopiesOf(name, testOutput, NativeExtensions).FirstOrDefault() is { } foreign)
+            {
+                lines.Add($"  it has one for another platform ({Path.GetRelativePath(testOutput, foreign)}): this platform's"
+                    + " may be in a package the test project doesn't reference.");
+                lines.Add("  check that `dotnet test` loads it.");
+                continue;
+            }
             if (testsProject is not null && FetchedCopy(
                     name,
+                    loads,
                     testsProject,
                     testOutput,
                     paths ?? PathCanon.Comparer) is var (fetched, inBin))
@@ -157,9 +167,28 @@ internal static class BaselineFailures
         return string.Join(Environment.NewLine, lines);
     }
 
+    /// <summary>What a coverage pass that took its worker down says: the worker's stderr, then the native library it
+    /// couldn't load when that is what the stderr names. A type whose initializer failed on one can end the process
+    /// from its finalizer, with no failed test to read the cause from.</summary>
+    /// <param name="stderr">The end of the worker's stderr; null when none was captured.</param>
+    internal static string CrashMessage(string? stderr, string testOutput, string relativeTo, string? testsProject)
+    {
+        var said = "coverage pass crashed — the warm host died running the suite. Worker stderr:"
+            + Environment.NewLine + (stderr ?? "  (no stderr captured)");
+        return stderr is not null
+            && NativeLibraryHint([stderr], testOutput, relativeTo, testsProject, who: "the test process") is { } hint
+            ? said + Environment.NewLine + hint
+            : said;
+    }
+
     /// <summary>"Unable to load shared library 'duckdb'" (Linux, macOS), "Unable to load DLL 'duckdb'" (Windows).
     /// </summary>
-    static readonly Regex NativeLoadFailure = new(@"Unable to load (?:shared library|DLL) '(?<name>[^']+)'");
+    static readonly Regex NativeLoadFailure = new(@"Unable to load (?<kind>shared library|DLL) '(?<name>[^']+)'");
+
+    /// <summary>The extensions the platform a load failed on loads a library from: Windows' runtime says "DLL", and the
+    /// others' "shared library".</summary>
+    static string[] LoadableExtensions(string kind) =>
+        kind == "DLL" ? [".dll"] : OperatingSystem.IsMacOS() ? [".dylib", ".so"] : [".so"];
 
     /// <summary>The library a <c>DllImport</c> names, without a folder or a native extension: "duckdb" of
     /// "runtimes/linux-x64/native/libduckdb.so" and of "libduckdb.so.1".</summary>
@@ -183,17 +212,17 @@ internal static class BaselineFailures
     /// <summary>A versioned shared object's suffix: ".so.1", ".so.1.2.3".</summary>
     static readonly Regex VersionedSo = new(@"\.so(?:\.\d+)+$", RegexOptions.IgnoreCase);
 
-    /// <summary>Whether <paramref name="file"/> is a build of the native library <paramref name="name"/>: duckdb.dll,
-    /// libduckdb.so, libduckdb.so.1, libduckdb.dylib.</summary>
-    static bool IsLibrary(string file, string name)
+    /// <summary>Whether <paramref name="file"/> is a build of the native library <paramref name="name"/> with one of
+    /// <paramref name="extensions"/>: duckdb.dll, libduckdb.so, libduckdb.so.1, libduckdb.dylib.</summary>
+    static bool IsLibrary(string file, string name, string[] extensions)
     {
         foreach (var stem in new[] { name, "lib" + name })
         {
             if (file.StartsWith(stem, StringComparison.OrdinalIgnoreCase) && file.Length > stem.Length)
             {
                 var rest = file[stem.Length..];
-                if (NativeExtensions.Any(e => rest.Equals(e, StringComparison.OrdinalIgnoreCase))
-                    || rest.StartsWith(".so.", StringComparison.OrdinalIgnoreCase))
+                if (extensions.Any(e => rest.Equals(e, StringComparison.OrdinalIgnoreCase))
+                    || (extensions.Contains(".so") && rest.StartsWith(".so.", StringComparison.OrdinalIgnoreCase)))
                 {
                     return true;
                 }
@@ -203,9 +232,29 @@ internal static class BaselineFailures
         return false;
     }
 
-    /// <summary>The copies of a native library under <paramref name="folder"/>, its runtimes/ included; none when it
-    /// can't be read.</summary>
-    static IEnumerable<string> CopiesOf(string name, string folder)
+    /// <summary>Whether a file is a .NET assembly: SkiaSharp.dll is the managed half of a package whose native library
+    /// is libSkiaSharp.</summary>
+    static bool IsManaged(string file)
+    {
+        if (!file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        try
+        {
+            using var pe = new PEReader(File.OpenRead(file));
+            return pe.HasMetadata;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or BadImageFormatException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>The copies of a native library with one of <paramref name="extensions"/> under
+    /// <paramref name="folder"/>, its runtimes/ included; none when it can't be read.</summary>
+    static IEnumerable<string> CopiesOf(string name, string folder, string[] extensions)
     {
         if (!Directory.Exists(folder))
         {
@@ -215,7 +264,7 @@ internal static class BaselineFailures
         try
         {
             return Directory.EnumerateFiles(folder, "*", NativeSearch)
-                .Where(f => IsLibrary(Path.GetFileName(f), name))
+                .Where(f => IsLibrary(Path.GetFileName(f), name, extensions) && !IsManaged(f))
                 .Order(StringComparer.Ordinal)
                 .ToList();
         }
@@ -239,14 +288,14 @@ internal static class BaselineFailures
     /// running RID (runtimes/linux-x64/) before those for others. Whether a copy is in a bin/ folder is read below its
     /// project's folder: a checkout at ~/bin/repo puts "bin" in every path. Where paths ignore case, a Bin/ folder is
     /// the same bin/ folder.</remarks>
-    static (string Path, bool InBin)? FetchedCopy(string name, string testsProject, string testOutput,
-        StringComparer paths)
+    static (string Path, bool InBin)? FetchedCopy(string name, string[] extensions, string testsProject,
+        string testOutput, StringComparer paths)
     {
         var output = Path.GetFullPath(testOutput);
         return ProjectDiscovery.ReferenceClosure([Path.GetFullPath(testsProject)], built: true)
             .Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
             .Distinct(PathCanon.Comparer)
-            .SelectMany(folder => CopiesOf(name, folder)
+            .SelectMany(folder => CopiesOf(name, folder, extensions)
                 .Select(f => (Path: f, Below: Segments(Path.GetRelativePath(folder, f)))))
             .Where(f => !Under(f.Path, output))
             .Select(f => (f.Path, InBin: f.Below.Contains("bin", paths),
