@@ -12,7 +12,8 @@ internal sealed record RecoveryExclusion(string Reason, string Kind, int Count);
 /// can say why. The reasons: the author's <c>[ExcludeFromCodeCoverage]</c> and disable comments, the project's
 /// <c>ignore-methods</c>, <c>exclude-files</c> and <c>exclude-operators</c>, the invariant calls (asserts, argument
 /// guards, disposal) no wrapper ever mutates, the C# code that only feeds a diagnostic (log arguments and the locals
-/// only they read), and the F# literals too large to instrument in one method. Generated
+/// only they read), the C# members whose compiled IL InlineIL.Fody rewrites, and the F# literals too large to
+/// instrument in one method. Generated
 /// files and package sources are left out a file at a time too, and have sidecars of their own. A mutant a disable comment took out is in the catalog as well, so the report can list it.
 /// </summary>
 internal static class Exclusions
@@ -25,6 +26,7 @@ internal static class Exclusions
     public const string ExcludeOperators = "exclude-operators";
     public const string DisableComment = "disable-comment";
     public const string LargeLiteral = "large-literal";
+    public const string InlineIl = "inline-il";
 
     public const string Type = "type";
     public const string Member = "member";
@@ -58,6 +60,7 @@ internal static class Exclusions
         DisableComment or Mutant => 5,
         ExcludeOperators => 6,
         LargeLiteral or Literal => 7,
-        _ => 8,
+        InlineIl => 8,
+        _ => 9,
     };
 }

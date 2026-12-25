@@ -142,7 +142,15 @@ internal sealed partial record RunPlan
             .ToList();
         foreach (var t in targets.Where(t => !File.Exists(t)))
         {
-            SetupLog.Refuse($"project not found: {t}");
+            // A target no flag and no config named was read from the test projects' references.
+            var named = (opts.Project ?? config.Projects) is not null;
+            SetupLog.Refuse(string.Join(
+                Environment.NewLine + "  ",
+                [
+                    $"project not found: {t}",
+                    .. ProjectDiscovery.WhyMissing(t, named ? null : testsProjects,
+                        p => Path.GetRelativePath(cwd, p)),
+                ]));
             return null;
         }
         project = targets[0];

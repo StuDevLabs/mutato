@@ -94,9 +94,12 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
     // AssemblySelectLimit: NUnit3TestAdapter runs the WHOLE assembly when it is handed more than
     // 2,000 cases (its default), dropping the selection: a large warm rerun would run every test,
     // and --exclude-test-class would exclude nothing from a cold full-suite run.
-    internal const string SettingsXml = """
+    // TargetFrameworkVersion: vstest always writes it, and old adapters (xunit.runner.visualstudio 2.3) read it with
+    // no null check.
+    public static readonly string SettingsXml = $"""
         <RunSettings>
           <RunConfiguration>
+            <TargetFrameworkVersion>.NETCoreApp,Version=v{Environment.Version.Major}.{Environment.Version.Minor}</TargetFrameworkVersion>
             <DisableAppDomain>true</DisableAppDomain>
             <DisableParallelization>true</DisableParallelization>
             <CollectDataForEachTestSeparately>true</CollectDataForEachTestSeparately>

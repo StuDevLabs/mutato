@@ -176,10 +176,133 @@ public class DoctorTests
                 "Lib/1.0.0": { "type": "project" } } }
             """;
 
-        var packages = DoctorCommand.PackagesFromAssets(assets);
+        var packages = DoctorCommand.PackagesFromAssets(assets).All;
 
         await Assert.That(packages["verify"]).IsEqualTo(new Version(31, 0, 0));
         await Assert.That(packages["NUnit"]).IsEqualTo(new Version(4, 3, 2));
         await Assert.That(packages.ContainsKey("Lib")).IsFalse();
+    }
+
+    // A project that uses NUnit on .NET Framework and xUnit on .NET, as its restore writes it.
+    const string TwoFrameworkAssets = """
+        { "version": 3,
+          "targets": {
+            ".NETFramework,Version=v4.7.2": { "NUnit/3.11.0": { "type": "package" }, "NUnit3TestAdapter/3.12.0": { "type": "package" } },
+            "net8.0": { "xunit.core/2.3.1": { "type": "package" }, "xunit.runner.visualstudio/2.3.1": { "type": "package" } },
+            "net8.0/linux-x64": { "xunit.core/2.3.1": { "type": "package" } },
+            ".NETCoreApp,Version=v3.1": { "xunit.core/2.2.0": { "type": "package" } } },
+          "libraries": {
+            "NUnit/3.11.0": { "type": "package" }, "NUnit3TestAdapter/3.12.0": { "type": "package" },
+            "xunit.core/2.2.0": { "type": "package" }, "xunit.core/2.3.1": { "type": "package" },
+            "xunit.runner.visualstudio/2.3.1": { "type": "package" } },
+          "project": { "restore": { "originalTargetFrameworks": ["net472", "net8.0", "netcoreapp3.1"] } } }
+        """;
+
+    [Test]
+    public async Task Packages_are_read_for_each_target_framework()
+    {
+        var assets = DoctorCommand.PackagesFromAssets(TwoFrameworkAssets);
+
+        await Assert.That(assets.Frameworks).IsEquivalentTo(new[] { "net472", "net8.0", "netcoreapp3.1" });
+        await Assert.That(assets.For("net8.0").Keys).IsEquivalentTo(new[]
+        {
+            "xunit.core",
+            "xunit.runner.visualstudio"
+        });
+        await Assert.That(assets.For("net472").Keys).IsEquivalentTo(new[] { "NUnit", "NUnit3TestAdapter" });
+        await Assert.That(assets.For("netcoreapp3.1")["xunit.core"]).IsEqualTo(new Version(2, 2, 0));
+        await Assert.That(assets.For("net9.0")).IsSameReferenceAs(assets.All);
+    }
+
+    [Test]
+    public async Task Only_the_framework_a_run_would_build_for_is_reported_on()
+    {
+        using var dir = new TempRepo();
+        var suite = dir.Write("App.Tests/App.Tests.csproj", """
+            <Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFrameworks>net472;net8.0;netcoreapp3.1</TargetFrameworks></PropertyGroup>
+            </Project>
+            """);
+        dir.Write("App.Tests/obj/project.assets.json", TwoFrameworkAssets);
+        var output = new StringWriter();
+
+        var exit = await DoctorCommand.RunAsync(dir.Path, null, [suite], null, run: false, noRestore: true, plain: true,
+            output, TimeProvider.System);
+
+        await Assert.That(exit).IsEqualTo(ExitCodes.Completed);
+        await Assert.That(output.ToString()).Contains(
+            $"{Path.Combine("App.Tests", "App.Tests.csproj")} (as net8.0, of net472;net8.0;netcoreapp3.1)");
+        await Assert.That(output.ToString()).Contains("xUnit v2 2.3.1");
+        await Assert.That(output.ToString()).DoesNotContain("NUnit");
+        await Assert.That(output.ToString()).DoesNotContain("more than one test framework");
+    }
+
+    [Test]
+    public async Task Frameworks_keep_the_order_the_project_declares_them_in()
+    {
+        // With a platform on each, a run takes the first; the restore lists them sorted.
+        using var dir = new TempRepo();
+        var suite = dir.Write("App.Tests/App.Tests.csproj", """
+            <Project>
+              <PropertyGroup><TargetFrameworks>net8.0-windows7.0;net6.0-windows7.0</TargetFrameworks></PropertyGroup>
+            </Project>
+            """);
+        dir.Write("App.Tests/obj/project.assets.json", """
+            { "version": 3,
+              "targets": {
+                "net6.0-windows7.0": { "NUnit/3.11.0": { "type": "package" } },
+                "net8.0-windows7.0": { "xunit.core/2.3.1": { "type": "package" }, "xunit.runner.visualstudio/2.3.1": { "type": "package" } } },
+              "project": { "restore": { "originalTargetFrameworks": ["net6.0-windows7.0", "net8.0-windows7.0"] } } }
+            """);
+        var output = new StringWriter();
+
+        await DoctorCommand.RunAsync(dir.Path, null, [suite], null, run: false, noRestore: true, plain: true, output,
+            TimeProvider.System);
+
+        await Assert.That(output.ToString()).Contains(
+            "(as net8.0-windows7.0, of net8.0-windows7.0;net6.0-windows7.0)");
+        await Assert.That(output.ToString()).Contains("xUnit v2 2.3.1");
+    }
+
+    [Test]
+    public async Task A_suite_that_is_not_restored_still_decides_the_framework_the_suites_share()
+    {
+        using var dir = new TempRepo();
+        var suite = dir.Write("App.Tests/App.Tests.csproj", """
+            <Project>
+              <PropertyGroup><TargetFrameworks>net472;net8.0;netcoreapp3.1</TargetFrameworks></PropertyGroup>
+            </Project>
+            """);
+        dir.Write("App.Tests/obj/project.assets.json", TwoFrameworkAssets);
+        var unrestored = dir.Write("Old.Tests/Old.Tests.csproj", """
+            <Project>
+              <PropertyGroup><TargetFramework>netcoreapp3.1</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+        var output = new StringWriter();
+
+        await DoctorCommand.RunAsync(dir.Path, null, [suite, unrestored], null, run: false, noRestore: true,
+            plain: true, output, TimeProvider.System);
+
+        await Assert.That(output.ToString()).Contains("(as netcoreapp3.1, of net472;net8.0;netcoreapp3.1)");
+        await Assert.That(output.ToString()).Contains("packages not read");
+    }
+
+    sealed class TempRepo : IDisposable
+    {
+        public string Path
+        {
+            get;
+        } = Directory.CreateTempSubdirectory("mutato-doctor-").FullName;
+
+        public string Write(string relative, string text)
+        {
+            var file = System.IO.Path.Combine(Path, relative);
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, text);
+            return file;
+        }
+
+        public void Dispose() => Directory.Delete(Path, recursive: true);
     }
 }

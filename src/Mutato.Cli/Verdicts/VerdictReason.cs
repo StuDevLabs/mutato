@@ -10,6 +10,14 @@ namespace Mutato.Cli.Verdicts;
 /// </summary>
 internal static class VerdictReason
 {
+    /// <summary>The path of a mutant decided on the tests left once an unstable one was taken out.</summary>
+    public const string WithoutUnstableTest =
+        "fresh worker, re-decided without a test that also fails with no mutant active";
+
+    /// <summary>The path of a mutant that survived once the unstable test that had killed it ran again.</summary>
+    public const string UnstableTestPassed =
+        "fresh worker, re-decided after the test that killed it also failed with no mutant active";
+
     /// <summary>Which path decided a warm verdict, the start of its reason: a re-read or re-decided mutant says how,
     /// or one re-scored after a withdrawn timeout would read as a plain run.</summary>
     /// <param name="cleanReplayed">Its kill's test failed again with no mutant active, and it was re-decided fresh.</param>
@@ -34,6 +42,10 @@ internal static class VerdictReason
         if (sharedRedecided || kind == SweepKind.SharedFailureRecheck)
         {
             return "fresh worker, re-decided after failing word for word as another mutant's kill did";
+        }
+        if (kind == SweepKind.UnstableTestRecheck)
+        {
+            return WithoutUnstableTest;
         }
         if (carriedFrom > 0)
         {

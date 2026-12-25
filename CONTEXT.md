@@ -184,6 +184,18 @@ test that fails when run twice alone in a fresh worker with no mutant active. `M
 warm kill recorded then names no test, so no later run reuses it or skips its replay.
 _Avoid_: kill recheck (the off-flow, warm-first and survivor rechecks re-run the mutant, not the test)
 
+**Unstable test**:
+A test that both passed and failed with no mutant active in processes no mutant had run in (#1118): in the second
+unmutated pass, in the two runs alone that vet a failed **clean replay**, or as part of the whole suite. Usually it
+calls something outside the process that a mutation run wears out, such as a public service that limits its callers. Its
+kills say nothing about the mutants, and its clean replays pass and fail by luck. After the sweep, each kill that quotes
+a failure such a test, or another test of its class, gave with no mutant active is decided again on the mutant's other
+tests. If none of them kills it, the tests left out run in fresh workers with the mutant and without it, in turn, up to
+three times: passing with it means it survived, failing only with it every time confirms the kill, and anything else
+leaves an **unconfirmed kill**. A failed clean replay alone doesn't make a test unstable, since a mutant may have
+poisoned the worker.
+_Avoid_: flaky test (nothing says it fails at random: a live service can refuse every call after the first hundred)
+
 **Unreached survivor**:
 A warm survivor whose own mutation point didn't run while it was active (#569), in any of its passing covering tests or
 in some of them. Those tests reached the point in the coverage pass, but the worker held what that code builds (a
@@ -369,7 +381,8 @@ verdict. It goes most doubtful first and stops after 5 in a row are killed again
 failed a test, crashed), except for kills beside a spin, which it always reads and which
 don't count. `trust` counts the held and the flipped. A held kill it stops before reading is
 an **unconfirmed kill**: some are a busy machine's doing and nothing cheap says which, so it is
-out of the score, `Ignored` in the JSON report, and not kept in the run history (#1024).
+out of the score, `Ignored` in the JSON report, and not kept in the run history (#1024). A kill
+only an **unstable test** made is one too.
 _Avoid_: retry, second chance (requeue-once is the in-sweep retry)
 
 **Spin**:

@@ -100,6 +100,7 @@ internal static class InitCommand
 
         var how = ProjectPicker.How.Settled;
         string? why = null;
+        var targetsNamed = projects is not null;
         if (projects is null || testsProjects is null)
         {
             if (ProjectPicker.ResolveSets(
@@ -125,6 +126,10 @@ internal static class InitCommand
         if (projects.FirstOrDefault(p => !File.Exists(p)) is { } missingProject)
         {
             Console.Error.WriteLine($"project not found: {missingProject}");
+            foreach (var line in ProjectDiscovery.WhyMissing(missingProject, targetsNamed ? null : testsProjects, Rel))
+            {
+                Console.Error.WriteLine("  " + line);
+            }
             return 1;
         }
         if (testsProjects.FirstOrDefault(p => !File.Exists(p)) is { } missingTests)
