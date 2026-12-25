@@ -55,6 +55,10 @@ dotnet tool update -g mutato
 - **Array tables written `T[] x = { … }` count as data tables**, as `new T[] { … }` already did, so
   they get one mutant instead of a few for every entry. Bogus went from 949 survivors to 514.
   (#1123, #1109)
+- **Tables filled by repeated calls take one row in the report.** More than eight calls in a row to the
+  same method with fixed values only, such as a constructor full of `Map("URL", typeof(Uri))`, show
+  their survivors as one row you can expand. Every mutant still runs and counts in the score. C# only.
+  (#1125, #1115)
 - **Fewer mutants lost to compile errors.** When a source generator copies a mutated method, only the
   copy's source file goes back to unmutated code, not every file of that partial type. (#1123, #1108)
 - **Projects that use InlineIL.Fody build.** Members that call its API are left unmutated. When
