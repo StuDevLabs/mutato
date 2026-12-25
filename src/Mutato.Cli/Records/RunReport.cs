@@ -47,6 +47,7 @@ internal static class RunReport
             ?? scans.FirstOrDefault(f => f.Remembered is not null)
             ?? scans[0];
         ui.Verdicts(outcome);
+        var grouped = MutantIdioms.Groups(outcome.Survivors, ctx.TargetOf);
         var summary = new RunSummary(
             Scored: outcome.Scored, Killed: outcome.Killed, TimeoutCoop: sweep.Runs.TimeoutKilled, TimeoutHard: sweep.Runs.CrashKilled,
             Survived: outcome.Survived, NoCoverage: outcome.NoCoverage,
@@ -75,7 +76,8 @@ internal static class RunReport
                 : null,
             Aborted: ctx.Aborted,
             Untested: outcome.UntestedByFile(),
-            FluentGrouped: MutantIdioms.FluentGroups(outcome.Survivors).Sum(g => g.Count()),
+            FluentGrouped: grouped.Where(g => MutantIdioms.RepeatedCallee(g.Key.Idiom) is null).Sum(g => g.Count()),
+            TableGrouped: grouped.Where(g => MutantIdioms.RepeatedCallee(g.Key.Idiom) is not null).Sum(g => g.Count()),
             RecheckSkippedS: ctx.RecheckSkippedS,
             Unverified: outcome.Unverified,
             Unconfirmed: outcome.Unconfirmed,

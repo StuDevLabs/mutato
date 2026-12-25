@@ -464,7 +464,7 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     {
         if (category != "Return" || replacement != "null" || loc is not ExpressionSyntax e)
         {
-            return null;
+            return RepeatedCallIdiom(loc);
         }
 
         var bare = Unparenthesize(e);
