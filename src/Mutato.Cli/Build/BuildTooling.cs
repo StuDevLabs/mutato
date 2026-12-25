@@ -1323,6 +1323,10 @@ internal sealed class BuildTooling
         {
             said.AddRange(["", toolErrors]);
         }
+        if (RejectedMutantsHint(errors) is { } rejected)
+        {
+            said.AddRange(["", rejected]);
+        }
         // The hint reads MSBuild's error diagnostics only: raw output can name a bin/<config>/
         // path in an informational line, and a build that failed without an error diagnostic
         // didn't fail on a missing file.
@@ -1339,6 +1343,42 @@ internal sealed class BuildTooling
 
         return ExitException.Refused(said);
     }
+
+    /// <summary>What to do about a build step after the compiler that rejected a mutated file: compile-error recovery
+    /// sees only csc's errors, so a weaver that can't read a mutant's IL fails the whole build. Names each such file as
+    /// <c>--exclude-files</c> takes it; null when <paramref name="errors"/> name no file under csc-mutato's
+    /// <c>obj/…/mutants/</c>.</summary>
+    internal static string? RejectedMutantsHint(string errors)
+    {
+        var files = errors.Split('\n')
+            .Where(l => !CompilerError.IsMatch(l))
+            .SelectMany(l => MutatedSource.Matches(l))
+            .Select(m => m.Groups["file"].Value.Replace('\\', '/'))
+            .Where(f => f != "__MutantContext.g.cs")
+            // A source from outside the project folder sits under a hash of its own folder, which no glob matches.
+            .Select(f => f.StartsWith("_external/", StringComparison.Ordinal) ? Path.GetFileName(f) : f)
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (files.Count == 0)
+        {
+            return null;
+        }
+
+        var them = files.Count == 1 ? "it" : "them";
+        return string.Join(Environment.NewLine,
+        [
+            $"  hint: a build step after the compiler failed on {(files.Count == 1 ? "a file" : "files")} mutato mutated:",
+            .. files.Select(f => "    " + f),
+            $"  If it builds without mutato, the step (an IL weaver, say) can't read the mutants. Leave {them} unmutated:",
+            $"    --exclude-files \"{string.Join(',', files)}\"",
+        ]);
+    }
+
+    static readonly Regex CompilerError = new(@"\berror CS\d+\b");
+    // …/obj/mutato/Debug/net10.0/mutants/Retry/RetryHelper.cs: the path under mutants/ is the source's own, relative to
+    // its project.
+    static readonly Regex MutatedSource =
+        new(@"[\\/]obj[\\/](?:[^\\/:""<>|]+[\\/])*?mutants[\\/](?<file>[^:""<>|(]+?\.cs)\b", RegexOptions.IgnoreCase);
 
     /// <summary>The lines a command MSBuild ran printed as its own errors, when the build failed on that command:
     /// MSB3073 (an <c>Exec</c>), MSB3075 or MSB6006 (a tool task) say only that it exited with a code, and its reason is

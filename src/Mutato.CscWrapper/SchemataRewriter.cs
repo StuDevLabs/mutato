@@ -70,7 +70,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     //
     // So is a call the user listed in `ignore-methods` (IgnoredMethods.cs), and a statement
     // that only makes one: the project has declared it out of scope, as the registry's
-    // invariants are by default. So is code that only feeds a diagnostic (DiagnosticOnly.cs).
+    // invariants are by default. So is code that only feeds a diagnostic (DiagnosticOnly.cs),
+    // and a member whose compiled IL InlineIL.Fody rewrites (InlineIl.cs).
     // Each is recorded in Excluded, so a run left with few mutants or none can say why.
     public override SyntaxNode? Visit(SyntaxNode? node)
     {
@@ -82,6 +83,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
         if (ExcludedFromCoverage(node) is { } excluded)
         {
             ExcludeDeclaration(node, excluded);
+            return node;
+        }
+
+        if (UsesInlineIl(node))
+        {
+            ExcludeInlineIl(node);
             return node;
         }
 
@@ -106,7 +113,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     }
 
     /// <summary>What this file's rewrite left out on purpose: declarations marked
-    /// <c>[ExcludeFromCodeCoverage]</c>, calls <c>ignore-methods</c> matched, and invariant calls, each once.</summary>
+    /// <c>[ExcludeFromCodeCoverage]</c>, members that call InlineIL, calls <c>ignore-methods</c> matched, and invariant
+    /// calls, each once.</summary>
     public List<ExcludedSite> Excluded
     {
         get;

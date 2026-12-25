@@ -370,6 +370,173 @@ public class OperandScreenTests
         let chained = trim >> lower >> trim
         """;
 
+    private const string NamesModule = """
+        module Probe.Names
+
+        module Prefix =
+            let [<Literal>] Dash = "--"
+            let width = 3
+
+        let suffix = ".config"
+        """;
+
+    private const string TextSites = """
+        module Probe.Text
+
+        open System
+        open Probe.Names
+
+        type Label = { L: string }
+          with static member (+) (prefix: string, l: Label) : Label = { L = prefix + l.L }
+
+        let help = "help"
+        let [<Literal>] Mark = "!"
+        let render (n: int) = n.ToString()
+
+        let moduleValue pick = pick 1 + help
+        let literalValue pick = pick 1 + Mark
+        let otherFile pick = pick 1 + Prefix.Dash
+        let opened pick = pick 1 + suffix
+        let fromMatch (o: string option) name =
+            let prefix =
+                match o with
+                | None -> Prefix.Dash
+                | Some p -> p.Trim()
+            prefix + (render name)
+        let fromIf (c: bool) name =
+            let prefix = if c then "a" else render 1
+            prefix + render name
+        let throughNames name =
+            let first = "a"
+            let second = first
+            let third = second + render 1
+            third + render name
+        let chained (a: int) (b: int) = render a + "x" + render b
+        let called (n: int) other = other () + n.ToString()
+        let newLine other = other () + Environment.NewLine
+        let labelled (l: Label) =
+            let prefix = "p"
+            prefix + l
+
+        let number (n: int) =
+            let step = 2
+            n + step
+        let otherNumber (n: int) = n + Prefix.width
+        let mixed (n: int) = n * 2 + n % 3
+        let hidden (help: int) = help + 1
+        let rebound (n: int) =
+            let help = n
+            help + 1
+        let unwrapped (work: Async<int>) =
+            async {
+                let! help = work
+                return help + 1
+            }
+        """;
+
+    private const string OwnModules = """
+        module Probe.Own
+
+        module Environment =
+            let NewLine = 3
+
+        module String =
+            let Join (a: int, b: int) = a * b
+        """;
+
+    private const string OwnModuleSites = """
+        module Probe.OwnSites
+
+        open System
+        open Probe.Own
+
+        let ownValue (n: int) = n + Environment.NewLine
+        let ownFunction (n: int) = n + String.Join(n, 2)
+        let bclValue other = other () + System.Environment.NewLine
+        let bclFunction other = other () + String.Concat("a", "b")
+        """;
+
+    /// <summary>A project's own <c>Environment</c> or <c>String</c> module decides what the names it declares are.
+    /// </summary>
+    [Test]
+    public async Task A_module_named_as_a_bcl_type_hides_the_members_it_declares()
+    {
+        var r = Snippets.Rewrite(OwnModuleSites, extraSources: ("Own.fs", OwnModules));
+
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        foreach (var (method, minuses) in new[]
+        {
+            ("ownValue", 1),
+            ("ownFunction", 1),
+            ("bclValue", 0),
+            ("bclFunction", 0),
+        })
+        {
+            await Assert.That(r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic"))
+                .IsEqualTo(minuses).Because($"{method}\n{r.Dump()}");
+        }
+    }
+
+    /// <summary>Text an annotation doesn't name: a value of the file or of another file's module, a local bound to
+    /// one, a sum of strings, a call that gives a string. Its <c>+</c> has no <c>-</c>, and swaps its operands
+    /// instead; a number under the same name keeps its <c>-</c>.</summary>
+    [Test]
+    public async Task A_plus_on_strings_is_known_by_what_its_operands_are_bound_to()
+    {
+        var r = Snippets.Rewrite(TextSites, extraSources: ("Names.fs", NamesModule));
+
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+
+        int Count(string method, string category) =>
+            r.Catalog.Count(m => m.MethodName == method && m.Category == category);
+
+        foreach (var method in new[]
+        {
+            "moduleValue",
+            "literalValue",
+            "otherFile",
+            "fromMatch",
+            "fromIf",
+            "called",
+            "newLine",
+        })
+        {
+            await Assert.That(Count(method, "Arithmetic")).IsEqualTo(0).Because($"{method}\n{r.Dump()}");
+            await Assert.That(Count(method, "StringConcat")).IsEqualTo(1).Because($"{method}\n{r.Dump()}");
+        }
+        // A local's own sum is the local's, not the function's.
+        foreach (var (method, sums) in new[] { ("third", 1), ("throughNames", 1), ("chained", 2) })
+        {
+            await Assert.That(Count(method, "Arithmetic")).IsEqualTo(0).Because($"{method}\n{r.Dump()}");
+            await Assert.That(Count(method, "StringConcat")).IsEqualTo(sums).Because($"{method}\n{r.Dump()}");
+        }
+        // Bound in no way this file shows, or to a type that takes a string on one side only: no swap either way.
+        foreach (var method in new[] { "opened", "labelled" })
+        {
+            await Assert.That(Count(method, "Arithmetic") + Count(method, "StringConcat")).IsEqualTo(0)
+                .Because($"{method}\n{r.Dump()}");
+        }
+        await Assert.That(Count("mixed", "Arithmetic")).IsEqualTo(3).Because(r.Dump());
+        foreach (var method in new[] { "number", "otherNumber", "hidden", "rebound", "unwrapped" })
+        {
+            await Assert.That(Count(method, "Arithmetic")).IsEqualTo(1).Because($"{method}\n{r.Dump()}");
+        }
+    }
+
+    /// <summary>Each value names the one before it twice, so reading them afresh at every use doubles the work per
+    /// line.</summary>
+    [Test]
+    [Timeout(60_000)]
+    public async Task A_long_chain_of_sums_is_read_once_per_value(CancellationToken cancel)
+    {
+        var lines = string.Join("\n", Enumerable.Range(1, 60).Select(i => $"    let x{i} = x{i - 1} + x{i - 1}"));
+
+        var r = await Task.Run(() => Snippets.Collect($"module Probe.Chain\n\nlet run (x0: int) =\n{lines}\n    x60\n"),
+            cancel).WaitAsync(cancel);
+
+        await Assert.That(r.Catalog.Count(m => m.Category == "Arithmetic")).IsEqualTo(60).Because(r.Dump());
+    }
+
     [Test]
     [Arguments(false)]
     [Arguments(true)]

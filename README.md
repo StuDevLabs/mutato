@@ -246,6 +246,8 @@ Key options at a glance:
     generated goes in `exclude-files` (`--exclude-files`), globs like `files` that are never mutated,
     whatever `files` and `--include-generated` say.
   - Any type, member, or local function marked `[ExcludeFromCodeCoverage]` is never mutated.
+  - A member that calls InlineIL.Fody (`IL.Emit…`, `IL.Return<T>()`) is never mutated (C# only): the
+    weaver reads its compiled IL for exact patterns, and a mutant there fails the build.
   - `ignore-methods` (C# only, config only) skips calls matching Stryker.NET-style globs (`*`
     matches within a dotted segment, patterns match the end of the name, constructors are
     `Type.ctor`). Matching applies to both the call as written and its resolved

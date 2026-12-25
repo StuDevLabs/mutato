@@ -1128,6 +1128,69 @@ internal static class ProjectDiscovery
     internal static IEnumerable<string> ProjectRefs(string csproj, bool all = false) =>
         ProjectReferenceItems(csproj).Where(r => all || TakesOutput(r.Item)).Select(r => r.Path);
 
+    /// <summary>What to say beside "not found" of a project file that isn't there: the <c>ProjectReference</c> it was
+    /// read from, when it came from one rather than from the user, and a file whose path differs only in case. Nothing
+    /// is opened under the other name: MSBuild wouldn't find the project there either.</summary>
+    /// <param name="missing">The project that isn't there.</param>
+    /// <param name="readFrom">The test projects whose references named it; null when a flag or the config did.</param>
+    /// <param name="shown">How the caller prints a path.</param>
+    internal static IReadOnlyList<string> WhyMissing(string missing, IEnumerable<string>? readFrom,
+        Func<string, string> shown)
+    {
+        var referrer = readFrom is null
+            ? null
+            : ReferenceClosure(readFrom.Where(File.Exists)).Order(StringComparer.Ordinal).FirstOrDefault(p =>
+                ProjectRefs(p, all: true).Select(PathCanon.Full).Contains(PathCanon.Full(missing), PathCanon.Comparer));
+        var actual = SpelledOnDisk(missing);
+        var lines = new List<string>();
+        if (referrer is not null)
+        {
+            lines.Add($"the path comes from a ProjectReference in {shown(referrer)}");
+        }
+        if (actual is not null)
+        {
+            lines.Add($"{shown(actual)} exists and differs only in case, which matters on this file system: correct the "
+                + (referrer is null ? "path" : "ProjectReference"));
+        }
+        else if (referrer is not null)
+        {
+            lines.Add("correct the ProjectReference, or name the project to mutate with --project");
+        }
+        return lines;
+    }
+
+    /// <summary>The one existing file whose path is <paramref name="path"/> but for its case; null when there is none, or
+    /// several.</summary>
+    static string? SpelledOnDisk(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full)!;
+        List<string> found = [root];
+        foreach (var part in full[root.Length..].Split(
+            Path.DirectorySeparatorChar,
+            StringSplitOptions.RemoveEmptyEntries))
+        {
+            found = [.. found.SelectMany(folder => Named(folder, part))];
+        }
+        return found.Where(File.Exists).ToList() is [var only] ? only : null;
+
+        static IEnumerable<string> Named(string folder, string name)
+        {
+            try
+            {
+                return Directory.Exists(folder)
+                    ? [.. Directory.EnumerateFileSystemEntries(folder)
+                            .Where(e => Path.GetFileName(e).Equals(name, StringComparison.OrdinalIgnoreCase))]
+                    : [];
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                // A folder above the checkout that can be entered but not listed.
+                return [Path.Combine(folder, name)];
+            }
+        }
+    }
+
     static bool TakesOutput(XElement reference) =>
         ((string?)reference.Attribute("ReferenceOutputAssembly")
             ?? (string?)reference.Elements().FirstOrDefault(c => c.Name.LocalName == "ReferenceOutputAssembly"))?.Trim()

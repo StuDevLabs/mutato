@@ -52,6 +52,54 @@ sealed partial class SchemataRewriter
         return base.VisitArrayCreationExpression(node);
     }
 
+    // `string[] x = { … }`: the same table with the `new string[]` left out. The bare initializer is no expression of
+    // its own, so a ternary can't hold it: both arms spell the array out.
+    public override SyntaxNode? VisitInitializerExpression(InitializerExpressionSyntax node)
+    {
+        if (node.Parent is EqualsValueClauseSyntax && IsDataTable(node, node.Expressions, out int n)
+            && ElidedArrayType(node) is { } type)
+        {
+            ExpressionSyntax Spelled(InitializerExpressionSyntax init) =>
+                ArrayCreationExpression(
+                        Token(SyntaxKind.NewKeyword).WithTrailingTrivia(Space),
+                        type.WithTrailingTrivia(Space),
+                        init.WithoutLeadingTrivia())
+                    .WithLeadingTrivia(node.GetLeadingTrivia());
+
+            return EmitDataTable(node, n,
+                () => Spelled(node.WithExpressions(SingletonSeparatedList(node.Expressions[0]))),
+                () => Spelled((InitializerExpressionSyntax)base.VisitInitializerExpression(node)!),
+                Spelled(node));
+        }
+        return base.VisitInitializerExpression(node);
+    }
+
+    // The type a bare array initializer takes from its field or property, as `new` spells it: `string[]? x` is a
+    // `new string[]`. A name for an array type (`using Words = string[];`) can't be created by that name, and a type
+    // split across #if can't be repeated in a second arm, so those are spelled from the symbol.
+    private ArrayTypeSyntax? ElidedArrayType(InitializerExpressionSyntax node)
+    {
+        var declared = node.Parent!.Parent switch
+        {
+            VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax d } => d.Type,
+            PropertyDeclarationSyntax p => p.Type,
+            _ => null,
+        };
+        if (declared is NullableTypeSyntax nullable)
+        {
+            declared = nullable.ElementType;
+        }
+
+        return declared switch
+        {
+            null => null,
+            ArrayTypeSyntax { ContainsDirectives: false } array => array.WithoutTrivia(),
+            _ => _model.GetTypeInfo(declared).Type is IArrayTypeSymbol symbol
+                ? ParseTypeName(symbol.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat)) as ArrayTypeSyntax
+                : null,
+        };
+    }
+
     public override SyntaxNode? VisitObjectCreationExpression(ObjectCreationExpressionSyntax node)
     {
         // The collection-initializer form (new HashSet<string> { … }) and the dictionary/indexer
@@ -120,17 +168,18 @@ sealed partial class SchemataRewriter
     // One collapse HOM (scored, cold). Default: the "off" arm is the untouched table, so
     // its element literals are never visited → no per-element mutants. --data-detail: visit
     // the elements (each becomes a Data-tagged mutant via _inDataTable) AND keep the HOM.
+    // `untouched` is the table as the "off" arm spells it, when that isn't the node itself.
     private SyntaxNode EmitDataTable(ExpressionSyntax node, int count,
-        Func<ExpressionSyntax> reduce, Func<ExpressionSyntax> baseVisit)
+        Func<ExpressionSyntax> reduce, Func<ExpressionSyntax> baseVisit, ExpressionSyntax? untouched = null)
     {
         var sym = $"data table ({count} entries) -> (1 entry)";
-        return EmitCollapsed(node, baseVisit, new() { (reduce(), sym, sym) });
+        return EmitCollapsed(node, baseVisit, new() { (reduce(), sym, sym) }, untouched);
     }
 
     // The collapse mutants of a table (a collection here, a range chain in RangeTables.cs), around
     // either the untouched table or, under --data-detail, its Data-tagged per-element mutants.
     private SyntaxNode EmitCollapsed(ExpressionSyntax node, Func<ExpressionSyntax> baseVisit,
-        List<(ExpressionSyntax mut, string sym, string repl)> collapse)
+        List<(ExpressionSyntax mut, string sym, string repl)> collapse, ExpressionSyntax? untouched = null)
     {
         ExpressionSyntax original;
         if (_dataDetail)
@@ -150,7 +199,7 @@ sealed partial class SchemataRewriter
         }
         else
         {
-            original = node;
+            original = untouched ?? node;
         }
 
         return Schemata(node, original, "DataTable", collapse);

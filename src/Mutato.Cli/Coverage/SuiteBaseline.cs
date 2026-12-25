@@ -319,10 +319,11 @@ internal static partial class SuiteBaseline
             if (cov is not { } c)
             {
                 await ui.StopAsync();
-                SetupLog.Refuse((firstPass.Hung
-                        ? $"coverage pass hung and its worker was killed: {SuiteSilence.Describe(firstPassSilence, firstPass.Running)}. Worker stderr:"
-                        : "coverage pass crashed — the warm host died running the suite. Worker stderr:")
-                    + Environment.NewLine + (await covWorker.StderrTailAsync() ?? "  (no stderr captured)"));
+                var stderr = await covWorker.StderrTailAsync();
+                SetupLog.Refuse(firstPass.Hung
+                    ? $"coverage pass hung and its worker was killed: {SuiteSilence.Describe(firstPassSilence, firstPass.Running)}. Worker stderr:"
+                        + Environment.NewLine + (stderr ?? "  (no stderr captured)")
+                    : BaselineFailures.CrashMessage(stderr, testDir, Environment.CurrentDirectory, suite.Project));
                 return null;
             }
             return new BaselineOutcome(c.Passed, c.Failed, covFile, recheckResult, recheckFile,
