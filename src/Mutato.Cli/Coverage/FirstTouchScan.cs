@@ -244,7 +244,8 @@ internal sealed class FirstTouchScan
         }
     }
 
-    private static IEnumerable<string> ReadFailures(string? recheckFile)
+    /// <summary>The second pass's failures, each naming its test; none when it passed or didn't run.</summary>
+    internal static IEnumerable<string> ReadFailures(string? recheckFile)
     {
         if (recheckFile is null || !File.Exists(recheckFile + ".fail"))
         {

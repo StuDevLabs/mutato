@@ -588,7 +588,7 @@ internal static class DetachedRun
               + (c.Timeouts > 0 ? $", {c.Timeouts} timed out" : "") + ")"
               + (last.Diff is { } d ? $"; {char.ToLowerInvariant(d.Label[0])}{d.Label[1..]}" : "")
               + (c.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(c.Unverified)}" : "")
-              + (c.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedNote(c.Unconfirmed)}" : "")
+              + (c.Unconfirmed > 0 ? $"; {RunOutcome.UnconfirmedCount(c.Unconfirmed)}" : "")
               + (c.Ignored > 0 ? $"; {c.Ignored} ignored by disable comments" : "")
             : null;
         return exitCode switch

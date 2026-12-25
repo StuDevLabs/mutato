@@ -407,7 +407,7 @@ internal sealed record RunResults
                 ? "never scored: the run was cancelled before it got here"
                 : "never scored: mutato reached no verdict"
             : v.Unconfirmed
-                ? RunOutcome.UnconfirmedReason
+                ? RunOutcome.WhyUnconfirmed(v)
                 : v.Status == MutantStatus.Timeout || v.Inferred
                     ? $"timed out rather than failed a test ({v.InferredReason ?? "past its budget"}); a busy machine can cause that"
                     : v.DeadlineEnded

@@ -14,8 +14,10 @@ namespace Mutato.Cli.Verdicts;
 /// what an unrecorded mutant is.</summary>
 internal readonly record struct Verdict(MutantStatus Status, long Millis, string? InferredReason,
     string? KilledBy = null, string? Reason = null, int Overrun = 0, bool DeadlineEnded = false,
-    bool Unconfirmed = false)
+    bool Unconfirmed = false, bool Unstable = false)
 {
+    // Unstable: an Unconfirmed kill by a test that also fails that way with no mutant active, which no other test made.
+
     // Unconfirmed: a kill held for a reading alone (AloneRescore) that the alone pass stopped before reading. A busy
     // machine or a neighbour's mutant could have made it, so it counts in no score and the run history doesn't keep it.
 
@@ -193,6 +195,12 @@ internal sealed record RunOutcome(
         "killed beside other lanes, where a busy machine or a neighbour's mutant can end a run, and not read again: the "
         + "alone pass stopped first, after confirming other kills in a row";
 
+    private const string UnstableReason =
+        "killed only by a failure its test, or another of the same class, also gave with no mutant active";
+
+    /// <summary>Why <paramref name="v"/>, an unconfirmed kill, isn't confirmed.</summary>
+    public static string WhyUnconfirmed(Verdict v) => v.Unstable ? UnstableReason : UnconfirmedReason;
+
     /// <summary>The files holding the most NoCoverage mutants, most first: where a test would reach the most
     /// untested mutants. Keyed by source path, or by declaring type for a mutant without one.</summary>
     public IReadOnlyList<(string File, int Count)> UntestedByFile() =>
@@ -225,6 +233,9 @@ internal sealed record RunOutcome(
     /// <summary>The kills counted in <see cref="Unconfirmed"/>.</summary>
     public IEnumerable<Mutant> UnconfirmedKills => Catalog.Where(IsUnconfirmed);
 
+    /// <summary>How many of <see cref="Unconfirmed"/> rest on a test that also fails with no mutant active.</summary>
+    public int UnconfirmedByUnstable => UnconfirmedKills.Count(m => Of(m).Unstable);
+
     /// <summary>What stands in for the score when unverified survivors and unconfirmed kills are all that is left to
     /// score: a 0% there would read as measured.</summary>
     public static string NoVerifiedScore(int unverified, int unconfirmed) => (unverified, unconfirmed) switch
@@ -240,7 +251,16 @@ internal sealed record RunOutcome(
         $"{n:N0} survivor{(n == 1 ? "" : "s")} not verified: first touch, over the reroute budget";
 
     /// <summary>The one line that names <see cref="Unconfirmed"/> wherever the kills are counted.</summary>
-    public static string UnconfirmedNote(int n) =>
-        $"{n:N0} kill{(n == 1 ? "" : "s")} left unconfirmed by the alone pass (stopped after "
-        + $"{AloneRescore.StreakToStop} confirmed)";
+    /// <param name="unstable">How many of them rest on a test that also fails with no mutant active.</param>
+    public static string UnconfirmedNote(int n, int unstable = 0)
+    {
+        var alone = $"by the alone pass (stopped after {AloneRescore.StreakToStop} confirmed)";
+        var test = "because only a test that also fails with no mutant active made them";
+        return UnconfirmedCount(n) + " " + (unstable == 0 ? alone
+            : unstable >= n ? test
+                : $"({n - unstable:N0} {alone}, {unstable:N0} {test})");
+    }
+
+    /// <summary>The same count for a reader of the results, whose rows each say why.</summary>
+    public static string UnconfirmedCount(int n) => $"{n:N0} kill{(n == 1 ? "" : "s")} left unconfirmed";
 }

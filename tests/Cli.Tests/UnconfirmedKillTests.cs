@@ -138,6 +138,24 @@ public class UnconfirmedKillTests : IDisposable
     }
 
     [Test]
+    public async Task The_note_counts_an_unstable_test_only_for_the_kills_it_counts()
+    {
+        // A data mutant is in no count, so its unstable test mustn't take the blame for the other kill.
+        var catalog = new List<Mutant> { M(1), M(2, isData: true), M(3) };
+        var ledger = new VerdictLedger();
+        var kill = new Verdict(MutantStatus.Killed, 0, null, KilledBy: "T.A", Unconfirmed: true);
+        ledger.Record(1, kill);
+        ledger.Record(2, kill with { Unstable = true });
+        ledger.Record(3, MutantStatus.Survived);
+        var o = ledger.Snapshot(catalog);
+        await Assert.That((o.Unconfirmed, o.UnconfirmedByUnstable)).IsEqualTo((1, 0));
+
+        ledger.Record(3, kill with { Unstable = true });
+        o = ledger.Snapshot(catalog);
+        await Assert.That((o.Unconfirmed, o.UnconfirmedByUnstable)).IsEqualTo((2, 1));
+    }
+
+    [Test]
     public async Task The_results_file_lists_it_as_untrusted()
     {
         var (o, catalog) = StoppedRun();

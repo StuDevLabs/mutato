@@ -41,7 +41,7 @@ internal static class TrustNotes
         InstrumentationRecovery? recovery = null, WarmRecycles recycles = default,
         BindRecurrence binds = default, ReuseSummary? reuse = null, IReadOnlySet<int>? leftWarm = null,
         string? linked = null, bool leakSpreads = false, int systemicHardKills = 0, AloneRescoreTally alone = default,
-        IReadOnlyList<string>? unansweredRechecks = null)
+        IReadOnlyList<string>? unansweredRechecks = null, UnstableTally? unstable = null, int changedSnapshots = 0)
     {
         // The mutants the reports mark: the scan's left-warm set, less any a cold run went on to decide.
         var marked = (leftWarm ?? firstTouch.LeftWarm).Count;
@@ -55,6 +55,29 @@ internal static class TrustNotes
             {
                 Facts = [new("Runs stuck", $"{systemicHardKills:N0}")],
                 Fix = "`dotnet test` on the suite shows whether its fixtures (or a container they start) work.",
+            });
+        }
+        if (changedSnapshots > 0)
+        {
+            notes.Add(new($"{Count(changedSnapshots, "approved snapshot")} changed while the run was on",
+                "Unless you edited them, a mutant's output was accepted as approved, and survivors their tests cover "
+                + "may be false.", Caution: true)
+            {
+                Fix = "Restore them from version control before you commit.",
+            });
+        }
+        if (unstable is { Kills: > 0 } shaky)
+        {
+            notes.Add(new(shaky.Lead,
+                "They can fail whatever the mutant does, as a test that calls a live service can, so the mutants they "
+                + "killed that way were decided again.", Caution: true)
+            {
+                Facts =
+                [
+                    new("Tests", shaky.Named(5)),
+                    new("Mutants decided again", $"{shaky.Kills:N0}: {shaky.Outcome}"),
+                ],
+                Fix = shaky.Exclude is { } exclude ? $"`{exclude}` leaves them out." : null,
             });
         }
         if (alone.Held > 0)
