@@ -26,10 +26,18 @@ internal static class SuiteQuirks
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, QuirkNotice> results = new();
 
+    private static volatile bool otherApprovalLoaded;
+
     /// <summary>What happened, one entry per quirk that found its library — empty for a suite that
     /// uses none of them. Reported at the end of the coverage pass, by which point the whole suite
     /// has run and anything it loads has loaded.</summary>
-    internal static IReadOnlyCollection<QuirkNotice> Results => results.Values.ToList();
+    internal static IReadOnlyCollection<QuirkNotice> Results =>
+        results.Values
+            .Select(n => n.Quirk == QuirkSwitches.VerifyUniquePrefix && n.Outcome == QuirkOutcome.Applied
+                && !otherApprovalLoaded && !n.Detail.Contains("(assert-only", StringComparison.Ordinal)
+                ? n with { Detail = n.Detail + " (in-memory compare)" }
+                : n)
+            .ToList();
 
     public static void Install()
     {
@@ -64,7 +72,37 @@ internal static class SuiteQuirks
 
     private static void OnLoad(Assembly assembly)
     {
-        if (assembly.IsDynamic || assembly.GetName().Name != "Verify")
+        if (assembly.IsDynamic)
+        {
+            return;
+        }
+
+        var name = assembly.GetName().Name;
+        if (name is "Shouldly" or "ApprovalTests" or "Snapshooter")
+        {
+            otherApprovalLoaded = true;
+            return;
+        }
+
+        if (name == "DiffEngine")
+        {
+            // Prevent Verify < 33.9's AutoVerify(includeBuildServer: false) from overwriting .verified. files
+            // with mutated outputs during a mutation run.
+            try
+            {
+                assembly.GetType("DiffEngine.BuildServerDetector", throwOnError: false)?
+                    .GetProperty("Detected", BindingFlags.Public | BindingFlags.Static)?
+                    .SetValue(null, true);
+            }
+            catch
+            {
+                // Best-effort; never take the worker down over a quirk.
+            }
+
+            return;
+        }
+
+        if (name != "Verify")
         {
             return;
         }
@@ -74,7 +112,8 @@ internal static class SuiteQuirks
         var version = $"Verify {informational?.Split('+')[0] ?? assembly.GetName().Version?.ToString(3) ?? "?"}";
         try
         {
-            var disable = assembly.GetType("VerifyTests.VerifierSettings", throwOnError: false)?.GetMethod(
+            var settings = assembly.GetType("VerifyTests.VerifierSettings", throwOnError: false);
+            var disable = settings?.GetMethod(
                 "DisableRequireUniquePrefix",
                 BindingFlags.Public | BindingFlags.Static,
                 Type.EmptyTypes);
@@ -86,11 +125,25 @@ internal static class SuiteQuirks
             }
 
             disable.Invoke(null, null);
+            var assertOnlyNote = AssertOnlyNote(assembly);
+            if (assertOnlyNote.Length == 0)
+            {
+                // Older Verify writes .received. files on mismatch; skip attaching them as test attachments.
+                try
+                {
+                    settings?.GetMethod("DisableAttachments", BindingFlags.Public | BindingFlags.Static,
+                        Type.EmptyTypes)?.Invoke(null, null);
+                }
+                catch
+                {
+                    // Best-effort.
+                }
+            }
             Record(
                 new QuirkNotice(
                     QuirkSwitches.VerifyUniquePrefix,
                     QuirkOutcome.Applied,
-                    version + AssertOnlyNote(assembly)));
+                    version + assertOnlyNote));
         }
         catch (Exception ex)
         {

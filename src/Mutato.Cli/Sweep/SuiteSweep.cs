@@ -481,9 +481,14 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
 
         // 4e. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
+        var verifyInMemoryOnly = baseline.Quirks.Any(q => q.Quirk == QuirkSwitches.VerifyUniquePrefix
+            && q.Outcome == QuirkOutcome.Applied
+            && q.Detail.Contains("(in-memory compare)", StringComparison.Ordinal))
+            && !SnapshotFiles.VerifiedChanged(suite.SnapshotRoot, suite.VerifiedBefore);
         await Rechecks.SnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
             effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, plan.Time.GetElapsedTime(runBegan), warmFirstIds,
-            offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run);
+            offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run,
+            verifyInMemoryOnly);
         if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
                 suite.SnapshotRoot,
                 suite.SnapshotsBefore) is > 0 and var removed)

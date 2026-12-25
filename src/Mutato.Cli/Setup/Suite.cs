@@ -168,6 +168,10 @@ internal sealed class Suite : IDisposable
     {
         get; private set;
     } = [];
+    public Dictionary<string, (long Length, long WriteTicks)> VerifiedBefore
+    {
+        get; private set;
+    } = new(StringComparer.Ordinal);
     public WorkerPool Pool
     {
         get; private set;
@@ -257,6 +261,7 @@ internal sealed class Suite : IDisposable
     {
         SnapshotRoot = Path.GetDirectoryName(Plan.TestsProject);
         SnapshotsBefore = SnapshotFiles.Present(SnapshotRoot);
+        VerifiedBefore = SnapshotFiles.VerifiedStamps(SnapshotRoot);
     }
 
     /// <summary>A selection the bare cold exec can't spell would let the tests it leaves out decide cold verdicts:
