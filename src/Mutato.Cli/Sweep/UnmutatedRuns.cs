@@ -85,11 +85,13 @@ internal sealed partial class UnmutatedRuns
     }
 
     /// <summary>The suite passed before the sweep with this test, which has now failed in it.</summary>
-    public void FailedInSuite(string uid)
+    public void FailedInSuite(string uid, string? failure)
     {
         lock (gate)
         {
-            Of(uid).Unstable = true;
+            var t = Of(uid);
+            t.Failures.Add(Text(failure));
+            t.Unstable = true;
         }
     }
 

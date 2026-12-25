@@ -121,6 +121,9 @@ internal static class Rechecks
     // How often the unstable tests are run again with a mutant they alone killed, and without it.
     private const int UnstablePairs = 3;
 
+    // How many unstable tests nothing had pointed at yet may fail the whole suite before the one being asked about does.
+    private const int OtherUnstableTests = 5;
+
     // How often a mutant is decided again after one more test of the class turned out to be in doubt.
     private const int UnstableRounds = 3;
 
@@ -390,18 +393,18 @@ internal static class Rechecks
             await sweep.PassesUnmutatedAsync([uid]);
         }
 
-        // The whole suite passed before the sweep, so one that fails in it now is unstable, and leaves it, until it
-        // passes or fails on something else.
-        while (failed.Any(u => !sweep.Unmutated.IsUnstable(u)) && !stop())
+        // The whole suite passed before the sweep, so one that fails in it now is unstable, and leaves it. The run names
+        // the first failure only, which may be another unstable test's, so it goes on until none of `failed` is left to
+        // tell, the suite passes, or it has gone on for longer than a few such tests explain.
+        for (var left = failed.Count + OtherUnstableTests; left > 0 && failed.Any(
+            u => !sweep.Unmutated.IsUnstable(u)) && !stop(); left--)
         {
             var (_, by) = await sweep.PassesUnmutatedAsync(
                 [.. coverage.CaseMs.Keys.Where(u => !sweep.Unmutated.IsUnstable(u))]);
-            if (by is null || !failed.Contains(by) || sweep.Unmutated.IsUnstable(by))
+            if (by is null)
             {
                 return;
             }
-
-            sweep.Unmutated.FailedInSuite(by);
         }
     }
 

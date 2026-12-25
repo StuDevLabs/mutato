@@ -848,7 +848,7 @@ internal sealed partial class WarmSweep
     /// type in its failure text.</summary>
 
     /// <summary>Whether <paramref name="uids"/>, run in order in a worker of their own with no mutant active, all
-    /// passed, and the test that failed when one did. Neither when the run gave no such answer.</summary>
+    /// passed, and the first test that failed when one did. Neither when the run gave no such answer.</summary>
     public async Task<(bool Passed, string? FailedBy)> PassesUnmutatedAsync(string[] uids)
     {
         var (_, result) = await RunFreshAsync(0, uids, SweepTags.UnstableTestControl, TracePhase);
@@ -860,6 +860,10 @@ internal sealed partial class WarmSweep
         if (uids is [var only])
         {
             Unmutated.Record(only, r.Failed == 0, r.Detail);
+        }
+        else if (r.KilledBy is { } by)
+        {
+            Unmutated.FailedInSuite(by, r.Detail);
         }
 
         return (r.Failed == 0, r.KilledBy);

@@ -22,8 +22,9 @@ public class UnmutatedRunsTests
         await Assert.That(runs.Unstable()).IsEquivalentTo(["live"]);
 
         // The whole suite passed with it before the sweep, and now doesn't.
-        runs.FailedInSuite("needs a sibling");
+        runs.FailedInSuite("needs a sibling", "needs a sibling — 429");
         await Assert.That(runs.IsUnstable("needs a sibling")).IsTrue();
+        await Assert.That(runs.FailedTheSameWay("needs a sibling", "warm lane: needs a sibling — 429")).IsTrue();
         await Assert.That(runs.IsUnstable("never run")).IsFalse();
     }
 
