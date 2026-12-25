@@ -46,7 +46,7 @@ public class RepeatedCallIdiomTests
     [Arguments("""Of<Uri>("URL");""", "Of")]
     [Arguments("""Map("URL", _fixed, false);""", "Map")]
     [Arguments("""_names.TryAdd("URL", 1 << 2);""", "_names.TryAdd")]
-    [Arguments("""this._names.TryAdd("URL", 1 << 2);""", "_names.TryAdd")]
+    [Arguments("""this._names.TryAdd("URL", 1 << 2);""", "this._names.TryAdd")]
     public async Task Rows_of_fixed_values_are_one_table(string row, string callee)
     {
         var r = Snippets.Rewrite(Table(row, 9));
@@ -75,6 +75,9 @@ public class RepeatedCallIdiomTests
         // Two receivers in turn.
         await Assert.That(Idioms(Snippets.Rewrite(Table(
             """Names<int>.Shared.TryAdd("URL", 1); Names<long>.Shared.TryAdd("URL", 1);""", 12))))
+            .IsEquivalentTo(new string?[] { null });
+        await Assert.That(Idioms(Snippets.Rewrite(Table(
+            """_names.TryAdd("URL", 1); this._names.TryAdd("URL", 1);""", 12))))
             .IsEquivalentTo(new string?[] { null });
         // Another statement in the middle leaves two short runs.
         await Assert.That(Idioms(Snippets.Rewrite(Table(row, 12, "_n++;\n")))).IsEquivalentTo(new string?[] { null });

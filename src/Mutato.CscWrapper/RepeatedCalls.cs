@@ -69,18 +69,22 @@ sealed partial class SchemataRewriter
     {
         // Map<Uri>("URL") and Map<Location>("GEO") are rows of one table.
         SimpleNameSyntax n => n.Identifier.Text,
-        // `this.Names.Add` and `Names.Add` are one method on one receiver.
         MemberAccessExpressionSyntax { Expression: ThisExpressionSyntax } ma => ma.Name.Identifier.Text,
         MemberAccessExpressionSyntax ma when ReceiverName(ma.Expression) is { } receiver =>
             receiver + "." + ma.Name.Identifier.Text,
         _ => null,
     };
 
-    // Plain names only: Cache<Uri> and Cache<Location> are two receivers.
-    private static string? ReceiverName(ExpressionSyntax receiver) =>
-        receiver is IdentifierNameSyntax or MemberAccessExpressionSyntax { Name: IdentifierNameSyntax }
-            ? CalleeName(receiver)
-            : null;
+    // As written: Cache<Uri> and Cache<Location> are two receivers, and a parameter can hide a field, so `Names` and
+    // `this.Names` may be too.
+    private static string? ReceiverName(ExpressionSyntax receiver) => receiver switch
+    {
+        ThisExpressionSyntax => "this",
+        IdentifierNameSyntax n => n.Identifier.Text,
+        MemberAccessExpressionSyntax { Name: IdentifierNameSyntax } ma when ReceiverName(ma.Expression) is { } owner =>
+            owner + "." + ma.Name.Identifier.Text,
+        _ => null,
+    };
 
     private bool IsRowValue(ExpressionSyntax e) =>
         (IsDataValue(e) && !ReadsMutableStatic(e)) || e is TypeOfExpressionSyntax || _model.GetConstantValue(e).HasValue
