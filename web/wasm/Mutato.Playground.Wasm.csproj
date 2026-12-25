@@ -62,6 +62,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\CarveOuts.cs" Link="Rewrite\CarveOuts.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Purity\Purity.cs" Link="Rewrite\Purity.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\DiagnosticOnly.cs" Link="Rewrite\DiagnosticOnly.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\InlineIl.cs" Link="Rewrite\InlineIl.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\DisableComments.cs" Link="Rewrite\DisableComments.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />

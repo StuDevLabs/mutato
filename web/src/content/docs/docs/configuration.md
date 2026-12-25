@@ -141,6 +141,11 @@ A type, member or local function marked `[ExcludeFromCodeCoverage]` gets no
 mutants. Stryker.NET and coverage tools honour the same attribute, so no
 mutato-specific marker is needed in your source.
 
+A C# member that calls InlineIL.Fody (`IL.Emit…`, `IL.Return<T>()`) gets none
+either: the weaver reads its compiled IL for exact patterns, and a mutant there
+fails the build. If another build step after the compiler rejects a mutated file,
+the build error names the file; leave it out with `exclude-files`.
+
 For calls rather than declarations, such as your own throw helpers, list them in
 `ignore-methods` (C# only; there is no CLI flag for it):
 
