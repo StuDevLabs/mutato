@@ -1489,10 +1489,15 @@ namespace Mutato
         //
         // The line is found per thread, without an OS call: the guard tracks the lowest stack
         // position at which the runtime's check passed, and the first time it fails just below
-        // that mark, the runtime's line is there. A thread that first reaches the guard already
-        // past it (deep in unwoven code), whose stack is too small for the reserve to be the full one,
-        // or that runs on a runtime whose reserve isn't confirmed (only CoreCLR's is), keeps the
-        // runtime's own exception.
+        // that mark, the runtime's line is there. A runtime whose reserve isn't confirmed (only
+        // CoreCLR's is) keeps its own exception.
+        //
+        // Failing within five eighths of the reserve below the thread's first guarded call is no sign of a
+        // recursion. The thread was made with a small stack (one no larger than the reserve has its line at
+        // half its stack), where ordinary code runs past the line, or unwoven code had used up a normal one
+        // before the first call. With no mutant active nothing would have thrown there, so the guard gives
+        // such a thread three eighths of the reserve more, and only then the runtime's exception. A stack
+        // that ends sooner overflows, which still kills the mutant and costs its worker.
         //
         // The guard never lets a woven entry past its own line: one there throws, its own exception
         // or the runtime's. So the least stack left at a woven entry that goes on is the reserve less
@@ -1532,6 +1537,11 @@ namespace Mutato
 
         [ThreadStatic]
         private static long _stackFloor;
+
+        // The runtime's check failed close below _stackTop, so _stackMark is as far as the guard lets this
+        // thread go, past the runtime's line.
+        [ThreadStatic]
+        private static bool _stackShort;
 
         // The runtime's line, kept while _stackMark is parked at Unwinding.
         [ThreadStatic]
@@ -1620,6 +1630,12 @@ namespace Mutato
                 return;
             }
 
+            if (_stackShort)
+            {
+                System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
+                return;
+            }
+
             long mark = _stackMark;
             if (mark == 0)
             {
@@ -1630,6 +1646,12 @@ namespace Mutato
             {
                 System.Runtime.CompilerServices.RuntimeHelpers.EnsureSufficientExecutionStack();
                 _stackMark = sp; // a new low the runtime passed
+                return;
+            }
+            catch (InsufficientExecutionStackException) when (_stackTop - sp <= StackReserve * 5 / 8)
+            {
+                _stackShort = true;
+                _stackMark = sp - StackReserve * 3 / 8;
                 return;
             }
             catch (InsufficientExecutionStackException) when (FoundRuntimeLine(mark, sp)) { }
@@ -1702,9 +1724,6 @@ namespace Mutato
         private static bool FoundRuntimeLine(long mark, long sp) =>
             mark != 0
             && mark - sp <= StackReserve / 8
-            // A thread with no more stack than the reserve has its line at half its stack instead,
-            // so its line is at most half the reserve below its top (and sp is within an eighth of it).
-            && _stackTop - sp > StackReserve * 5 / 8
             && ReserveIsCoreClrs();
 
         // The reserve is confirmed only for CoreCLR, whose Thread::SetStackLimits keeps 128 KB below the

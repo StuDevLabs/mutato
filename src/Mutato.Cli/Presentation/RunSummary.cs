@@ -36,6 +36,7 @@ internal sealed record RunSummary(
     int SystemicHardKills = 0,
     // Timeout kills held back as no verdict and re-scored alone.
     AloneRescoreTally Alone = default,
+    UnstableTally? Unstable = null,
     // Kills a deadline guard made by stopping a wait: a failing test, but a timeout by another name.
     int TimeoutGuard = 0,
     // Kills the alone pass stopped before reading again; not in Killed or the score.
@@ -194,11 +195,13 @@ internal static class SummaryRenderer
         // Kills the alone pass stopped before reading. A few are a busy machine's, so none is in the score.
         if (s.Unconfirmed > 0)
         {
-            yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnconfirmedNote(s.Unconfirmed))}"
+            yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnconfirmedNote(s.Unconfirmed, s.Unstable?.Unconfirmed ?? 0))}"
                        + C(
                            color,
                            "dim",
-                           " — left out of the score, since a busy machine can end a run too; scope the run (--filter/--files) with --workers 1 to decide them"));
+                           s.Unstable?.Unconfirmed >= s.Unconfirmed
+                               ? " — left out of the score"
+                               : " — left out of the score, since a busy machine can end a run too; scope the run (--filter/--files) with --workers 1 to decide them"));
         }
         // On a slow suite the default skips the second pass, and with it the first-touch scan, which is where
         // false survivors come from. It sits by the score it qualifies, with the flag that answers it. Only when
@@ -238,6 +241,13 @@ internal static class SummaryRenderer
         {
             yield return ("trust", $"{C(color, Gold, s.Alone.Lead)} "
                 + C(color, "dim", $"— {s.Alone.Row}"));
+        }
+        // Tests that can fail whatever the mutant does, and the flag that leaves them out.
+        if (s.Unstable is { Kills: > 0 } unstable)
+        {
+            yield return ("trust", $"{C(color, Gold, $"⚠ {unstable.Lead}")} "
+                + C(color, "dim", $"— of the {unstable.Kills:N0} mutant{(unstable.Kills == 1 ? "" : "s")} they killed that way, {unstable.Outcome}"
+                    + (unstable.Exclude is { } exclude ? $" · {exclude}" : "")));
         }
         // Both isolation rows can invalidate everything above them, so they sit directly under the
         // outcome they qualify rather than down in the footnotes.

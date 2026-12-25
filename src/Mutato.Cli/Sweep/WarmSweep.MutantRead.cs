@@ -733,10 +733,15 @@ internal sealed partial class WarmSweep
         // to a separate RUN 0 in this worker.
         private async Task<bool> ReplayCleanOrConsumeAsync(string killer)
         {
-            if (res is { CleanReplay: { } inline })
+            if (res is { CleanReplay: { } inline } ran)
             {
                 Interlocked.Increment(ref sweep.Reads.Replay.Replays);
                 Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Math.Round(inline.Ms));
+                if (!inline.Passed)
+                {
+                    // It doesn't say how it failed: most likely as the run just before it did.
+                    sweep.Unmutated.ReplayFailed(killer, ran.Detail);
+                }
                 return killVouched = inline.Passed;
             }
 
@@ -773,6 +778,11 @@ internal sealed partial class WarmSweep
                 {
                     sweep.MarkDecidedFull(m.Id);
                 }
+            }
+
+            if (clean is { Failed: > 0, Cancelled: false } failed)
+            {
+                sweep.Unmutated.ReplayFailed(killer, failed.Detail);
             }
 
             return clean is { Failed: 0, Cancelled: false } replayed
@@ -834,6 +844,11 @@ internal sealed partial class WarmSweep
             {
                 Interlocked.Increment(ref sweep.Reads.Replay.Replays);
                 Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Math.Round(inline.Ms));
+                if (!inline.Passed)
+                {
+                    // It doesn't say how it failed: most likely as the run just before it did.
+                    sweep.Unmutated.ReplayFailed(killer, confirm.Value.Detail);
+                }
                 return killVouched = inline.Passed;
             }
 
@@ -1394,19 +1409,23 @@ internal sealed partial class WarmSweep
                 sweep.PromotePoisonedFile(FileOf(m));
             }
 
-            if (!await lane.ReplaceWorkerAsync(why, midMutant: false,
-                    ownFolder: poisonedBy is { } vetting && !sweep.replayable.ContainsKey(vetting)))
+            // A test that passed there before is tried again while its replays keep failing: were the mutants poisoning
+            // their workers it would pass every time.
+            var vets = poisonedBy is { } vetting
+                && (!sweep.replayable.TryGetValue(vetting, out var speaks) || (speaks && sweep.Unmutated.TryAgain(
+                    vetting)));
+            if (!await lane.ReplaceWorkerAsync(why, midMutant: false, ownFolder: vets))
             {
                 return false;
             }
 
-            if (poisonedBy is { } vet && !sweep.replayable.ContainsKey(vet))
+            if (vets && poisonedBy is { } vet)
             {
                 // The replacement worker has run nothing yet: the test's two runs there say whether its replay
                 // can speak for a worker at all. When both pass, keep the worker for regular warm reads (marking
                 // it non-fresh so fresh-preferring items wait for an untouched worker) instead of respawning again.
                 var ok = await sweep.ReplaysCleanTwiceAsync(lane.Worker, vet, span);
-                if (ok is false && sweep.replayable.TryAdd(vet, false))
+                if (ok is false && (sweep.replayable.TryAdd(vet, false) || sweep.replayable.TryUpdate(vet, false, true)))
                 {
                     Interlocked.Increment(ref sweep.Reads.Replay.Unreplayable);
                 }

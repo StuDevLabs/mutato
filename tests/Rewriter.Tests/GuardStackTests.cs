@@ -339,6 +339,40 @@ public class GuardStackTests
             .Because($"{thrown}");
     }
 
+    // On a small stack ordinary code runs past the runtime's line (at half of a stack no larger than the reserve), so
+    // the runtime's check failing there says nothing about the mutant, whether or not the thread made a guarded call
+    // above the line first.
+    [Test]
+    [MatrixDataSource]
+    public async Task On_a_small_stack_calls_past_the_runtime_s_line_run_with_an_unrelated_mutant_active(
+        [Matrix(64 * 1024, 65 * 1024, 96 * 1024, 128 * 1024)] int stackSize, [Matrix(true, false)] bool guardedFirst)
+    {
+        var r = Snippets.Rewrite(Source);
+        var asm = r.LoadMutated();
+        var unrelated = r.In("IsSet").First();
+        var depth = asm.GetType("Probe.Api")!.GetMethod("Depth")!.CreateDelegate<Func<int, int>>();
+
+        var result = 0;
+
+        Exception? OnStack(int size) => OnThread(size, () => Run(unrelated.Id, () =>
+        {
+            if (guardedFirst)
+            {
+                depth(0);
+            }
+
+            DescendThen(() => result = depth(5));
+        }));
+
+        // Compiled on a roomy stack first: the JIT needs more than these threads have.
+        OnStack(OneMegabyte);
+        result = 0;
+        var thrown = OnStack(stackSize);
+
+        await Assert.That(thrown).IsNull().Because($"{thrown}");
+        await Assert.That(result).IsEqualTo(5);
+    }
+
     [Test]
     public async Task Without_the_TFM_s_Unsafe_the_guard_binds_it_at_run_time()
     {

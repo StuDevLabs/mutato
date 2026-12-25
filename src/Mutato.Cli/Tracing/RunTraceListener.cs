@@ -349,4 +349,6 @@ internal static class SweepTags
     public const string Snapshot = "snapshot";
     public const string SharedFailure = "shared-failure";
     public const string Alone = "alone";
+    public const string UnstableTest = "unstable-test";
+    public const string UnstableTestControl = "unstable-test-control";
 }
