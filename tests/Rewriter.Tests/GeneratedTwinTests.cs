@@ -126,6 +126,47 @@ public class GeneratedTwinTests
         await Assert.That(other.ToString()).Contains("MutantContext.Guard(");
     }
 
+    // The type's other half, with neither a copied method nor an await: it never had a guard to take out.
+    private const string ValidatorPlain = """
+        namespace Probe;
+
+        public partial class Validator
+        {
+            public int Clamp(int x) => x > 10 ? 10 : x + 1;
+        }
+        """;
+
+    private static readonly Dictionary<string, string> SplitSources = new(Sources)
+    {
+        ["Validator.Plain.cs"] = ValidatorPlain,
+    };
+
+    [Test]
+    public async Task A_partial_beside_the_copied_method_keeps_its_mutants_when_the_guard_was_the_cause()
+    {
+        var unguarded = Snippets.Rewrite(SplitSources, awaitGuard: false, generators: [new SyncTwinGenerator()]);
+        var r = Snippets.Rewrite(SplitSources, backstop: true, generators: [new SyncTwinGenerator()]);
+
+        await Snippets.AssertMutatedCompiles(r);
+        await Assert.That(r.In("Clamp")).IsNotEmpty();
+        await Assert.That(r.Catalog.Count).IsEqualTo(unguarded.Catalog.Count).Because(r.Dump());
+        await Assert.That(r.Recovery.Files.SelectMany(f => f.Losses)).IsEmpty()
+            .Because(string.Join("\n", r.Log));
+    }
+
+    [Test]
+    public async Task Every_partial_is_reverted_once_the_copy_fails_with_no_guard_left()
+    {
+        var r = Snippets.Rewrite(SplitSources, backstop: true, generators: [new SyncTwinGenerator()],
+            damage: t => t.FilePath.EndsWith("Validator.cs", StringComparison.Ordinal) ? PoisonBody(t) : t);
+
+        await Snippets.AssertMutatedCompiles(r);
+        var reverted = r.Recovery.Files.Where(f => f.Losses.Any(l => l.Reverted)).Select(f => Path.GetFileName(f.File));
+        await Assert.That(reverted).IsEquivalentTo(["Validator.cs", "Validator.Plain.cs"])
+            .Because(string.Join("\n", r.Log));
+        await Assert.That(r.In("TwiceAsync")).IsNotEmpty();
+    }
+
     private const string Lib = """
         namespace Probe;
 
