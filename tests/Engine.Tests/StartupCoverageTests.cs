@@ -58,9 +58,11 @@ public class StartupCoverageTests
         string ReasonOf(string replacement) =>
             nodes.Single(m => m["replacement"]!.GetValue<string>() == replacement)["statusReason"]!.GetValue<string>();
 
-        // A named test fails on it in a fresh worker (directly or on a second read): a kill that needed no cold run.
+        // A named test fails on it in a warm lane (clean-replayed) or fresh worker: a kill that needed no cold run.
         await Assert.That(StatusOf("x / 2")).IsEqualTo("Killed");
-        await Assert.That(ReasonOf("x / 2")).StartsWith("fresh worker, a warm-first kill");
+        var reason = ReasonOf("x / 2");
+        await Assert.That(reason.StartsWith("warm lane:", StringComparison.Ordinal)
+            || reason.StartsWith("fresh worker, a warm-first kill", StringComparison.Ordinal)).IsTrue().Because(reason);
         // The named test passes and only the startup value is pinned. Keeping the warm reading
         // would make this a false survivor, so it has to reach the cold run.
         await Assert.That(StatusOf("x - 10")).IsEqualTo("Killed");
@@ -69,7 +71,7 @@ public class StartupCoverageTests
         await Assert.That(StatusOf("x - 5")).IsEqualTo("Survived");
         await Assert.That(ReasonOf("x - 5")).StartsWith("cold one-shot (covered outside any test context)");
         await Assert.That(r.StdOut).Contains(
-            "6 mutant(s) also hit outside any test ran warm first: 2 killed there and again in a fresh worker, 4 went on to a cold");
+            "6 mutant(s) also hit outside any test ran warm first: 2 killed there, 4 went on to a cold");
 
         // A survivor exists; with no break threshold the run still exits 0.
         await Assert.That(r.ExitCode).IsEqualTo(0);

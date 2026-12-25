@@ -215,6 +215,11 @@ internal sealed partial class WarmSweep
     private const int ClaimWarm = 1;
     private const int ClaimCold = 2;
     private readonly ConcurrentDictionary<int, int> mutantClaim = new();
+    // Deduplicates mutants promoted into the fresh-preferring queue while their original entry remains in queue.
+    private readonly ConcurrentDictionary<int, byte> startedMutants = new();
+    private readonly ConcurrentDictionary<int, byte> promotedFresh = new();
+    private readonly ConcurrentDictionary<string, byte> poisonedFiles = new(StringComparer.Ordinal);
+    private readonly HashSet<int> waitingIds = new();
 
     /// <summary>Mutants this sweep deferred to the cold phase (warm-first, unreached, first-touch read, clean replay,
     /// or kill recheck).</summary>
@@ -478,6 +483,10 @@ internal sealed partial class WarmSweep
         };
         var held = ordered.ToLookup(m => awaitRecheck?.Contains(m.Id) == true);
         waiting = [.. held[true]];
+        foreach (var w in waiting)
+        {
+            waitingIds.Add(w.Id);
+        }
         if (kind == SweepKind.Scoring)
         {
             var byFresh = held[false].ToLookup(m => PrefersFreshWorker(m.Id));
@@ -1716,10 +1725,35 @@ internal sealed partial class WarmSweep
         }
     }
 
+    /// <summary>Promotes remaining unclaimed mutants in a file whose mutant poisoned a worker into the
+    /// fresh-preferring queue, so replacement fresh workers read them first instead of poisoning a dirty worker
+    /// and respawning twice.</summary>
+    private void PromotePoisonedFile(string file)
+    {
+        if (sweepKind != SweepKind.Scoring || !poisonedFiles.TryAdd(file, 0))
+        {
+            return;
+        }
+
+        foreach (var other in warmByFile[file])
+        {
+            if (waitingIds.Contains(other.Id)
+                || startedMutants.ContainsKey(other.Id)
+                || mutantClaim.ContainsKey(other.Id)
+                || !promotedFresh.TryAdd(other.Id, 0))
+            {
+                continue;
+            }
+
+            queue.EnqueueFresh(other);
+        }
+    }
+
     /// <summary>Whether a kill of <paramref name="mutantId"/> would trigger a fresh-worker re-read unless its first
     /// reading already runs in a fresh worker.</summary>
     internal bool PrefersFreshWorker(int mutantId) =>
-        ((confirmCold.Contains(mutantId) && !typeInitFirst.Contains(mutantId)) || rereadKills.Contains(mutantId))
+        ((!CleanReplayOn && confirmCold.Contains(mutantId) && !typeInitFirst.Contains(mutantId))
+            || rereadKills.Contains(mutantId))
             && !trustedKills.Contains(mutantId)
         || survivedLastRun.Contains(mutantId);
 
@@ -1760,6 +1794,12 @@ internal sealed partial class WarmSweep
 
         async Task<bool> ReadOneAsync(Mutant m)
         {
+            // Skip duplicate queue entries left behind when a mutant was promoted into the fresh-preferring queue.
+            if (!startedMutants.TryAdd(m.Id, 0))
+            {
+                return true;
+            }
+
             // A mutant claimed warm stays warm across a timeout requeue; only one claimed cold by an overlapped
             // recheck before its first warm run is skipped here.
             if (mutantClaim.GetOrAdd(m.Id, ClaimWarm) == ClaimCold)
