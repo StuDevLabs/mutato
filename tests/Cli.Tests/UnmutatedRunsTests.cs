@@ -101,16 +101,19 @@ public class UnmutatedRunsTests
     {
         var runs = new UnmutatedRuns();
         runs.SecondPassFailed(
-            ["get — 429", "a — b — 429", "twice — 429", "unknown — 429"],
-            ["1", "2", "3", "4"],
+            ["get — 429", "a — b — 429", "twice — 429", "unknown — 429", "c — d — 429"],
+            ["1", "2", "3", "4", "5", "6"],
             uid => uid switch
             {
                 "1" => "N.Live.get",
                 "2" => "a — b",
                 "3" => "N.A.twice",
-                _ => "N.B.twice"
+                "4" => "N.B.twice",
+                "5" => "c",
+                _ => "c — d",
             });
 
+        // "twice" and "c — d" could each be either of two tests.
         await Assert.That(runs.Unstable()).IsEquivalentTo(["1", "2"]);
         await Assert.That(runs.FailedTheSameWay("1", "warm lane: get — 429")).IsTrue();
     }

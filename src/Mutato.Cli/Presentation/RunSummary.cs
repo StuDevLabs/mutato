@@ -41,6 +41,8 @@ internal sealed record RunSummary(
     int TimeoutGuard = 0,
     // Kills the alone pass stopped before reading again; not in Killed or the score.
     int Unconfirmed = 0,
+    // How many of those only a test that also fails with no mutant active made.
+    int UnconfirmedByUnstable = 0,
     // What a --since run was compared with: its score covers only the changed lines. Null for any other run.
     DiffScope? Diff = null)
 {
@@ -195,11 +197,11 @@ internal static class SummaryRenderer
         // Kills the alone pass stopped before reading. A few are a busy machine's, so none is in the score.
         if (s.Unconfirmed > 0)
         {
-            yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnconfirmedNote(s.Unconfirmed, s.Unstable?.Unconfirmed ?? 0))}"
+            yield return ("untrusted", $"{C(color, Gold, RunOutcome.UnconfirmedNote(s.Unconfirmed, s.UnconfirmedByUnstable))}"
                        + C(
                            color,
                            "dim",
-                           s.Unstable?.Unconfirmed >= s.Unconfirmed
+                           s.UnconfirmedByUnstable == s.Unconfirmed
                                ? " — left out of the score"
                                : " — left out of the score, since a busy machine can end a run too; scope the run (--filter/--files) with --workers 1 to decide them"));
         }

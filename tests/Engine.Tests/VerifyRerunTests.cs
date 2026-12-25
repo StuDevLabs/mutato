@@ -125,7 +125,7 @@ public class VerifyRerunTests
     //
     // Revert check: without SuiteQuirks' refusal, mutants of Describe and Greet read Survived and their files change;
     // with the global AutoVerify, those of all three do.
-    [Test]
+    [Test, NotInParallel("fixture:VerifyRerun")]
     [Arguments(false)]
     [Arguments(true)]
     public async Task A_suite_that_accepts_changed_snapshots_still_kills_and_keeps_its_files(bool global)

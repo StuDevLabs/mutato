@@ -79,6 +79,7 @@ internal static class RunReport
             RecheckSkippedS: ctx.RecheckSkippedS,
             Unverified: outcome.Unverified,
             Unconfirmed: outcome.Unconfirmed,
+            UnconfirmedByUnstable: outcome.UnconfirmedByUnstable,
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
             SystemicHardKills: sweep.Runs.SystemicHardKills,
             Alone: sweep.Alone,
@@ -280,8 +281,8 @@ internal static class RunReport
         }
         if (outcome.Unconfirmed > 0 && htmlPath is null)
         {
-            ui.Report($"\n  {RunOutcome.UnconfirmedNote(outcome.Unconfirmed, sweep.Unstable.Unconfirmed)} (not in the score"
-                + (sweep.Unstable.Unconfirmed >= outcome.Unconfirmed
+            ui.Report($"\n  {RunOutcome.UnconfirmedNote(outcome.Unconfirmed, outcome.UnconfirmedByUnstable)} (not in the score"
+                + (outcome.UnconfirmedByUnstable == outcome.Unconfirmed
                     ? "):"
                     : "; a scoped run with --workers 1 decides them):"));
             ui.Report(MutantPresenter.RenderReport(outcome.UnconfirmedKills.ToList(), outcome));

@@ -226,7 +226,6 @@ internal static class Rechecks
 
         // Sound only for a mutant whose other tests all passed, which `alone` holds.
         var kept = new ConcurrentDictionary<int, byte>();
-        var refuted = new ConcurrentDictionary<int, byte>();
         var survived = new ConcurrentDictionary<int, Verdict>();
         await InFreshWorkersAsync(alone, async pair =>
         {
@@ -245,7 +244,6 @@ internal static class Rechecks
                 }
                 if (await RunAsync(0, tests, SweepTags.UnstableTestControl) is not { Failed: 0 })
                 {
-                    refuted.TryAdd(m.Id, 0);
                     return;
                 }
             }
@@ -281,9 +279,8 @@ internal static class Rechecks
                 sweep.SnapshotKills.TryRemove(m.Id, out _);
                 survivors++;
             }
-            // One the limit left unread keeps a kill that only resembles another test's failure.
-            else if (refuted.ContainsKey(m.Id)
-                || (!kept.ContainsKey(m.Id) && unmutated.FailedTheSameWay(first.KilledBy!, first.Reason)))
+            // Failed without the mutant too, or left unread when a limit stopped the passes.
+            else if (!kept.ContainsKey(m.Id))
             {
                 ledger.Record(m.Id, first with { Unconfirmed = true, Unstable = true });
                 sweep.SnapshotKills.TryRemove(m.Id, out _);

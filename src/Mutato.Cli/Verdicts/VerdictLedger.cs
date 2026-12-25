@@ -233,6 +233,9 @@ internal sealed record RunOutcome(
     /// <summary>The kills counted in <see cref="Unconfirmed"/>.</summary>
     public IEnumerable<Mutant> UnconfirmedKills => Catalog.Where(IsUnconfirmed);
 
+    /// <summary>How many of <see cref="Unconfirmed"/> rest on a test that also fails with no mutant active.</summary>
+    public int UnconfirmedByUnstable => UnconfirmedKills.Count(m => Of(m).Unstable);
+
     /// <summary>What stands in for the score when unverified survivors and unconfirmed kills are all that is left to
     /// score: a 0% there would read as measured.</summary>
     public static string NoVerifiedScore(int unverified, int unconfirmed) => (unverified, unconfirmed) switch

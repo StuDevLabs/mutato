@@ -86,23 +86,25 @@ internal sealed partial class UnmutatedRuns
     /// passed every one of these tests.</summary>
     public void SecondPassFailed(IEnumerable<string> lines, IEnumerable<string> uids, Func<string, string> nameOf)
     {
-        // Some hosts leave the class off. A name two tests share says which failed of neither.
+        // Some hosts leave the class off. A line that could name two tests says which failed of neither.
         var names = uids.Select(u => (Uid: u, Name: nameOf(u))).ToList();
         foreach (var line in lines)
         {
+            // The name ends at any of the separators, since it can hold one itself.
+            var named = new HashSet<string>(StringComparer.Ordinal);
             for (var at = line.IndexOf(AfterName, StringComparison.Ordinal); at >= 0; at = line.IndexOf(
                 AfterName,
                 at + 1,
                 StringComparison.Ordinal))
             {
                 var said = line[..at];
-                if (names.Where(n => n.Name == said || n.Name.EndsWith("." + said, StringComparison.Ordinal))
-                        .Select(n => n.Uid).Take(2).ToList() is [var uid])
-                {
-                    Record(uid, passed: true, null);
-                    Record(uid, passed: false, line);
-                    break;
-                }
+                named.UnionWith(names.Where(n => n.Name == said
+                    || n.Name.EndsWith("." + said, StringComparison.Ordinal)).Select(n => n.Uid));
+            }
+            if (named.Count == 1)
+            {
+                Record(named.Single(), passed: true, null);
+                Record(named.Single(), passed: false, line);
             }
         }
     }
