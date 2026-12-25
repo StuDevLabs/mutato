@@ -353,14 +353,14 @@
     const lines = [...new Set(g.ms.map(x => x.line))];
     const open = openGroups.has(g.id);
     const [what, why, note] = g.callee
-      ? [`in repeated ${esc(g.callee)}(…) calls`, "the calls read as a table of fixed values", "no test notices a change to these rows"]
+      ? [`in repeated ${esc(g.callee)}(…) calls`, "the calls read as a table of fixed values", "no test notices these changes"]
       : ["fluent return → null", "each overload hands back what it was called on, and no test chains a call after it",
         "no test chains a call after these overloads"];
     return `<tr class="click grp" tabindex="0" role="button" aria-expanded="${open}" data-grp="${g.id}" data-line="${g.ms[0].line}" title="${open ? "collapse" : "expand"} the ${g.ms.length} survivors">
       <td><span class="badge Survived">${icon()}survived ×${g.ms.length}</span></td>
       <td class="r">${lines[0]}</td>
       <td class="d">${[...new Set(g.ms.map(x => esc(x.op)))].join(", ")}</td>
-      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> ${what}</span><span class="cov" title="${why}">lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""} · ${note}</span></td>
+      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> ${what}</span><span class="cov" title="${why}">${note} · lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""}</span></td>
       <td class="r"></td><td></td></tr>`;
   }
 

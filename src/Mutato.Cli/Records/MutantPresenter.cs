@@ -93,7 +93,7 @@ internal static class MutantPresenter
         string at = string.Join(", ", lines.Take(8)) + (lines.Count > 8 ? $", +{lines.Count - 8} more" : "");
         var (what, why) = MutantIdioms.RepeatedCallee(group.First().Idiom) is { } callee
             ? ($"in repeated {callee}(…) calls",
-                "the calls read as a table of fixed values; no test notices a change to these rows")
+                "the calls read as a table of fixed values; no test notices these changes")
             : ("fluent return → null", "each overload hands back what it was called on; no test chains a call after it");
         return $"{group.Count,4}× {what} [SURVIVED]  lines {at}\n      {why}";
     }
