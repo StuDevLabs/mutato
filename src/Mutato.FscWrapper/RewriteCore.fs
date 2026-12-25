@@ -607,15 +607,35 @@ type private ProjectDecls =
         Fields: Dictionary<string, ResizeArray<string * SynType>>
         /// A type's name, and each declaration of that name.
         Types: Dictionary<string, ResizeArray<TypeDecl>>
+        /// A module-level value's name, and for each module that declares one, the module's name and whether the
+        /// value is a string or char literal.
+        Values: Dictionary<string, ResizeArray<string * bool>>
     }
 
     static member Empty =
         {
             Fields = Dictionary(StringComparer.Ordinal)
             Types = Dictionary(StringComparer.Ordinal)
+            Values = Dictionary(StringComparer.Ordinal)
         }
 
-/// Records the record fields, abbreviations and operators `input` declares into `decls`.
+/// The name a `let` gives a value, rather than a function or the parts of a pattern. The parser
+/// reads a capitalised one as a pattern that may be a union case: an identifier with no arguments.
+let private (|ValueName|_|) (pat: SynPat) =
+    match pat with
+    | SynPat.Named(ident = SynIdent(id, _))
+    | SynPat.LongIdent(longDotId = SynLongIdent([ id ], _, _); argPats = SynArgPats.Pats []) -> Some id
+    | _ -> None
+
+/// A string, interpolated string or char literal, in parentheses or not.
+let rec private isTextLiteral (e: SynExpr) =
+    match e with
+    | SynExpr.Paren(inner, _, _, _) -> isTextLiteral inner
+    | SynExpr.Const((SynConst.String _ | SynConst.Char _), _)
+    | SynExpr.InterpolatedString _ -> true
+    | _ -> false
+
+/// Records the record fields, abbreviations, operators and module values `input` declares into `decls`.
 let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
     let add (d: Dictionary<string, ResizeArray<'v>>) (key: string) (v: 'v) =
         match d.TryGetValue key with
@@ -687,18 +707,28 @@ let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
                 add decls.Types name.idText (Defined(operators (objMembers @ members)))
             | _ -> ()
 
-    let rec moduleDecls (ds: SynModuleDecl list) =
+    let rec moduleDecls (path: Ident list) (ds: SynModuleDecl list) =
+        let moduleName =
+            List.tryLast path |> Option.map (fun i -> i.idText) |> Option.defaultValue ""
+
         for d in ds do
             match d with
             | SynModuleDecl.Types(typeDefns, _) -> List.iter typeDefn typeDefns
-            | SynModuleDecl.NestedModule(decls = inner) -> moduleDecls inner
-            | SynModuleDecl.NamespaceFragment(SynModuleOrNamespace(decls = inner)) -> moduleDecls inner
+            | SynModuleDecl.Let(bindings = bindings) ->
+                for SynBinding(headPat = pat; returnInfo = ri; expr = rhs) in bindings do
+                    match pat with
+                    | ValueName id -> add decls.Values id.idText (moduleName, ri.IsNone && isTextLiteral rhs)
+                    | _ -> ()
+            | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = inner) ->
+                moduleDecls ids inner
+            | SynModuleDecl.NamespaceFragment(SynModuleOrNamespace(longId = ids; decls = inner)) ->
+                moduleDecls ids inner
             | _ -> ()
 
     match input with
     | ParsedInput.ImplFile(ParsedImplFileInput(contents = modules)) ->
-        for SynModuleOrNamespace(decls = ds) in modules do
-            moduleDecls ds
+        for SynModuleOrNamespace(longId = ids; decls = ds) in modules do
+            moduleDecls ids ds
     | _ -> ()
 
 /// The kinds an annotated type may be, empty when it is none the arithmetic screen knows.
@@ -2426,12 +2456,14 @@ type private AnnotationReach =
 /// A name a binder introduces, and the span where that binder is the name's. `Type` is the
 /// annotated type, `None` for a binder with no annotation and for a function whose parameter
 /// and result are annotated apart; `Endomorphism` is `A` for a function annotated as `A -> A`
-/// for a concrete `A`.
+/// for a concrete `A`; `Value` is what an unannotated `let` binds the name to, whose type is
+/// the name's.
 type private Annotation =
     {
         Name: string
         Type: SynType option
         Endomorphism: string option
+        Value: SynExpr option
         Start: int
         End: int
     }
@@ -2441,7 +2473,7 @@ type private Annotation =
 let private annotationScopes
     (bindings: ResizeArray<Scope>)
     (binderScopes: ResizeArray<int * int>)
-    (annotated: ResizeArray<string * SynType option * string option * AnnotationReach * int * int>)
+    (annotated: ResizeArray<string * SynType option * string option * SynExpr option * AnnotationReach * int * int>)
     : Annotation list =
     let spans =
         Seq.append (bindings |> Seq.map (fun b -> b.Start, b.End)) binderScopes
@@ -2455,7 +2487,7 @@ let private annotationScopes
         |> Option.defaultValue (0, Int32.MaxValue)
 
     [
-        for name, ty, endomorphism, reach, s, e in annotated do
+        for name, ty, endomorphism, value, reach, s, e in annotated do
             let start, finish =
                 match reach with
                 | AnnotationReach.Pattern -> innermost (fun (bs, be) -> bs <= s && e <= be)
@@ -2466,6 +2498,7 @@ let private annotationScopes
                 Name = name
                 Type = ty
                 Endomorphism = endomorphism
+                Value = value
                 Start = start
                 End = finish
             }
@@ -2490,6 +2523,7 @@ let private annotationAt (ft: FileText) (annotations: Annotation list) (name: st
             { a with
                 Type = None
                 Endomorphism = None
+                Value = None
             }
 
 /// The source of a type annotation with its whitespace and outer parentheses removed: the
@@ -2607,13 +2641,16 @@ let private collectExprsAndBindings
     // once every binding is known. An unannotated binder is recorded too, so that it hides an
     // outer annotation of the same name.
     let annotated =
-        ResizeArray<string * SynType option * string option * AnnotationReach * int * int>()
+        ResizeArray<string * SynType option * string option * SynExpr option * AnnotationReach * int * int>()
     // The names a `SynPat.Typed` already recorded with their type, so the walk's visit to the
     // name inside does not record it again without one.
     let typedNames = HashSet<Range>()
     // The lexical scopes binders open inside a binding: a lambda's parameters, a `match` clause's
     // names, a `for` loop's pattern and a local `let … in`'s name reach no further.
     let binderScopes = ResizeArray<int * int>()
+
+    // The bindings of a `let!`, `use!` or `and!`: the name is what the builder unwraps, not the value.
+    let bangBindings = HashSet<Range>()
 
     let binderScope (m: Range) =
         let s = offsetAt ft m.StartLine m.StartColumn
@@ -2622,12 +2659,15 @@ let private collectExprsAndBindings
         if s >= 0 && e > s then
             binderScopes.Add(s, e)
 
-    let note (name: string) (ty: SynType option) (endomorphism: string option) (reach: AnnotationReach) (m: Range) =
+    let noteBinder name ty endomorphism value reach (m: Range) =
         let s = offsetAt ft m.StartLine m.StartColumn
         let e = offsetAt ft m.EndLine m.EndColumn
 
         if s >= 0 && e > s then
-            annotated.Add(name, ty, endomorphism, reach, s, e)
+            annotated.Add(name, ty, endomorphism, value, reach, s, e)
+
+    let note (name: string) (ty: SynType option) (endomorphism: string option) (reach: AnnotationReach) (m: Range) =
+        noteBinder name ty endomorphism None reach m
 
     let noteAnnotation (name: string) (ty: SynType) (reach: AnnotationReach) (m: Range) =
         note name (Some ty) (endomorphismType ft ty) reach m
@@ -2809,6 +2849,12 @@ let private collectExprsAndBindings
                     stack.Push(box body)
                 | SynExpr.ForEach _
                 | SynExpr.LetOrUse _ ->
+                    match e with
+                    | SynExpr.LetOrUse lu when lu.IsBang ->
+                        for b in lu.Bindings do
+                            bangBindings.Add b.RangeOfBindingWithRhs |> ignore
+                    | _ -> ()
+
                     binderScope e.Range
                     exprs.Add e
                     pushFields e
@@ -2821,8 +2867,14 @@ let private collectExprsAndBindings
 
                 if excludedFromCoverage attrs then
                     exclude Exclusions.Member b.RangeOfBindingWithRhs
-                elif isInl || hasLiteralAttr attrs then
+                elif isInl then
                     ()
+                elif hasLiteralAttr attrs then
+                    // Nothing in it is mutated, but its name is an operand elsewhere in the file.
+                    match b, ri with
+                    | SynBinding(headPat = ValueName id), None ->
+                        noteBinder id.idText None None (Some rhs) AnnotationReach.Value b.RangeOfBindingWithRhs
+                    | _ -> ()
                 else
                     // A return-type annotation pins the binding's signature, so nothing inside it can
                     // move it. Without one, walk the RHS through result positions only — the places
@@ -2831,8 +2883,7 @@ let private collectExprsAndBindings
                         markResults rhs
 
                     match b, ri with
-                    | SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))),
-                      Some(SynBindingReturnInfo(typeName = ty)) ->
+                    | SynBinding(headPat = ValueName id), Some(SynBindingReturnInfo(typeName = ty)) ->
                         noteAnnotation id.idText ty AnnotationReach.Value b.RangeOfBindingWithRhs
                     // `let normalize (s: string) : string = …`: one annotated parameter and an
                     // annotated result, which the composition swap reads as `string -> string`.
@@ -2847,8 +2898,15 @@ let private collectExprsAndBindings
                             (concreteEndomorphism ft argTy ty)
                             AnnotationReach.Value
                             b.RangeOfBindingWithRhs
-                    // Unannotated, the name still hides an outer one: its type is unknown.
-                    | SynBinding(headPat = SynPat.Named(ident = SynIdent(id, _))), None
+                    // Unannotated, the name still hides an outer one, and has its value's type.
+                    | SynBinding(headPat = ValueName id), None ->
+                        let value =
+                            if bangBindings.Contains b.RangeOfBindingWithRhs then
+                                None
+                            else
+                                Some rhs
+
+                        noteBinder id.idText None None value AnnotationReach.Value b.RangeOfBindingWithRhs
                     | SynBinding(headPat = SynPat.LongIdent(longDotId = SynLongIdent([ id ], _, _))), _ ->
                         note id.idText None None AnnotationReach.Value b.RangeOfBindingWithRhs
                     | _ -> ()
@@ -3314,6 +3372,8 @@ type private FileScan =
         JoinRelations: HashSet<int * int>
         Annotations: Annotation list
         Decls: ProjectDecls
+        /// What `isTextValue` answered, by the value's range.
+        TextValues: Dictionary<Range, bool>
     }
 
 /// One candidate spanning `mFull` whose replacements each target their OWN sub-range of
@@ -3913,12 +3973,22 @@ let private callRows (cx: FileScan) (e: SynExpr) =
         | None -> ()
     ]
 
+let private (|Sum|_|) (e: SynExpr) =
+    match e with
+    | SynExpr.App(_, _, SynExpr.App(_, true, op, lhs, _), rhs, _) ->
+        match opIdent op with
+        | Some("op_Addition", _) -> Some(lhs, rhs)
+        | _ -> None
+    | _ -> None
+
 /// The kinds `e` may be, as an arithmetic operand, empty when nothing says, and whether they
 /// are its type rather than a guess at it. The typed tier decides when it resolved `e`. Without
 /// it: a literal, a name annotated where it is used, a record field through its receiver's
-/// annotation, `DateTime.Now` and its kin, and `TimeSpan.Zero` or `TimeSpan.FromSeconds …`.
-/// A field whose receiver says nothing is matched by name across the project's records: a
-/// guess, which may decline a swap but never offers one.
+/// annotation, `DateTime.Now` and its kin, and `TimeSpan.Zero` or `TimeSpan.FromSeconds …`; and
+/// for text, a name bound to it, a module's literal (`CliPrefix.DoubleDash`), and the calls that
+/// always give a string. A field whose receiver says nothing is matched by name across the
+/// project's records, and a name this file doesn't bind across the project's modules: a guess,
+/// which may decline a swap but never offers one.
 let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list * bool =
     let annotation (name: string) =
         match annotationAt cx.Ft cx.Annotations name e.Range with
@@ -3927,6 +3997,14 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
 
     let annotated (name: string) =
         annotation name |> Option.map (kindsOfType cx.Decls) |> Option.defaultValue []
+
+    // Whether every project module that declares `name`, of those `inModule` takes, binds it to a text literal.
+    let moduleText (inModule: string -> bool) (name: string) =
+        match cx.Decls.Values.TryGetValue name with
+        | true, xs ->
+            let declared = xs |> Seq.filter (fst >> inModule) |> List.ofSeq
+            not declared.IsEmpty && declared |> List.forall snd
+        | _ -> false
 
     let fields (name: string) =
         match cx.Decls.Fields.TryGetValue name with
@@ -3967,9 +4045,31 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
     | SynExpr.Const((SynConst.SByte _ | SynConst.Byte _ | SynConst.Int16 _ | SynConst.UInt16 _ | SynConst.Int32 _ | SynConst.UInt32 _ | SynConst.Int64 _ | SynConst.UInt64 _ | SynConst.IntPtr _ | SynConst.UIntPtr _ | SynConst.Single _ | SynConst.Double _ | SynConst.Decimal _ | SynConst.UserNum _),
                     _),
       None -> [ OperandKind.Number ], true
-    | SynExpr.Ident id, None -> annotated id.idText, true
+    | SynExpr.Ident id, None ->
+        match annotationAt cx.Ft cx.Annotations id.idText e.Range with
+        // Bound above, so following a name's value to another name's ends.
+        | Some { Type = None; Value = Some value } when Position.posGeq e.Range.Start value.Range.End ->
+            (if isTextValue cx value then [ OperandKind.Text ] else []), true
+        | Some _ -> annotated id.idText, true
+        // Bound outside this file: opened from a module, if every module of the project that declares it agrees.
+        | None ->
+            (if moduleText (fun _ -> true) id.idText then
+                 [ OperandKind.Text ]
+             else
+                 []),
+            false
     | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _), None ->
         match ids |> List.map (fun i -> i.idText) with
+        | [ "Environment"; "NewLine" ]
+        | [ "System"; "Environment"; "NewLine" ]
+        | [ "String"; "Empty" ]
+        | [ "System"; "String"; "Empty" ] -> [ OperandKind.Text ], true
+        | path when
+            path.Length > 1
+            && moduleText ((=) path.[path.Length - 2]) (List.last path)
+            && (annotationAt cx.Ft cx.Annotations path.Head e.Range).IsNone
+            ->
+            [ OperandKind.Text ], true
         | [ ty; ("Now" | "UtcNow" | "Today") ]
         | [ "System"; ty; ("Now" | "UtcNow" | "Today") ] when pointInTimeTypes.Contains ty ->
             [ OperandKind.PointInTime ], true
@@ -3985,8 +4085,56 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
         | [ "TimeSpan"; f ]
         | [ "System"; "TimeSpan"; f ] when f.StartsWith("From", StringComparison.Ordinal) ->
             [ OperandKind.Duration ], true
+        | [ "String"; ("Join" | "Concat" | "Format") ]
+        | [ "System"; "String"; ("Join" | "Concat" | "Format") ] -> [ OperandKind.Text ], true
+        | _ :: _ :: _ as path when List.last path = "ToString" -> [ OperandKind.Text ], true
         | _ -> [], false
+    | SynExpr.App(funcExpr = SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _))), None when
+        not ids.IsEmpty && (List.last ids).idText = "ToString"
+        ->
+        [ OperandKind.Text ], true
+    | Sum _, None when isTextValue cx e -> [ OperandKind.Text ], true
     | _ -> [], false
+
+/// Whether a value is text, so that an unannotated name bound to it is. Every arm of an `if` or a
+/// `match` has the one type, so one arm that is text settles it. Each value is read once: a chain
+/// of sums names the one before it several times over.
+and private isTextValue (cx: FileScan) (e: SynExpr) : bool =
+    match cx.TextValues.TryGetValue e.Range with
+    | true, known -> known
+    | _ ->
+        let text = readsAsText cx e
+        cx.TextValues.[e.Range] <- text
+        text
+
+and private readsAsText (cx: FileScan) (e: SynExpr) : bool =
+    match e with
+    | SynExpr.Paren(inner, _, _, _) -> isTextValue cx inner
+    | SynExpr.LetOrUse lu -> isTextValue cx lu.Body
+    | SynExpr.Sequential(expr2 = last) -> isTextValue cx last
+    | SynExpr.IfThenElse(thenExpr = t; elseExpr = Some f) -> isTextValue cx t || isTextValue cx f
+    | SynExpr.Match(clauses = clauses) ->
+        clauses
+        |> List.exists (fun (SynMatchClause(resultExpr = arm)) -> isTextValue cx arm)
+    | SynExpr.TryWith(tryExpr = body)
+    | SynExpr.TryFinally(tryExpr = body) -> isTextValue cx body
+    | Sum(lhs, rhs) -> isStringConcat cx lhs rhs
+    | _ -> isCertainText (operandEvidence cx e)
+
+and private isCertainText (kinds: OperandKind list, certain: bool) =
+    certain && not kinds.IsEmpty && kinds |> List.forall ((=) OperandKind.Text)
+
+/// Whether `lhs + rhs` joins two strings: one operand is text, and the other may be. The operand
+/// order swaps only when `+` concatenates both ways: a type may declare `(+) : string * T -> T`
+/// and no `T * string`.
+and private isStringConcat (cx: FileScan) (lhs: SynExpr) (rhs: SynExpr) : bool =
+    let isText (e: SynExpr) =
+        isStringish cx.TypeIndex e || isCertainText (operandEvidence cx e)
+
+    let mayBeText (e: SynExpr) =
+        isText e || fst (operandEvidence cx e) |> List.forall ((=) OperandKind.Text)
+
+    (isText lhs || isText rhs) && mayBeText lhs && mayBeText rhs
 
 let private operandKinds (cx: FileScan) (e: SynExpr) = fst (operandEvidence cx e)
 
@@ -4153,29 +4301,12 @@ let private binaryRows (cx: FileScan) (opExpr: SynExpr) (lhs: SynExpr) (rhs: Syn
     let mk, whole, isPinned, swapWithin, isPipelineStage =
         mk cx, whole cx, isPinned cx, swapWithin cx.Ft, isPipelineStage cx.TypeIndex
 
-    let isText (e: SynExpr) =
-        isStringish typeIndex e
-        || (match operandEvidence cx e with
-            | [], _
-            | _, false -> false
-            | kinds, true -> kinds |> List.forall ((=) OperandKind.Text))
-    // The operand order swaps only when `+` concatenates both ways: a type may declare
-    // `(+) : string * T -> T` and no `T * string`.
-    let mayBeText (e: SynExpr) =
-        isText e || operandKinds cx e |> List.forall ((=) OperandKind.Text)
-
     [
         match opIdent opExpr with
         | Some(name, mOp) ->
             // `+` on strings has no `-`; the operand SWAP is the row that serves it
             // instead (row 7): for template building the order IS the semantics.
-            let stringConcat =
-                name = "op_Addition"
-                && (isText lhs || isText rhs)
-                && mayBeText lhs
-                && mayBeText rhs
-
-            if stringConcat then
+            if name = "op_Addition" && isStringConcat cx lhs rhs then
                 let ls = offsetAt ft lhs.Range.StartLine lhs.Range.StartColumn
                 let le = offsetAt ft lhs.Range.EndLine lhs.Range.EndColumn
                 let rs = offsetAt ft rhs.Range.StartLine rhs.Range.StartColumn
@@ -4622,6 +4753,7 @@ let private candidatesInFile
             ShorthandBodies = shorthandBodies ft exprs
             JoinRelations = joinRelationSpans ft exprs
             Annotations = annotations
+            TextValues = Dictionary()
             Decls = decls
         }
 
