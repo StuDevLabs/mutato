@@ -805,7 +805,8 @@ internal sealed partial class WarmSweep
                 envelope,
                 one,
                 span,
-                alone: "warm-first-confirm");
+                alone: "warm-first-confirm",
+                cleanReplay: true);
             // The drift watch times the deciding run alone: a confirmation rerun isn't the worker slowing.
             lastRunAt += Time.GetTimestamp() - confirmStart;
             if (confirm is null && !sweep.abort.IsCancellationRequested)
@@ -813,16 +814,30 @@ internal sealed partial class WarmSweep
                 await RefuseOnHostErrorAsync();
             }
 
-            return confirm is
+            if (confirm is not
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    GuardKill: false,
+                    WorkerExiting: false,
+                    CarriedFrom: 0,
+                    KilledBy: { } again
+                }
+                || !string.Equals(again, killer, StringComparison.Ordinal))
             {
-                Failed: > 0,
-                Cancelled: false,
-                GuardKill: false,
-                WorkerExiting: false,
-                CarriedFrom: 0,
-                KilledBy: { } again
+                return false;
             }
-                && string.Equals(again, killer, StringComparison.Ordinal);
+
+            // Verify the worker is still clean after the confirmation run so unchecked mutant state cannot
+            // carry over to the next mutant in this worker (never reusing res.CleanReplay from before).
+            if (confirm.Value.CleanReplay is { } inline)
+            {
+                Interlocked.Increment(ref sweep.Reads.Replay.Replays);
+                Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Math.Round(inline.Ms));
+                return killVouched = inline.Passed;
+            }
+
+            return killVouched = await ReplaysCleanAsync(killer);
         }
 
         // A failure another mutant's kill already had word for word: the same test, the same whole

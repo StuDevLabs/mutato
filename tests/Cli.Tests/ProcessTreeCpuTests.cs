@@ -81,7 +81,7 @@ public class ProcessTreeCpuTests
         };
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add(
-            "awk 'BEGIN{s=0; for(i=0;i<8000000;i++) s+=i; print \"READY\"; fflush(); getline < \"/dev/stdin\"}'");
+            "awk 'BEGIN{s=0; for(i=0;i<8000000;i++) s+=i; print \"READY\"; fflush(); getline < \"/dev/stdin\"}'; read _");
 
         using var parent = Process.Start(psi)!;
         try
