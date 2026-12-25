@@ -259,4 +259,71 @@ public class NativeLibraryHintTests
             await Assert.That(string.Join('\n', lines)).Contains("'duckdb'");
         }
     }
+
+    [Test]
+    public async Task A_worker_the_missing_library_took_down_gets_the_same_hint()
+    {
+        // SkiaSharp's finalizer throws on the library its initializer couldn't load, which ends the process.
+        Touch("App.Tests/bin/mutato-Debug/net9.0/App.Tests.dll");
+        var output = Path.Combine(dir, "App.Tests", "bin", "mutato-Debug", "net9.0");
+        const string stderr = """
+            Unhandled exception. System.TypeInitializationException: The type initializer for 'SkiaSharp.SKObject' threw an exception.
+             ---> System.DllNotFoundException: Unable to load shared library 'libSkiaSharp' or one of its dependencies.
+               at SkiaSharp.SKNativeObject.Finalize()
+            """;
+
+        var said = BaselineFailures.CrashMessage(stderr, output, dir, null);
+
+        await Assert.That(said).StartsWith("coverage pass crashed");
+        await Assert.That(said).Contains(stderr);
+        await Assert.That(said).Contains("hint: the test process couldn't load the native library 'SkiaSharp', and the "
+            + $"test output ({Path.Combine("App.Tests", "bin", "mutato-Debug", "net9.0")}) holds no copy of it.");
+    }
+
+    [Test]
+    public async Task A_managed_assembly_or_another_platforms_library_is_no_copy_of_it()
+    {
+        // SkiaSharp brings its managed SkiaSharp.dll, and the native library of Windows and macOS only.
+        const string failure = "T.Draws — System.DllNotFoundException : Unable to load shared library 'libSkiaSharp' or";
+        var managed = Touch("App.Tests/bin/net9.0/SkiaSharp.dll");
+        File.Copy(typeof(BaselineFailures).Assembly.Location, managed, overwrite: true);
+        var output = Path.GetDirectoryName(managed)!;
+
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure], output, dir, null)!)
+            .Contains("holds no copy of it.").And.DoesNotContain("another platform");
+
+        Touch("App.Tests/bin/net9.0/runtimes/win-x64/native/libSkiaSharp.dll");
+
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure], output, dir, null)!)
+            .Contains("holds no copy of it.").And.Contains("it has one for another platform ("
+                + Path.Combine("runtimes", "win-x64", "native", "libSkiaSharp.dll") + ")");
+    }
+
+    [Test]
+    public async Task A_dll_the_import_names_is_a_copy_unless_it_is_a_windows_one()
+    {
+        // Off Windows the runtime tries an import's name as written, so foo.dll may hold an ELF library.
+        const string failure = "T.Calls — System.DllNotFoundException : Unable to load shared library 'foo.dll' or one";
+        var library = Touch("App.Tests/bin/net9.0/foo.dll", "\u007fELF");
+        var output = Path.GetDirectoryName(library)!;
+
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure], output, dir, null)!)
+            .Contains("though the test output has foo.dll");
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure.Replace("foo.dll", "foo")], output, dir, null)!)
+            .Contains("it has one for another platform (foo.dll)");
+
+        File.WriteAllText(library, "MZ");
+
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure], output, dir, null)!)
+            .Contains("it has one for another platform (foo.dll)");
+    }
+
+    [Test]
+    public async Task A_crash_with_another_cause_gets_no_native_library_hint()
+    {
+        await Assert.That(BaselineFailures.CrashMessage("Stack overflow.", TestOutput, dir, null))
+            .IsEqualTo("coverage pass crashed — the warm host died running the suite. Worker stderr:"
+                + Environment.NewLine + "Stack overflow.");
+        await Assert.That(BaselineFailures.CrashMessage(null, TestOutput, dir, null)).EndsWith("(no stderr captured)");
+    }
 }

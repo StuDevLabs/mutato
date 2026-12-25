@@ -1,3 +1,5 @@
+using Mutato;
+
 namespace FscRewriter.Tests;
 
 /// <summary>
@@ -179,6 +181,39 @@ public class CarveOutTests
         await Assert.That(r.Catalog).Contains(m => m.MethodName.Contains("Kept")).Because(r.Dump());
         await Assert.That(r.Catalog.Where(m => m.MethodName.Contains("Cancel") && m.Category == "BlockRemoval"))
             .IsEmpty().Because(r.Dump());
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+    }
+
+    [Test]
+    public async Task The_assert_keyword_is_an_invariant()
+    {
+        // F# compiles `assert` to Debug.Assert: nothing in one is mutated, it is not removed, and each counts once
+        // among the exclusions, as a Debug.Assert call does.
+        var r = Snippets.Rewrite("""
+            namespace Probe
+
+            open System.Diagnostics
+
+            module Asserts =
+                let keyword (xs: int list) =
+                    assert (xs.Length > 0)
+                    assert(List.exists (fun x -> x = 1) xs)
+                    if xs.IsEmpty then assert false
+                    printfn "%d" 1
+                let call (xs: int list) =
+                    Debug.Assert(xs.Length > 0)
+                    Debug.Assert (xs.Length > 0, "none")
+                    printfn "%d" 1
+                let kept (xs: int list) = xs.Length > 0
+            """);
+
+        string[] inAsserts = ["BlockRemoval", "Comparison", "Equality", "ModuleFn", "LogicalOperand"];
+        await Assert.That(r.Catalog.Where(m => m.MethodName != "kept" && inAsserts.Contains(m.Category))).IsEmpty()
+            .Because(r.Dump());
+        await Assert.That(r.Catalog).Contains(m => m.MethodName == "kept" && m.Category == "Comparison")
+            .Because(r.Dump());
+        await Assert.That(r.Recovery!.ExcludedCount(Exclusions.Invariant, Exclusions.Call)).IsEqualTo(5)
+            .Because(r.Dump());
         await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
     }
 

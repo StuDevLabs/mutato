@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Mutato.HostContract;
 
@@ -64,6 +65,18 @@ public static class TestText
         n += Encoding.UTF8.GetBytes(text.AsSpan(start), bytes.AsSpan(n));
         return bytes[..n];
     }
+
+    /// <summary>
+    /// <paramref name="text"/> without terminal escape sequences: the colours a tool the test ran wrote for its own
+    /// terminal, which a report shows as noise and a terminal acts on. Text without one comes back as it is.
+    /// </summary>
+    public static string StripTerminalEscapes(string text) =>
+        text.Contains('\x1b') ? TerminalEscape.Replace(text, "") : text;
+
+    // A CSI sequence (colours, cursor moves), an OSC one (titles, links) up to its terminator, or a charset switch
+    // (ESC ( B); of anything else, the ESC alone, as what follows it can be the message's own text.
+    private static readonly Regex TerminalEscape = new(
+        @"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]+[0-~])?", RegexOptions.CultureInvariant);
 
     private static int IndexOfLoneSurrogate(string text, int from)
     {

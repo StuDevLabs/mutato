@@ -32,6 +32,19 @@ public class TestTextTests
     }
 
     [Test]
+    [Arguments("\e[41m\e[37m  This is not tsc \e[0m", "  This is not tsc ")]
+    [Arguments("run \e[1mnpm\e[0m, \e[38;5;208mthen\e[39m", "run npm, then")]
+    [Arguments("\e]8;;https://a.test\e\\link\e]8;;\a", "link")]
+    [Arguments("reset\e(B\e[m.", "reset.")]
+    [Arguments("cut \e[", "cut [")]
+    [Arguments("a\eHello", "aHello")]
+    [Arguments("array[0] [31m", "array[0] [31m")]
+    public async Task Terminal_escapes_are_left_out_and_the_text_around_them_kept(string text, string expected)
+    {
+        await Assert.That(TestText.StripTerminalEscapes(text)).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task Names_that_differ_only_in_their_lone_surrogates_hash_apart()
     {
         // UTF-8 turns both into the same replacement character, so both rows of a theory would get one uid.

@@ -161,7 +161,9 @@ internal sealed class RunSink : IMutatoRunSink
     public void Result(string uid, bool passed, double millis, string? failDetail)
     {
         // A message quotes the values it compared, as a name does its arguments (see CaseStarting).
-        failDetail = failDetail is null ? null : TestText.EscapeLoneSurrogates(failDetail);
+        failDetail = failDetail is null
+            ? null
+            : TestText.EscapeLoneSurrogates(TestText.StripTerminalEscapes(failDetail));
         bool firstFailure;
         lock (this)
         {
