@@ -570,7 +570,7 @@ internal sealed partial class WarmSweep
                 }
                 && sweep.replayable.GetValueOrDefault(killer, true))
             {
-                if (await ReplayCleanOrConsumeAsync(killer))
+                if (await ReplayCleanOrConsumeAsync(killer) && await ConfirmsWarmFirstKillAsync(killer))
                 {
                     replayPassed = true;
                     reread = KillReread.None;
@@ -777,6 +777,52 @@ internal sealed partial class WarmSweep
 
             return clean is { Failed: 0, Cancelled: false } replayed
                 && !replayed.UnderRan(1);
+        }
+
+        // After a warm-first kill's clean replay passes, run the killer once more with this mutant active in the same
+        // worker. One-shot state left behind by an earlier mutant was cleared by the first failing run and the passing
+        // clean replay, so only a kill this mutant itself reproduces fails again here; anything else falls through to
+        // the fresh-worker recheck.
+        private async Task<bool> ConfirmsWarmFirstKillAsync(string killer)
+        {
+            if (sweep.abort.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            var confirmStart = Time.GetTimestamp();
+            var one = tests.Where(x => x.Uid == killer).Take(1).ToArray();
+            if (one.Length == 0)
+            {
+                one = [(killer, tmo)];
+            }
+
+            var confirm = await sweep.RunOnAsync(
+                lane.Worker,
+                m.Id,
+                tmo,
+                inact,
+                envelope,
+                one,
+                span,
+                alone: "warm-first-confirm");
+            // The drift watch times the deciding run alone: a confirmation rerun isn't the worker slowing.
+            lastRunAt += Time.GetTimestamp() - confirmStart;
+            if (confirm is null && !sweep.abort.IsCancellationRequested)
+            {
+                await RefuseOnHostErrorAsync();
+            }
+
+            return confirm is
+            {
+                Failed: > 0,
+                Cancelled: false,
+                GuardKill: false,
+                WorkerExiting: false,
+                CarriedFrom: 0,
+                KilledBy: { } again
+            }
+                && string.Equals(again, killer, StringComparison.Ordinal);
         }
 
         // A failure another mutant's kill already had word for word: the same test, the same whole

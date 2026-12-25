@@ -61,4 +61,53 @@ public class ProcessTreeCpuTests
             catch { }
         }
     }
+
+    [Test]
+    public async Task Linux_tree_cpu_includes_live_unreaped_child_cpu()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+
+        // Busy child burns >50 ms of CPU, signals READY while still alive, and blocks on stdin so
+        // it has not been reaped (cutime/cstime stays 0 on the parent shell). Only live-child
+        // traversal can observe its CPU.
+        var psi = new ProcessStartInfo("/bin/sh")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardInput = true,
+        };
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add(
+            "awk 'BEGIN{s=0; for(i=0;i<8000000;i++) s+=i; print \"READY\"; fflush(); getline < \"/dev/stdin\"}'");
+
+        using var parent = Process.Start(psi)!;
+        try
+        {
+            var line = await parent.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await Assert.That(line).IsEqualTo("READY");
+
+            parent.Refresh();
+            var ownOnly = parent.TotalProcessorTime;
+            var withChildren = ProcessTreeCpu.TryRead(parent);
+
+            await Assert.That(withChildren).IsNotNull();
+            await Assert.That(withChildren!.Value).IsGreaterThan(ownOnly + TimeSpan.FromMilliseconds(20));
+        }
+        finally
+        {
+            try
+            {
+                parent.StandardInput.WriteLine();
+            }
+            catch { }
+            try
+            {
+                parent.Kill(entireProcessTree: true);
+            }
+            catch { }
+        }
+    }
 }
