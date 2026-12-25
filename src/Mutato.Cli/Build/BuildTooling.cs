@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -915,6 +916,9 @@ internal sealed class BuildTooling
     {
         "BaseIntermediateOutputPath",
         "BaseOutputPath",
+        "OutDir",
+        "OutputPath",
+        "IntermediateOutputPath",
         "CscToolPath",
         "CscToolExe",
         "DotnetFscCompilerPath",
@@ -981,7 +985,7 @@ internal sealed class BuildTooling
     }
 
     static string FormatPropArg(string prefix, string name, string value) =>
-        $"{prefix}{name}={value.Replace(";", "%3B")}";
+        $"{prefix}{name}={value.Replace(";", "%3B").Replace(",", "%2C")}";
 
     /// <summary>The <c>/p:Name=Value</c> arguments for <c>dotnet build</c>: <see cref="DefaultBuildProperties"/>
     /// with any user overrides applied, any <c>null</c>-unset defaults omitted, and any extra user properties
@@ -1035,8 +1039,8 @@ internal sealed class BuildTooling
             : "msbuild: " + string.Join(", ", userProperties
                 .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
                 .Select(kv => kv.Value is null
-                    ? $"{kv.Key}=<unset>"
-                    : $"{kv.Key}={kv.Value.Replace("\r", "\\r").Replace("\n", "\\n")}"));
+                    ? $"{kv.Key.ToLowerInvariant()}=null"
+                    : $"{kv.Key.ToLowerInvariant()}=\"{JsonEncodedText.Encode(kv.Value, JavaScriptEncoder.UnsafeRelaxedJsonEscaping)}\""));
 
     /// <summary>Human-readable summary of user-set MSBuild properties for setup output.</summary>
     internal static string FormatBuildProperties(IReadOnlyDictionary<string, string?> userProperties) =>
