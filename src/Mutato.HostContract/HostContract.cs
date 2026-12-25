@@ -101,6 +101,12 @@ public interface IMutatoXunitDriver
     /// <summary>One full pass in the runner's canonical order, discovering again as it goes.</summary>
     Task RunAllAsync(IMutatoRunSink sink);
 
+    /// <summary>Notifies the host whenever the runner transitions into or out of running a single test case with
+    /// no sibling collection active, so coverage recording can take its process-wide fast path.</summary>
+    void PublishSingleTest(Action<bool> publish)
+    {
+    }
+
     /// <summary>Run the discovered cases with these uids, or all of them for an empty list. Uids
     /// discovery did not see are skipped. The token stops xUnit scheduling further cases and cancels
     /// the ones running. When <paramref name="failFast"/> is true and more than one case is requested, the

@@ -86,10 +86,12 @@ module internal MutantContext =
 
             cell "SeenOnly" (Array.zeroCreate<bool> 1)
             cell "Seen" (Array.zeroCreate<bool[]> 1)
+            cell "AsyncFlow" (Array.zeroCreate<bool> 1)
             cell "RunningTest" (Array.zeroCreate<string> 1)
             cell "GuardFired" (Array.zeroCreate<int> 1)
             cell "TestGen" (Array.zeroCreate<int> 1)
             cell "GenMemo" (Array.zeroCreate<int[]> 1)
+            cell "FastMemo" (Array.zeroCreate<int[]> 1)
             cell "Reached" (Array.zeroCreate<bool> 1)
             cell "ReachTests" (Array.zeroCreate<HashSet<string>> 1)
             cell "ReachHits" (Array.zeroCreate<int> 1)
@@ -113,9 +115,11 @@ module internal MutantContext =
     let private resolver: Func<string>[] = read "Resolver"
     let private seenOnly: bool[] = read "SeenOnly"
     let private seen: bool[][] = read "Seen"
+    let private asyncFlow: bool[] = read "AsyncFlow"
     let private runningTest: string[] = read "RunningTest"
     let private testGen: int[] = read "TestGen"
     let private genMemo: int[][] = read "GenMemo"
+    let private fastMemo: int[][] = read "FastMemo"
     let private reached: bool[] = read "Reached"
     let private reachTests: HashSet<string>[] = read "ReachTests"
     let private reachHits: int[] = read "ReachHits"
@@ -196,12 +200,16 @@ module internal MutantContext =
         let test = resolveTest &offFlow
         let offFlow = offFlow
 
+        let suppressStamp =
+            asyncFlow.[0] && String.Equals(test, "*", StringComparison.Ordinal)
+
         lock gate (fun () ->
             record mutantId test offFlow
             let mutable gens = genMemo.[0]
 
             if
-                not (isNull gens)
+                not suppressStamp
+                && not (isNull gens)
                 && uint32 mutantId < uint32 memoCap
                 && Volatile.Read(&testGen.[0]) = gen
             then
@@ -284,7 +292,17 @@ module internal MutantContext =
     // what is recorded and compared is the run's global one, base plus it.
     let IsActive (mutantId: int) : bool =
         let id = mutantId + idBase
-        Hit id
+
+        if recording.[0] then
+            let fast = fastMemo.[0]
+
+            if
+                isNull fast
+                || uint32 id >= uint32 fast.Length
+                || fast.[id] <> Volatile.Read(&testGen.[0])
+            then
+                Hit id
+
         let active = activeId.[0] = id
 
         if active then

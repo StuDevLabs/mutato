@@ -124,5 +124,6 @@ public class TestHostEnvTests
         TestHostEnv.Scrub(psi);
         await Assert.That(psi.Environment["Verify_AssertOnly"]).IsEqualTo("true");
         await Assert.That(psi.Environment["Verify_FailFast"]).IsEqualTo("true");
+        await Assert.That(psi.Environment["SNAPSHOOTER_STRICT_MODE"]).IsEqualTo("true");
     }
 }

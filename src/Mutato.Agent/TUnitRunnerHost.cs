@@ -46,6 +46,7 @@ internal sealed class TUnitRunnerHost : ITestHost
         }
 
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
+        MutantContext.AsyncFlow = true;
         return new TUnitRunnerHost(driver, SetUpDeclarations.Read(testDll));
     }
 

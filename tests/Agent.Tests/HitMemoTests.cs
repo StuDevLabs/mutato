@@ -308,4 +308,119 @@ public class HitMemoTests
             MutantContext.Hit(30);
             await Assert.That(MutantContext.Coverage[30]).IsEquivalentTo(new[] { "C" });
         });
+
+    [Test]
+    public async Task Single_test_fast_path_skips_resolver_until_parallel_or_boundary() =>
+        await Recording(async host =>
+        {
+            host.Current = "A";
+            MutantContext.SetSingleTest(true);
+            try
+            {
+                for (var i = 0; i < 500; i++)
+                {
+                    MutantContext.IsActive(11);
+                }
+
+                await Assert.That(host.Resolved).IsEqualTo(1);
+
+                // Entering a type initializer disables the fast memo so TypeInit is still recorded.
+                MutantContext.EnterTypeInit();
+                try
+                {
+                    MutantContext.IsActive(11);
+                }
+                finally
+                {
+                    MutantContext.ExitTypeInit();
+                }
+
+                // Leaving single-test mode disables the fast memo so concurrent test changes are seen.
+                MutantContext.SetSingleTest(false);
+                host.Current = "B";
+                MutantContext.IsActive(11);
+
+                await Assert.That(MutantContext.Coverage[11]).IsEquivalentTo(new[]
+                {
+                    "A",
+                    "B",
+                    MutantContext.TypeInit
+                });
+            }
+            finally
+            {
+                MutantContext.SetSingleTest(false);
+            }
+        });
+
+    [Test]
+    public async Task AsyncFlow_memoizes_per_execution_context_across_concurrent_tests() =>
+        await Recording(async host =>
+        {
+            var flow = new AsyncLocal<string?>();
+            MutantContext.CurrentTestResolver = () =>
+            {
+                Interlocked.Increment(ref host.Resolved);
+                return flow.Value;
+            };
+            MutantContext.AsyncFlow = true;
+            try
+            {
+                using var bothStarted = new Barrier(2);
+                var t1 = Task.Run(() =>
+                {
+                    flow.Value = "T1";
+                    bothStarted.SignalAndWait();
+                    for (var i = 0; i < 1000; i++)
+                    {
+                        MutantContext.Hit(21);
+                    }
+                });
+                var t2 = Task.Run(() =>
+                {
+                    flow.Value = "T2";
+                    bothStarted.SignalAndWait();
+                    for (var i = 0; i < 1000; i++)
+                    {
+                        MutantContext.Hit(21);
+                    }
+                });
+                await Task.WhenAll(t1, t2);
+
+                await Assert.That(MutantContext.Coverage[21]).IsEquivalentTo(new[] { "T1", "T2" });
+                // Each concurrent ExecutionContext resolved once instead of 1000 times.
+                await Assert.That(host.Resolved).IsLessThanOrEqualTo(4);
+            }
+            finally
+            {
+                MutantContext.AsyncFlow = false;
+            }
+        });
+
+    [Test]
+    public async Task Single_test_off_flow_sentinel_hit_does_not_hide_running_test_attribution() =>
+        await Recording(async host =>
+        {
+            MutantContext.AsyncFlow = true;
+            MutantContext.SetSingleTest(true);
+            try
+            {
+                // Off-flow hit resolves to "*" first in single-test mode.
+                host.Current = null;
+                MutantContext.IsActive(31);
+
+                // The running test's own hit on the same mutant must still record its id.
+                host.Current = "A";
+                MutantContext.IsActive(31);
+                MutantContext.IsActive(31);
+
+                await Assert.That(MutantContext.Coverage[31]).IsEquivalentTo(new[] { "*", "A" });
+                await Assert.That(host.Resolved).IsEqualTo(2);
+            }
+            finally
+            {
+                MutantContext.SetSingleTest(false);
+                MutantContext.AsyncFlow = false;
+            }
+        });
 }

@@ -58,9 +58,11 @@ public class StartupCoverageTests
         string ReasonOf(string replacement) =>
             nodes.Single(m => m["replacement"]!.GetValue<string>() == replacement)["statusReason"]!.GetValue<string>();
 
-        // A named test fails on it in a fresh worker (directly or on a second read): a kill that needed no cold run.
+        // A named test fails on it in a warm lane (clean-replayed) or fresh worker: a kill that needed no cold run.
         await Assert.That(StatusOf("x / 2")).IsEqualTo("Killed");
-        await Assert.That(ReasonOf("x / 2")).StartsWith("fresh worker, a warm-first kill");
+        var reason = ReasonOf("x / 2");
+        await Assert.That(reason.StartsWith("warm lane:", StringComparison.Ordinal)
+            || reason.StartsWith("fresh worker, a warm-first kill", StringComparison.Ordinal)).IsTrue().Because(reason);
         // The named test passes and only the startup value is pinned. Keeping the warm reading
         // would make this a false survivor, so it has to reach the cold run.
         await Assert.That(StatusOf("x - 10")).IsEqualTo("Killed");
@@ -69,7 +71,7 @@ public class StartupCoverageTests
         await Assert.That(StatusOf("x - 5")).IsEqualTo("Survived");
         await Assert.That(ReasonOf("x - 5")).StartsWith("cold one-shot (covered outside any test context)");
         await Assert.That(r.StdOut).Contains(
-            "6 mutant(s) also hit outside any test ran warm first: 2 killed there and again in a fresh worker, 4 went on to a cold");
+            "6 mutant(s) also hit outside any test ran warm first: 2 killed there, 4 went on to a cold");
 
         // A survivor exists; with no break threshold the run still exits 0.
         await Assert.That(r.ExitCode).IsEqualTo(0);
@@ -98,6 +100,74 @@ public class StartupCoverageTests
 
         var warmFirst = Harness.ReportMutantNodes(report)
             .Single(m => m["replacement"]!.GetValue<string>() == "x - 5");
+        await Assert.That(r.StdOut).Contains("replay    :").Because(r.Merged);
+        await Assert.That(warmFirst["status"]!.GetValue<string>()).IsEqualTo("Survived").Because(r.Merged);
+        await Assert.That(warmFirst["statusReason"]!.GetValue<string>())
+            .StartsWith("cold one-shot (covered outside any test context)");
+    }
+
+    /// <summary>An earlier mutant leaves one-shot static state that the killer test reads and
+    /// clears: the warm run fails, clean replay passes because the state is gone, and only
+    /// reproducing the failure with the mutant active again (or in a fresh worker) proves the
+    /// mutant caused it. The warm-first mutant must still fall through to fresh confirmation
+    /// and then the cold run, surviving honestly.</summary>
+    [Test]
+    public async Task Warm_first_kill_from_one_shot_leftover_state_does_not_stand()
+    {
+        var root = Harness.CopyFixture("WarmFirstLeftovers", "warm-first-oneshot-leftovers");
+        var testFile = Path.Combine(root, "WarmFirstLeftovers.Tests", "LeftoverTests.cs");
+        File.WriteAllText(testFile, """
+            using WarmFirstLeftovers;
+
+            [assembly: AssemblyFixture(typeof(WarmFirstLeftovers.Tests.AppFixture))]
+
+            namespace WarmFirstLeftovers.Tests;
+
+            public sealed class AppFixture
+            {
+                public int Value { get; } = Target.WarmFirst(1);
+            }
+
+            public class LeftoverTests
+            {
+                private static bool _poisoned;
+
+                public LeftoverTests(AppFixture app) => _ = app;
+
+                [Fact]
+                public void Fails_once_on_leftover_state_and_clears_it()
+                {
+                    var earlier = Target.Earlier(1);
+                    _ = Target.WarmFirst(1);
+                    if (earlier != 3)
+                    {
+                        _poisoned = true;
+                        return;
+                    }
+
+                    if (_poisoned)
+                    {
+                        _poisoned = false;
+                        Assert.Fail("one-shot leftover from earlier mutant");
+                    }
+                }
+            }
+            """);
+
+        var report = Path.Combine(Harness.ScratchDir("warm-first-oneshot-leftovers-out"), "report.json");
+        var r = Harness.MutateIn(root,
+            "--project", Path.Combine(root, "WarmFirstLeftovers", "WarmFirstLeftovers.csproj"),
+            "--test-project", Path.Combine(root, "WarmFirstLeftovers.Tests", "WarmFirstLeftovers.Tests.csproj"),
+            "--json", report,
+            "--no-recheck",
+            "--workers", "1");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        await Assert.That(File.Exists(report)).IsTrue().Because("no JSON report:\n" + r.Merged);
+
+        var warmFirst = Harness.ReportMutantNodes(report)
+            .Single(m => m["replacement"]!.GetValue<string>() == "x - 5");
+        await Assert.That(r.StdOut).Contains("replay    :").Because(r.Merged);
         await Assert.That(warmFirst["status"]!.GetValue<string>()).IsEqualTo("Survived").Because(r.Merged);
         await Assert.That(warmFirst["statusReason"]!.GetValue<string>())
             .StartsWith("cold one-shot (covered outside any test context)");

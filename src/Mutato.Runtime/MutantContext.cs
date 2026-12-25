@@ -49,10 +49,12 @@ namespace Mutato
         private static readonly long[] _loopBudget;
         private static readonly bool[] _seenOnly;
         private static readonly bool[][] _seen; // box: mutantId -> already recorded, SeenOnly passes only
+        private static readonly bool[] _asyncFlow; // host's resolver is pure over ExecutionContext
         private static readonly string[] _runningTest; // box: the test a serial host is running, process-wide
         private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
         private static readonly int[] _testGen; // bumped by TestChanged; never reused, so a stale stamp never matches
         private static readonly int[][] _genMemo; // box: mutantId -> generation it was recorded in; null = off
+        private static readonly int[][] _fastMemo; // box: non-null only when IsActive may skip Hit via _genMemo[0]
         private static readonly bool[] _reached; // the active mutant's own IsActive ran since the host's last BeginReach
         private static readonly HashSet<string>[] _reachTests; // box: the tests it ran in; null = not tracked
         private static readonly int[] _reachHits; // its hits since BeginReach, counted up to ReachHitCap
@@ -129,6 +131,11 @@ namespace Mutato
                     cells["Seen"] = new bool[1][];
                 }
 
+                if (!cells.ContainsKey("AsyncFlow"))
+                {
+                    cells["AsyncFlow"] = new bool[1];
+                }
+
                 if (!cells.ContainsKey("RunningTest"))
                 {
                     cells["RunningTest"] = new string[1];
@@ -143,6 +150,11 @@ namespace Mutato
                 {
                     cells["TestGen"] = new int[1];
                     cells["GenMemo"] = new int[1][];
+                }
+
+                if (!cells.ContainsKey("FastMemo"))
+                {
+                    cells["FastMemo"] = new int[1][];
                 }
 
                 if (!cells.ContainsKey("Reached"))
@@ -181,10 +193,12 @@ namespace Mutato
                 _loopBudget = (long[])cells["LoopBudget"];
                 _seenOnly = (bool[])cells["SeenOnly"];
                 _seen = (bool[][])cells["Seen"];
+                _asyncFlow = (bool[])cells["AsyncFlow"];
                 _runningTest = (string[])cells["RunningTest"];
                 _guardFired = (int[])cells["GuardFired"];
                 _testGen = (int[])cells["TestGen"];
                 _genMemo = (int[][])cells["GenMemo"];
+                _fastMemo = (int[][])cells["FastMemo"];
                 _reached = (bool[])cells["Reached"];
                 _reachTests = (HashSet<string>[])cells["ReachTests"];
                 _reachHits = (int[])cells["ReachHits"];
@@ -223,7 +237,23 @@ namespace Mutato
         /// needs no more, and attributing every hit is most of what that pass costs on a hot suite.</summary>
         public static bool SeenOnly
         {
-            get => _seenOnly[0]; set => _seenOnly[0] = value;
+            get => _seenOnly[0];
+            set
+            {
+                _seenOnly[0] = value;
+                if (value)
+                {
+                    _fastMemo[0] = null;
+                }
+            }
+        }
+
+        /// <summary>True when the host's test resolver reads only from the current <see cref="ExecutionContext"/>
+        /// (xUnit v3, TUnit): while a thread stays in the same execution context, every hit belongs to the same test
+        /// and <see cref="Hit"/> skips resolving it once the mutant is recorded.</summary>
+        public static bool AsyncFlow
+        {
+            get => _asyncFlow[0]; set => _asyncFlow[0] = value;
         }
 
         /// <summary>
@@ -270,14 +300,54 @@ namespace Mutato
 
             // The memo is published only after the generation has moved off 0; until then hits take the
             // per-thread path.
-            if (_genMemo[0] == null)
+            var gens = _genMemo[0];
+            if (gens == null)
             {
                 lock (_gate)
                 {
-                    if (_genMemo[0] == null)
+                    gens = _genMemo[0];
+                    if (gens == null)
                     {
-                        _genMemo[0] = new int[1024];
+                        gens = new int[1024];
+                        _genMemo[0] = gens;
                     }
+                }
+            }
+
+            if (!_seenOnly[0] && Volatile.Read(ref _typeInitActive[0]) == 0)
+            {
+                Volatile.Write(ref _fastMemo[0], gens);
+            }
+        }
+
+        /// <summary>Called by a parallel host when transitioning into or out of running a single test case with
+        /// no sibling collection active. While true, hits can use the process-wide generation memo; when false,
+        /// hits fall back to the per-thread async-flow memo.</summary>
+        public static void SetSingleTest(bool active)
+        {
+            NextGeneration();
+            if (!active)
+            {
+                lock (_gate)
+                {
+                    Volatile.Write(ref _fastMemo[0], null);
+                    Volatile.Write(ref _genMemo[0], null);
+                }
+                return;
+            }
+
+            lock (_gate)
+            {
+                var gens = _genMemo[0];
+                if (gens == null)
+                {
+                    gens = new int[1024];
+                    _genMemo[0] = gens;
+                }
+
+                if (!_seenOnly[0] && Volatile.Read(ref _typeInitActive[0]) == 0)
+                {
+                    Volatile.Write(ref _fastMemo[0], gens);
                 }
             }
         }
@@ -317,9 +387,15 @@ namespace Mutato
 
             var id = mutantId + idBase;
             // Tested here as well as in Hit, so a run that isn't recording never calls it.
+            // When the process-wide generation memo is active (serial host, or single test in flight),
+            // an already-recorded mutant skips the Hit call entirely.
             if (_recording[0])
             {
-                Hit(id);
+                var gens = _fastMemo[0];
+                if (gens == null || (uint)id >= (uint)gens.Length || gens[id] != _testGen[0])
+                {
+                    Hit(id);
+                }
             }
             if (_activeId[0] != id)
             {
@@ -501,6 +577,19 @@ namespace Mutato
         private static bool[] _memoOffFlow;
         [ThreadStatic]
         private static int _memoEpoch;
+
+        private sealed class FlowMemo
+        {
+            public ExecutionContext LastEc;
+            public int[] Memo = new int[1024];
+            public int Tag;
+            public int Epoch = -1;
+            public string LastTest;
+        }
+
+        [ThreadStatic]
+        private static FlowMemo _tFlow;
+
         // A power of two above the initial 1,024 slots, so doubling lands on it exactly.
         private const int MemoCap = 1 << 18;
 
@@ -539,12 +628,111 @@ namespace Mutato
                 return;
             }
 
+            if (_asyncFlow[0])
+            {
+                var ec = ExecutionContext.Capture();
+                var flow = _tFlow;
+                if (flow != null && ec != null && ReferenceEquals(ec, flow.LastEc) && flow.Epoch == _coverageEpoch[0])
+                {
+                    var memo = flow.Memo;
+                    if ((uint)mutantId < (uint)memo.Length && memo[mutantId] == flow.Tag)
+                    {
+                        return;
+                    }
+                }
+
+                HitAsyncFlow(mutantId, ec);
+                return;
+            }
+
+            HitFallback(mutantId);
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HitAsyncFlow(int mutantId, ExecutionContext ec)
+        {
+            var epoch = Volatile.Read(ref _coverageEpoch[0]);
+            var test = ResolveTest(out var offFlow);
+            if (ec == null || offFlow || string.Equals(test, "*", StringComparison.Ordinal))
+            {
+                if (_tFlow != null)
+                {
+                    _tFlow.LastEc = null;
+                }
+                HitWithTest(mutantId, test, offFlow, epoch);
+                return;
+            }
+
+            var flow = _tFlow;
+            if (flow == null)
+            {
+                _tFlow = flow = new FlowMemo();
+            }
+
+            if (flow.Epoch != epoch)
+            {
+                Array.Clear(flow.Memo, 0, flow.Memo.Length);
+                flow.Tag = 0;
+                flow.LastTest = null;
+                flow.Epoch = epoch;
+            }
+
+            if (flow.Tag == 0 || !string.Equals(flow.LastTest, test, StringComparison.Ordinal))
+            {
+                var next = unchecked(flow.Tag + 1);
+                if (next == 0)
+                {
+                    Array.Clear(flow.Memo, 0, flow.Memo.Length);
+                    next = 1;
+                }
+                flow.Tag = next;
+                flow.LastTest = test;
+            }
+
+            flow.LastEc = ec;
+            bool inRange = (uint)mutantId < MemoCap;
+            var memo = flow.Memo;
+            if (inRange)
+            {
+                if (mutantId >= memo.Length)
+                {
+                    int size = memo.Length;
+                    while (size <= mutantId)
+                    {
+                        size *= 2;
+                    }
+                    Array.Resize(ref memo, size);
+                    flow.Memo = memo;
+                }
+                if (memo[mutantId] == flow.Tag)
+                {
+                    return;
+                }
+            }
+
+            lock (_gate)
+            {
+                Record(mutantId, test, false);
+            }
+            if (inRange)
+            {
+                memo[mutantId] = flow.Tag;
+            }
+        }
+
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        private static void HitFallback(int mutantId)
+        {
             // Per-test id from the resolver (xUnit.v3) or an AsyncLocal hook (TUnit);
             // otherwise a process sentinel so coverage still records "exercised".
             var test = ResolveTest(out var offFlow);
+            HitWithTest(mutantId, test, offFlow, Volatile.Read(ref _coverageEpoch[0]));
+        }
+
+        private static void HitWithTest(int mutantId, string test, bool offFlow, int epoch)
+        {
             var tests = _memoTests ?? (_memoTests = new string[1024]);
             var offs = _memoOffFlow ?? (_memoOffFlow = new bool[1024]);
-            var epoch = Volatile.Read(ref _coverageEpoch[0]);
             if (_memoEpoch != epoch)
             {
                 Array.Clear(tests, 0, tests.Length);
@@ -597,12 +785,20 @@ namespace Mutato
 
         // The first hit of a mutant in a generation: resolve, record, and stamp the generation, unless the
         // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
+        // On an AsyncFlow host (where RunningTest is null), an off-flow "*" hit must not stamp the shared memo,
+        // or a subsequent hit from the running test itself would skip Hit and drop that test's id.
         private static void HitOncePerTest(int mutantId, int gen)
         {
             var test = ResolveTest(out var offFlow);
+            var suppressStamp = _asyncFlow[0] && string.Equals(test, "*", StringComparison.Ordinal);
             lock (_gate)
             {
                 Record(mutantId, test, offFlow);
+                if (suppressStamp)
+                {
+                    return;
+                }
+
                 var gens = _genMemo[0];
                 if (gens != null && (uint)mutantId < MemoCap && Volatile.Read(ref _testGen[0]) == gen)
                 {
@@ -616,6 +812,10 @@ namespace Mutato
 
                         Array.Resize(ref gens, size);
                         _genMemo[0] = gens;
+                        if (!_seenOnly[0] && Volatile.Read(ref _typeInitActive[0]) == 0)
+                        {
+                            Volatile.Write(ref _fastMemo[0], gens);
+                        }
                     }
                     gens[mutantId] = gen;
                 }
@@ -714,13 +914,29 @@ namespace Mutato
         public static void EnterTypeInit()
         {
             _typeInitDepth.Value = _typeInitDepth.Value + 1;
-            Interlocked.Increment(ref _typeInitActive[0]);
+            lock (_gate)
+            {
+                Volatile.Write(ref _typeInitActive[0], _typeInitActive[0] + 1);
+                Volatile.Write(ref _fastMemo[0], null);
+            }
         }
 
         /// <summary>Closes what <see cref="EnterTypeInit"/> opened.</summary>
         public static void ExitTypeInit()
         {
-            Interlocked.Decrement(ref _typeInitActive[0]);
+            lock (_gate)
+            {
+                var remaining = _typeInitActive[0] - 1;
+                Volatile.Write(ref _typeInitActive[0], remaining);
+                if (remaining == 0 && !_seenOnly[0])
+                {
+                    var gens = _genMemo[0];
+                    if (gens != null)
+                    {
+                        Volatile.Write(ref _fastMemo[0], gens);
+                    }
+                }
+            }
             _typeInitDepth.Value = _typeInitDepth.Value - 1;
         }
 
@@ -799,6 +1015,7 @@ namespace Mutato
                 _seen[0] = null;
                 _typeInitMarked[0] = null;
                 _genMemo[0] = null;
+                _fastMemo[0] = null;
                 // A hit that read the old array before the null still compares against the generation:
                 // move it past every stamp in that array.
                 NextGeneration();

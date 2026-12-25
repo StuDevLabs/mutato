@@ -77,6 +77,8 @@ internal static class TestHostEnv
         {
             psi.Environment[QuirkSwitches.VerifyAssertOnlyVariable] = "true";
             psi.Environment[QuirkSwitches.VerifyFailFastVariable] = "true";
+            // Snapshooter: prevent auto-creating or accepting new snapshots on mismatch during mutation runs.
+            psi.Environment["SNAPSHOOTER_STRICT_MODE"] = "true";
         }
 
         // The GitHub Actions job summary. Test frameworks that ship a GitHub reporter (TUnit's

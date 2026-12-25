@@ -34,6 +34,8 @@ internal sealed class XunitDriverHost : ITestHost
         }
 
         MutantContext.CurrentTestResolver = driver.BuildCurrentTestResolver();
+        MutantContext.AsyncFlow = true;
+        driver.PublishSingleTest(MutantContext.SetSingleTest);
         return new XunitDriverHost(driver);
     }
 

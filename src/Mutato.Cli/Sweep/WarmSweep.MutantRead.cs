@@ -39,7 +39,8 @@ internal sealed partial class WarmSweep
         private readonly Lane lane;
         private readonly Mutant m;
         private readonly bool quietUi;
-        private readonly LaneQueue<Mutant> requeueQueue;
+        private readonly LaneQueue<QueuedMutant> requeueQueue;
+        private readonly int attempt;
         private readonly string[] covering;
         // How many of its covering tests it leaves out, having survived them in an earlier run.
         private readonly int leftOut;
@@ -105,13 +106,14 @@ internal sealed partial class WarmSweep
         private TimeProvider Time => sweep.pool.Time;
 
         public MutantRead(WarmSweep sweep, Lane lane, Mutant m, bool quietUi = false,
-            LaneQueue<Mutant>? requeueQueue = null)
+            LaneQueue<QueuedMutant>? requeueQueue = null, int attempt = 0)
         {
             this.sweep = sweep;
             this.lane = lane;
             this.m = m;
             this.quietUi = quietUi || sweep.auditPass;
             this.requeueQueue = requeueQueue ?? sweep.queue;
+            this.attempt = attempt;
             covering = sweep.CoveringOf(m);
             leftOut = sweep.RunsNarrowed(m) ? sweep.allCovering(m).Length - covering.Length : 0;
             ranUids = covering;
@@ -122,9 +124,10 @@ internal sealed partial class WarmSweep
             expectedMs = ExpectedMs(covering);
         }
 
-        // The reading was decided in a fresh worker: a carried failure, a kill's re-read, or an initial fresh reading
-        // that satisfied a kill re-read rule without spawning a second worker.
-        private bool DecidedFresh => carriedFrom > 0 || reread != KillReread.None || freshKill != KillReread.None;
+        // The reading was decided in a fresh worker: the first mutant in a fresh worker, a carried failure, a kill's
+        // re-read, or an initial fresh reading that satisfied a kill re-read rule without spawning a second worker.
+        private bool DecidedFresh =>
+            readingFresh || carriedFrom > 0 || reread != KillReread.None || freshKill != KillReread.None;
 
         // A warm survivor's fresh read, of whichever kind.
         private bool FreshRead => survivor.Read != SurvivorRead.None;
@@ -273,8 +276,7 @@ internal sealed partial class WarmSweep
         // replayed (not re-read fresh first, not already trusted by history, and no covering test known unreplayable).
         private bool CanInlineReplayFirst(bool ranFresh) =>
             CleanReplayOn && sweep.sweepKind == SweepKind.Scoring
-            && (ranFresh || (!(priors.WarmFirst && !priors.TypeInitFirst)
-                && !priors.RereadKill && !priors.SurvivedLastRun))
+            && (ranFresh || (!priors.RereadKill && !priors.SurvivedLastRun))
             && ((ranFresh && priors.SurvivedLastRun)
                 || (!priors.TrustedKill && !sweep.replayTrusted.Contains(m.Id)))
             && AllReplayable();
@@ -557,6 +559,25 @@ internal sealed partial class WarmSweep
             }
 
             var warmFirst = reread == KillReread.WarmFirst;
+            if (warmFirst && CleanReplayOn && sweep.sweepKind == SweepKind.Scoring
+                && res is
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    GuardKill: false,
+                    WorkerExiting: false,
+                    KilledBy: { } killer
+                }
+                && sweep.replayable.GetValueOrDefault(killer, true))
+            {
+                if (await ReplayCleanOrConsumeAsync(killer) && await ConfirmsWarmFirstKillAsync(killer))
+                {
+                    replayPassed = true;
+                    reread = KillReread.None;
+                    return true;
+                }
+            }
+
             Interlocked.Increment(ref warmFirst ? ref sweep.Runs.WarmFirstRechecks : ref sweep.Runs.OffFlowRechecks);
             if (!await MoveToFreshWorkerAsync(warmFirst ? "warm-first-recheck" : "off-flow-recheck"))
             {
@@ -582,7 +603,7 @@ internal sealed partial class WarmSweep
         // that worker itself, so it is replaced before the next mutant runs in it.
         private async Task<bool> ReplayKillerCleanAsync()
         {
-            if (!CleanReplayOn || sweep.sweepKind != SweepKind.Scoring || sweep.abort.IsCancellationRequested
+            if (replayPassed || !CleanReplayOn || sweep.sweepKind != SweepKind.Scoring || sweep.abort.IsCancellationRequested
                 || res is not { Failed: > 0, Cancelled: false, GuardKill: false, KilledBy: { } killer }
                 || !sweep.replayable.GetValueOrDefault(killer, true))
             {
@@ -756,6 +777,67 @@ internal sealed partial class WarmSweep
 
             return clean is { Failed: 0, Cancelled: false } replayed
                 && !replayed.UnderRan(1);
+        }
+
+        // After a warm-first kill's clean replay passes, run the killer once more with this mutant active in the same
+        // worker. One-shot state left behind by an earlier mutant was cleared by the first failing run and the passing
+        // clean replay, so only a kill this mutant itself reproduces fails again here; anything else falls through to
+        // the fresh-worker recheck.
+        private async Task<bool> ConfirmsWarmFirstKillAsync(string killer)
+        {
+            if (sweep.abort.IsCancellationRequested)
+            {
+                return false;
+            }
+
+            var confirmStart = Time.GetTimestamp();
+            var one = tests.Where(x => x.Uid == killer).Take(1).ToArray();
+            if (one.Length == 0)
+            {
+                one = [(killer, tmo)];
+            }
+
+            var confirm = await sweep.RunOnAsync(
+                lane.Worker,
+                m.Id,
+                tmo,
+                inact,
+                envelope,
+                one,
+                span,
+                alone: "warm-first-confirm",
+                cleanReplay: true);
+            // The drift watch times the deciding run alone: a confirmation rerun isn't the worker slowing.
+            lastRunAt += Time.GetTimestamp() - confirmStart;
+            if (confirm is null && !sweep.abort.IsCancellationRequested)
+            {
+                await RefuseOnHostErrorAsync();
+            }
+
+            if (confirm is not
+                {
+                    Failed: > 0,
+                    Cancelled: false,
+                    GuardKill: false,
+                    WorkerExiting: false,
+                    CarriedFrom: 0,
+                    KilledBy: { } again
+                }
+                || !string.Equals(again, killer, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            // Verify the worker is still clean after the confirmation run so unchecked mutant state cannot
+            // carry over to the next mutant in this worker (never reusing res.CleanReplay from before).
+            if (confirm.Value.CleanReplay is { } inline)
+            {
+                Interlocked.Increment(ref sweep.Reads.Replay.Replays);
+                Interlocked.Add(ref sweep.Reads.Replay.Ms, (long)Math.Round(inline.Ms));
+                return killVouched = inline.Passed;
+            }
+
+            return killVouched = await ReplaysCleanAsync(killer);
         }
 
         // A failure another mutant's kill already had word for word: the same test, the same whole
@@ -1307,6 +1389,11 @@ internal sealed partial class WarmSweep
                 _ when poisonedBy is null && fileReadVoided => "first-touch-read-voided",
                 _ => "clean-replay-poisoned",
             };
+            if (poisonedBy is not null)
+            {
+                sweep.PromotePoisonedFile(FileOf(m));
+            }
+
             if (!await lane.ReplaceWorkerAsync(why, midMutant: false,
                     ownFolder: poisonedBy is { } vetting && !sweep.replayable.ContainsKey(vetting)))
             {
@@ -1316,9 +1403,8 @@ internal sealed partial class WarmSweep
             if (poisonedBy is { } vet && !sweep.replayable.ContainsKey(vet))
             {
                 // The replacement worker has run nothing yet: the test's two runs there say whether its replay
-                // can speak for a worker at all. Then it goes too, passed or not: those runs built whatever the
-                // test caches with no mutant active, and the next mutant must find nothing built, or a mutant
-                // seen only while a cache is built (as this one was) would pass.
+                // can speak for a worker at all. When both pass, keep the worker for regular warm reads (marking
+                // it non-fresh so fresh-preferring items wait for an untouched worker) instead of respawning again.
                 var ok = await sweep.ReplaysCleanTwiceAsync(lane.Worker, vet, span);
                 if (ok is false && sweep.replayable.TryAdd(vet, false))
                 {
@@ -1327,6 +1413,8 @@ internal sealed partial class WarmSweep
                 else if (ok is true)
                 {
                     sweep.replayable.TryAdd(vet, true);
+                    lane.LastSized = lane.Worker;
+                    return true;
                 }
 
                 return await lane.ReplaceWorkerAsync("clean-replay-vet", midMutant: false);
@@ -1380,7 +1468,7 @@ internal sealed partial class WarmSweep
                 }
             }
 
-            requeueQueue.Enqueue(m);
+            requeueQueue.Enqueue(new QueuedMutant(m, attempt + 1));
         }
 
         // The drift watch. Budgets never move, so this

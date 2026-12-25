@@ -27,9 +27,54 @@ namespace Mutato.Cli;
 internal static partial class SnapshotFiles
 {
     private const string Marker = ".received.";
+    private const string VerifiedMarker = ".verified.";
 
     /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
     public static bool RecheckEnabled => QuirkSwitches.Enabled;
+
+    /// <summary>Size and write timestamp of every <c>.verified.</c> file under <paramref name="root"/>, to detect
+    /// whether a test modified approved snapshots during the sweep (for example via AutoVerify).</summary>
+    public static Dictionary<string, (long Length, long WriteTicks)> VerifiedStamps(string? root)
+    {
+        var stamps = new Dictionary<string, (long Length, long WriteTicks)>(StringComparer.Ordinal);
+        if (root is null || !Directory.Exists(root))
+        {
+            return stamps;
+        }
+
+        foreach (var file in Find(root, VerifiedMarker))
+        {
+            try
+            {
+                var info = new FileInfo(file);
+                stamps[file] = (info.Length, info.LastWriteTimeUtc.Ticks);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        return stamps;
+    }
+
+    /// <summary>True when any <c>.verified.</c> file under <paramref name="root"/> was added, removed, or rewritten
+    /// since <paramref name="before"/>.</summary>
+    public static bool VerifiedChanged(string? root, IReadOnlyDictionary<string, (long Length, long WriteTicks)> before)
+    {
+        var after = VerifiedStamps(root);
+        if (after.Count != before.Count)
+        {
+            return true;
+        }
+
+        foreach (var (file, stamp) in after)
+        {
+            if (!before.TryGetValue(file, out var prior) || prior != stamp)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The snapshot file a failure message names, without its directory, or null. Read from
     /// the whole message, before the protocol's cap: Shouldly's names the file past that cap. Two runs
@@ -81,9 +126,40 @@ internal static partial class SnapshotFiles
         return removed;
     }
 
-    private static IEnumerable<string> Find(string root) =>
+    /// <summary>True when <paramref name="testDir"/> contains another approval library whose <c>.received.</c>
+    /// workflow is not known to compare strictly in memory, so a lazy mid-sweep load in a worker cannot bypass
+    /// survivor re-reads.</summary>
+    public static bool HasOtherApprovalAssembly(string? testDir)
+    {
+        if (string.IsNullOrEmpty(testDir) || !Directory.Exists(testDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(testDir, "*.dll", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                if (name.Equals("Shouldly", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("ApprovalTests", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("Snapshooter", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<string> Find(string root, string marker = Marker) =>
         Directory
-            .EnumerateFiles(root, "*" + Marker + "*",
+            .EnumerateFiles(root, "*" + marker + "*",
                 new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true })
             .Where(f => !IsBuildOutput(Path.GetRelativePath(root, f)));
 

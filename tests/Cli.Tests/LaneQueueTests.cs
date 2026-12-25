@@ -202,8 +202,8 @@ public class LaneQueueTests
 
             // 1: ordinary warm mutant.
             await Assert.That(sweep.PrefersFreshWorker(1)).IsFalse();
-            // 2: warm-first mutant whose kill would re-read in a fresh worker.
-            await Assert.That(sweep.PrefersFreshWorker(2)).IsTrue();
+            // 2: warm-first mutant — inline clean replay vouches for clean kills without a fresh-worker respawn.
+            await Assert.That(sweep.PrefersFreshWorker(2)).IsFalse();
             // 3: type-initializer warm-first mutant — its kill is not re-read.
             await Assert.That(sweep.PrefersFreshWorker(3)).IsFalse();
             // 4: warm-first with a trusted known kill — its kill is not re-read.
@@ -219,5 +219,22 @@ public class LaneQueueTests
         {
             dir.Delete(recursive: true);
         }
+    }
+
+    [Test]
+    public async Task EnqueueFresh_hands_promoted_items_to_fresh_workers_first()
+    {
+        var q = new LaneQueue<int>([1, 2]);
+        q.EnqueueFresh(99);
+        var seen = new List<int>();
+        var first = true;
+        await q.ReadAsync(1, () => true, item =>
+        {
+            seen.Add(item);
+            first = false;
+            return Task.FromResult(true);
+        }, () => first);
+
+        await Assert.That(seen).IsEquivalentTo(new[] { 99, 1, 2 });
     }
 }

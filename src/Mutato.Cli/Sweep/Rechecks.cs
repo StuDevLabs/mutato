@@ -219,7 +219,8 @@ internal static class Rechecks
         RunUi ui, CoverageData coverage, RunPlan plan, double suiteWallMs, int baselinePassed, string effHost, string tests, string testDir,
         ColdAdmission admission, ColdBudget budget, VerdictLedger ledger, Func<Mutant, string> route, TimeSpan runSoFar,
         IReadOnlySet<int> warmFirstIds, IReadOnlySet<int> offFlowIds, IReadOnlyList<Mutant> warmCovered,
-        IReadOnlyList<Mutant> coldMutants, SweepEta eta, int freshSlots, CancellationToken abort, Activity? run)
+        IReadOnlyList<Mutant> coldMutants, SweepEta eta, int freshSlots, CancellationToken abort, Activity? run,
+        bool verifyInMemoryOnly = false)
     {
         var warm = sweep.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
         var cold = coldOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
@@ -232,6 +233,10 @@ internal static class Rechecks
         }
         if (warm.Count + cold.Count == 0)
         {
+            if (verifyInMemoryOnly)
+            {
+                return;
+            }
             await SnapshotSurvivorsAsync(sweep, withdrawn, new HashSet<int>(), warmCovered, coldMutants, coverage,
                 plan, budget, ledger, route, TimeSpan.FromSeconds(Math.Max(60, runSoFar.TotalSeconds)), ui, eta, freshSlots,
                 abort);
@@ -330,6 +335,13 @@ internal static class Rechecks
             + (left > 0
                 ? $"; {left} cold kill(s) kept their reading, past the {coldLimit.TotalSeconds:F0}s limit"
                 : ""));
+
+        if (verifyInMemoryOnly)
+        {
+            ui.Note(
+                "  snapshots : skipped survivor re-reads (Verify compares in memory before writing .received., so collisions cannot pass a failing mutant)");
+            return;
+        }
 
         // The warm kills and the cold ones run alone above were decided with nothing else running. A cold kill
         // overturned because its failing tests passed alone wasn't: the rest of its suite ran beside other lanes,

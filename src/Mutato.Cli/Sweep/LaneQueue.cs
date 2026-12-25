@@ -26,6 +26,9 @@ internal sealed class LaneQueue<T>(IEnumerable<T> items, IEnumerable<T>? preferF
 
     public void Enqueue(T item) => queue.Enqueue(item);
 
+    /// <summary>Adds an item to the fresh-preferring queue so the next untouched worker picks it up first.</summary>
+    public void EnqueueFresh(T item) => fresh.Enqueue(item);
+
     /// <summary>What no lane has taken yet.</summary>
     public IReadOnlyCollection<T> Untaken => [.. fresh, .. queue];
 

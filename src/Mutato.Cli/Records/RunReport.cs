@@ -191,9 +191,9 @@ internal static class RunReport
         {
             ui.Report(ctx.TypeInitFirst == 0
                 ? $"  note      : {warmFirst.Count} mutant(s) also hit outside any test ran warm first: "
-                    + $"{warmFirst.Count - ctx.Sweep.Runs.ColdConfirmations} killed there and again in a fresh worker, "
+                    + $"{warmFirst.Count - ctx.Sweep.Runs.ColdConfirmations} killed there, "
                     + $"{ctx.Sweep.Runs.ColdConfirmations} went on to a cold full-suite run, the only thing that replays what ran "
-                    + $"outside a test ({ctx.Sweep.Runs.WarmFirstRechecks} kill(s) read twice)."
+                    + $"outside a test ({ctx.Sweep.Runs.WarmFirstRechecks} kill(s) read twice in a fresh worker)."
                 // The type-initializer ones: a warm kill stands, and only the cold run runs every test that
                 // reads what the initializer built.
                 : $"  note      : {warmFirst.Count} mutant(s) also hit outside any test or run under a type initializer "

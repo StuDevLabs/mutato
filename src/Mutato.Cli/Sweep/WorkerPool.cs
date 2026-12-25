@@ -725,7 +725,8 @@ internal sealed class Worker : ITracedWorker
 
                 process.Refresh();
                 var now = process.WorkingSet64;
-                return (process.TotalProcessorTime, Math.Max(now, process.PeakWorkingSet64), now);
+                var cpu = ProcessTreeCpu.TryRead(process) ?? process.TotalProcessorTime;
+                return (cpu, Math.Max(now, process.PeakWorkingSet64), now);
             });
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
