@@ -148,7 +148,8 @@ internal static class Rechecks
         unmutated.SecondPassFailed(
             FirstTouchScan.ReadFailures(baseline.RecheckFile), coverage.CaseMs.Keys, coverage.Names.NameOf);
         var kills = warmCovered.Concat(coldMutants).DistinctBy(m => m.Id)
-            .Where(m => ledger[m.Id] is { Status: MutantStatus.Killed, Unconfirmed: false, KilledBy: not null })
+            .Where(m => ledger[m.Id] is { Status: MutantStatus.Killed, Unconfirmed: false, KilledBy: not null }
+                && !sweep.SnapshotKills.ContainsKey(m.Id))
             .OrderBy(m => m.Id).ToList();
         string[] onlyFailed =
         [

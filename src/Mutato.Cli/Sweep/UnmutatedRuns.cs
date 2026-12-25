@@ -13,6 +13,10 @@ namespace Mutato.Cli.Sweep;
 /// A failed clean replay, in a worker mutants have used, is weaker: a mutant may have poisoned the worker. It counts
 /// only beside an unstable test of the same class, since tests of one class tend to share what they call.
 /// </para>
+/// <para>
+/// A failure that names a snapshot file says nothing either way: another process's test may have written or deleted the
+/// file. Kills by one have a recheck of their own (<see cref="SnapshotFiles"/>), which decides them.
+/// </para>
 /// Thread-safe: lanes report as they finish.
 /// </summary>
 internal sealed partial class UnmutatedRuns
@@ -34,6 +38,15 @@ internal sealed partial class UnmutatedRuns
     private readonly Dictionary<string, Test> tests = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
 
+    /// <inheritdoc cref="Record(string, bool, string?)"/>
+    public void Record(string uid, RunResult r)
+    {
+        if (r.SnapshotFile is null)
+        {
+            Record(uid, r.Failed == 0, r.Detail);
+        }
+    }
+
     /// <summary>A run in a process no mutant had run in.</summary>
     public void Record(string uid, bool passed, string? failure)
     {
@@ -51,6 +64,16 @@ internal sealed partial class UnmutatedRuns
     }
 
     /// <summary>A clean replay that failed, in a worker mutants had used.</summary>
+    /// <param name="failed">The run that failed, or the one it repeated when it doesn't say how.</param>
+    public void ReplayFailed(string uid, RunResult failed)
+    {
+        if (failed.SnapshotFile is null)
+        {
+            ReplayFailed(uid, failed.Detail);
+        }
+    }
+
+    /// <inheritdoc cref="ReplayFailed(string, RunResult)"/>
     public void ReplayFailed(string uid, string? failure)
     {
         lock (gate)

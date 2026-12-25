@@ -852,14 +852,14 @@ internal sealed partial class WarmSweep
     public async Task<(bool Passed, string? FailedBy)> PassesUnmutatedAsync(string[] uids)
     {
         var (_, result) = await RunFreshAsync(0, uids, SweepTags.UnstableTestControl, TracePhase);
-        if (result is not { Cancelled: false } r || r.UnderRan(uids.Length))
+        if (result is not { Cancelled: false, SnapshotFile: null } r || r.UnderRan(uids.Length))
         {
             return (false, null);
         }
 
         if (uids is [var only])
         {
-            Unmutated.Record(only, r.Failed == 0, r.Detail);
+            Unmutated.Record(only, r);
         }
         else if (r.KilledBy is { } by)
         {
@@ -914,7 +914,7 @@ internal sealed partial class WarmSweep
             // The second counts too: a test that can't pass twice fails a warm run whatever the mutant does.
             if (r.Failed > 0 || !r.UnderRan(1))
             {
-                Unmutated.Record(uid, r.Failed == 0, r.Detail);
+                Unmutated.Record(uid, r);
             }
 
             // A run that matched nothing is a false too: the replay sends the same test the same way, so it can

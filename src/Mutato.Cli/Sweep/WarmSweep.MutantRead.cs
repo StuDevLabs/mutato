@@ -740,7 +740,7 @@ internal sealed partial class WarmSweep
                 if (!inline.Passed)
                 {
                     // It doesn't say how it failed: most likely as the run just before it did.
-                    sweep.Unmutated.ReplayFailed(killer, ran.Detail);
+                    sweep.Unmutated.ReplayFailed(killer, ran);
                 }
                 return killVouched = inline.Passed;
             }
@@ -782,7 +782,7 @@ internal sealed partial class WarmSweep
 
             if (clean is { Failed: > 0, Cancelled: false } failed)
             {
-                sweep.Unmutated.ReplayFailed(killer, failed.Detail);
+                sweep.Unmutated.ReplayFailed(killer, failed);
             }
 
             return clean is { Failed: 0, Cancelled: false } replayed
@@ -847,7 +847,7 @@ internal sealed partial class WarmSweep
                 if (!inline.Passed)
                 {
                     // It doesn't say how it failed: most likely as the run just before it did.
-                    sweep.Unmutated.ReplayFailed(killer, confirm.Value.Detail);
+                    sweep.Unmutated.ReplayFailed(killer, confirm.Value);
                 }
                 return killVouched = inline.Passed;
             }

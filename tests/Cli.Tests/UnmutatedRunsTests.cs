@@ -1,3 +1,4 @@
+using Mutato.Cli;
 using Mutato.Cli.Sweep;
 using Mutato.Cli.Verdicts;
 
@@ -80,6 +81,19 @@ public class UnmutatedRunsTests
         await Assert.That(doubts("Fake.get", $"warm lane: get — {Refused}https://example.org/get")).IsFalse();
         await Assert.That(doubts("Cache.read", "warm lane: read — Expected: 1 ¶ But was: 2")).IsFalse()
             .Because("no test of its class is unstable, so its worker was poisoned");
+    }
+
+    [Test]
+    public async Task A_failure_that_names_a_snapshot_file_says_nothing()
+    {
+        var runs = new UnmutatedRuns();
+        var collided = new RunResult(0, 0, 1, false, "t", "t — differs", SnapshotFile: "T.received.txt");
+        runs.Record("t", passed: true, null);
+        runs.Record("t", collided);
+        runs.ReplayFailed("t", collided);
+
+        await Assert.That(runs.IsUnstable("t")).IsFalse();
+        await Assert.That(runs.Doubts(_ => "T")("t", "warm lane: t — differs")).IsFalse();
     }
 
     [Test]
