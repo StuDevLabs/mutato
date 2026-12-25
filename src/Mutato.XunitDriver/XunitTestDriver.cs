@@ -52,6 +52,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private ITestFrameworkExecutionOptions? failFastRunOpts;
     private Func<ITestCase, bool> filter = _ => true;
     private Type[]? types;
+    private Action<bool>? publishSingleTest;
 
     public XunitTestDriver(string testDll)
     {
@@ -100,6 +101,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 
         controller = new InProcessFrontController(framework, testAsm, configFile);
         findOpts = TestFrameworkOptions.ForDiscovery(config);
+        config.SynchronousMessageReporting = true;
         runOpts = TestFrameworkOptions.ForExecution(config);
 
         var fastConfig = new TestAssemblyConfiguration();
@@ -180,6 +182,13 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         casesSharingFixture[scope].Add(uid);
     }
 
+    [ThreadStatic]
+    private static XunitTestDriver? tCachedDriver;
+    [ThreadStatic]
+    private static ITestCase? tCachedCase;
+    [ThreadStatic]
+    private static string? tCachedUid;
+
     /// <summary>With no test case running, xUnit is building or disposing a fixture at the class or collection
     /// stage, and every run of the tests sharing it does that again: such a hit is answered with the fixture's
     /// scope.</summary>
@@ -188,9 +197,18 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         try
         {
             var context = Xunit.TestContext.Current;
-            if (context?.TestCase?.UniqueID is { } id)
+            if (context?.TestCase is { } tc)
             {
-                return Uid(id);
+                if (ReferenceEquals(tc, tCachedCase) && ReferenceEquals(this, tCachedDriver))
+                {
+                    return tCachedUid;
+                }
+
+                var uid = Uid(tc.UniqueID);
+                tCachedDriver = this;
+                tCachedCase = tc;
+                tCachedUid = uid;
+                return uid;
             }
 
             return context?.PipelineStage switch
@@ -309,6 +327,8 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         }
     }
 
+    public void PublishSingleTest(Action<bool> publish) => publishSingleTest = publish;
+
     // FindAndRun, not Run(cases): it executes in the runner's canonical order, as a full pass under
     // the suite's own runner does. Order-sensitive suites fail their baseline otherwise.
     public async Task RunAllAsync(IMutatoRunSink sink)
@@ -319,8 +339,16 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         }
 
         EnterContext();
-        await controller!.FindAndRun(new DriverMessageSink(sink, this, config), findOpts!, runOpts!, filter,
-            new CancellationTokenSource(), types);
+        try
+        {
+            await controller!.FindAndRun(
+                new DriverMessageSink(sink, this, config, publishSingleTest: publishSingleTest),
+                findOpts!, runOpts!, filter, new CancellationTokenSource(), types);
+        }
+        finally
+        {
+            publishSingleTest?.Invoke(false);
+        }
     }
 
     public async Task<bool> RunTestsAsync(IReadOnlyList<string> uids, IMutatoRunSink sink, CancellationToken ct,
@@ -439,12 +467,37 @@ internal sealed class DriverMessageSink(
     XunitTestDriver driver,
     TestAssemblyConfiguration config,
     bool failFast = false,
-    CancellationTokenSource? cts = null) : IMessageSink
+    CancellationTokenSource? cts = null,
+    Action<bool>? publishSingleTest = null) : IMessageSink
 {
     private readonly bool failSkips = config.FailSkipsOrDefault;
     private readonly bool failWarnings = config.FailTestsWithWarningsOrDefault;
     private string? firstStartedUid;
     private int sawFailure;
+    private readonly object singleLock = new();
+    private int collectionsActive;
+    private int casesActive;
+    private bool singlePublished;
+
+    private void UpdateSingle(int deltaCol, int deltaCase)
+    {
+        if (publishSingleTest is null)
+        {
+            return;
+        }
+
+        lock (singleLock)
+        {
+            collectionsActive += deltaCol;
+            casesActive += deltaCase;
+            var single = collectionsActive == 1 && casesActive == 1;
+            if (single || singlePublished || deltaCase != 0)
+            {
+                singlePublished = single;
+                publishSingleTest(single);
+            }
+        }
+    }
 #if MUTATO_XUNIT4
     // xUnit's unique id for each method, class and collection the run started a test in → the first such test.
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> firstStartedIn =
@@ -457,7 +510,14 @@ internal sealed class DriverMessageSink(
     {
         switch (message)
         {
+            case ITestCollectionStarting:
+                UpdateSingle(deltaCol: 1, deltaCase: 0);
+                break;
+            case ITestCollectionFinished:
+                UpdateSingle(deltaCol: -1, deltaCase: 0);
+                break;
             case ITestCaseStarting starting:
+                UpdateSingle(deltaCol: 0, deltaCase: 1);
                 var startedUid = driver.Uid(starting.TestCaseUniqueID);
                 Interlocked.CompareExchange(ref firstStartedUid, startedUid, null);
 #if MUTATO_XUNIT4
@@ -473,6 +533,7 @@ internal sealed class DriverMessageSink(
                 sink.CaseStarting(startedUid, starting.TestCaseDisplayName, starting.TestClassName);
                 break;
             case ITestCaseFinished finished:
+                UpdateSingle(deltaCol: 0, deltaCase: -1);
                 sink.CaseFinished(driver.Uid(finished.TestCaseUniqueID));
                 break;
             case ITestPassed passed when failWarnings && passed.Warnings is { Length: > 0 }:
