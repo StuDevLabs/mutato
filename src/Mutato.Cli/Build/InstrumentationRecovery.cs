@@ -144,6 +144,10 @@ internal sealed record InstrumentationRecovery(
         {
             said.Add($"{literals} left unmutated as too large to instrument in one method");
         }
+        if (Counted(Exclusions.InlineIl) is { Length: > 0 } inlineIl)
+        {
+            said.Add($"{inlineIl} left unmutated as InlineIL.Fody rewrites their IL");
+        }
         if (invariants && Counted(Exclusions.Invariant) is { Length: > 0 } invariant)
         {
             said.Add($"{invariant} left unmutated as invariants (asserts, argument guards, disposal)");

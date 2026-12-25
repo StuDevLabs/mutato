@@ -479,13 +479,18 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             abort.Token,
             run);
 
-        // 4e. Kills that name a snapshot file may be another process's doing. Everything that could
+        // 4e. Kills that say what a test also said when it failed with no mutant active.
+        var soFar = plan.Time.GetElapsedTime(runBegan);
+        await Rechecks.UnstableTestsAsync(sweep, pool, ui, coverage, plan, baseline, coldBudget, ledger,
+            warmCovered, cold, coldAlone, TimeSpan.FromSeconds(Math.Max(60, soFar.TotalSeconds)), abort.Token, run);
+
+        // 4f. Kills that name a snapshot file may be another process's doing. Everything that could
         // have collided has finished, so decide them again (see SnapshotFiles).
         var verifyInMemoryOnly = baseline.Quirks.Any(q => q.Quirk == QuirkSwitches.VerifyUniquePrefix
             && q.Outcome == QuirkOutcome.Applied
             && q.Detail.Contains("(in-memory compare)", StringComparison.Ordinal))
             && !SnapshotFiles.HasOtherApprovalAssembly(testDir)
-            && !SnapshotFiles.VerifiedChanged(suite.SnapshotRoot, suite.VerifiedBefore);
+            && SnapshotFiles.VerifiedChanges(suite.SnapshotRoot, suite.VerifiedBefore).Count == 0;
         await Rechecks.SnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
             effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, plan.Time.GetElapsedTime(runBegan), warmFirstIds,
             offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run,
@@ -495,6 +500,16 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 suite.SnapshotsBefore) is > 0 and var removed)
         {
             ui.Note($"  snapshots : removed {removed} .received. file(s) this run left beside the tests");
+        }
+        // Left as they are: the user may have been editing them, and version control has the originals.
+        if (SnapshotFiles.VerifiedChanges(suite.SnapshotRoot, suite.VerifiedBefore) is { Count: > 0 } changed)
+        {
+            sweep.ChangedSnapshots = changed;
+            ui.Note($"  ! snapshots : {changed.Count} approved snapshot(s) changed while the run was on: "
+                + string.Join(", ", changed.Take(5).Select(f => Path.GetRelativePath(suite.SnapshotRoot!, f)))
+                + (changed.Count > 5 ? $", and {changed.Count - 5} more" : "")
+                + ". If you didn't edit them, a mutant's output was accepted as approved: restore them, and don't trust "
+                + "survivors their tests cover.");
         }
         // A copy that first failed during the sweep (a cold one-shot's, a fresh worker's) is said once it is over.
         if (!copyFailureSaid && suite.CopyFailureLine() is { } lateFailure)

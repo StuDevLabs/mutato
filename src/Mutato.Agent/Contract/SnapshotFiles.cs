@@ -55,25 +55,18 @@ internal static partial class SnapshotFiles
         return stamps;
     }
 
-    /// <summary>True when any <c>.verified.</c> file under <paramref name="root"/> was added, removed, or rewritten
-    /// since <paramref name="before"/>.</summary>
-    public static bool VerifiedChanged(string? root, IReadOnlyDictionary<string, (long Length, long WriteTicks)> before)
+    /// <summary>The <c>.verified.</c> files under <paramref name="root"/> added, removed, or rewritten since
+    /// <paramref name="before"/>, in order.</summary>
+    public static List<string> VerifiedChanges(string? root,
+        IReadOnlyDictionary<string, (long Length, long WriteTicks)> before)
     {
         var after = VerifiedStamps(root);
-        if (after.Count != before.Count)
-        {
-            return true;
-        }
-
-        foreach (var (file, stamp) in after)
-        {
-            if (!before.TryGetValue(file, out var prior) || prior != stamp)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        return
+        [
+            .. after.Where(f => !before.TryGetValue(f.Key, out var prior) || prior != f.Value).Select(f => f.Key)
+                .Concat(before.Keys.Where(f => !after.ContainsKey(f)))
+                .Order(StringComparer.Ordinal)
+        ];
     }
 
     /// <summary>The snapshot file a failure message names, without its directory, or null. Read from

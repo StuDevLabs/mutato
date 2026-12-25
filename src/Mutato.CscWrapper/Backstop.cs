@@ -21,7 +21,7 @@ using Mutato;
 /// time, in a generated tree. A mutant that breaks only the copy is pinned on its IsActive id there as
 /// anywhere. An error the copy can't pin is traced to the source files that declare its type:
 /// their await guard goes first (in a sync twin <c>await Guard(x)</c> loses its await and is a type
-/// error), then, if the copy still fails, the files are reverted.</para>
+/// error), then, if the copy still fails with no guard left in any of them, the files are reverted.</para>
 /// </summary>
 static class Backstop
 {
@@ -236,8 +236,8 @@ static class Backstop
         var revertFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
         var unguardFiles = new Dictionary<string, Diagnostic>(StringComparer.OrdinalIgnoreCase);
         // An error in generator output: the culprit is a source file the generator read. Take
-        // the await guard out of it first, since that keeps its mutants; revert it only once
-        // it has none left. A type the generator emits on its own maps to no file, and then
+        // the await guard out first, since that keeps every mutant; revert only once none of
+        // the files it could be has one left. A type the generator emits on its own maps to no file, and then
         // every guarded file goes unguarded: --no-await-guard for this project, which is what
         // the user would otherwise have had to pass.
         void BlameGeneratorInput(Diagnostic e)
@@ -253,16 +253,13 @@ static class Backstop
                 }
             }
 
-            foreach (var f in culprits)
+            // A partial type names every file it is declared in, and only one of them need hold the copied method:
+            // while any still has a guard, taking that out may be the whole fix, so the others wait for the next pass.
+            var guarded = culprits.Where(f => HasAwaitGuard(mutated[f])).ToList();
+            var (blamed, verdict) = guarded.Count > 0 ? (guarded, unguardFiles) : (culprits, revertFiles);
+            foreach (var f in blamed)
             {
-                if (HasAwaitGuard(mutated[f]))
-                {
-                    unguardFiles.TryAdd(f, e);
-                }
-                else
-                {
-                    revertFiles.TryAdd(f, e);
-                }
+                verdict.TryAdd(f, e);
             }
         }
 

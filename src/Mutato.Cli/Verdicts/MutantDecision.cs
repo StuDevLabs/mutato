@@ -437,6 +437,7 @@ internal static class MutantDecision
             {
                 // A shared-failure recheck runs lanes side by side too, so its snapshot kills go to the same recheck.
                 SnapshotKill = w.Kind is SweepKind.Scoring or SweepKind.SharedFailureRecheck
+                        or SweepKind.UnstableTestRecheck
                     && status == MutantStatus.Killed && r.SnapshotFile is not null
             };
         }

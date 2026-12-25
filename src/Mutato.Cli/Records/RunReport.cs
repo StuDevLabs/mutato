@@ -79,9 +79,11 @@ internal static class RunReport
             RecheckSkippedS: ctx.RecheckSkippedS,
             Unverified: outcome.Unverified,
             Unconfirmed: outcome.Unconfirmed,
+            UnconfirmedByUnstable: outcome.UnconfirmedByUnstable,
             Leak: failing is [{ Leak: { } leak }] ? leak : null,
             SystemicHardKills: sweep.Runs.SystemicHardKills,
             Alone: sweep.Alone,
+            Unstable: sweep.Unstable,
             TimeoutGuard: sweep.Runs.GuardKilled,
             Diff: DiffScope.Of(plan));
         ui.Summary(summary);
@@ -279,8 +281,10 @@ internal static class RunReport
         }
         if (outcome.Unconfirmed > 0 && htmlPath is null)
         {
-            ui.Report($"\n  {RunOutcome.UnconfirmedNote(outcome.Unconfirmed)} (not in the score; a scoped run "
-                + "with --workers 1 decides them):");
+            ui.Report($"\n  {RunOutcome.UnconfirmedNote(outcome.Unconfirmed, outcome.UnconfirmedByUnstable)} (not in the score"
+                + (outcome.UnconfirmedByUnstable == outcome.Unconfirmed
+                    ? "):"
+                    : "; a scoped run with --workers 1 decides them):"));
             ui.Report(MutantPresenter.RenderReport(outcome.UnconfirmedKills.ToList(), outcome));
         }
         if (plan.Json is { } jf)
@@ -336,7 +340,8 @@ internal static class RunReport
             ctx.Sweep.Runs.Recycles.Plus(ctx.AuditRecycles), ctx.Binds, ctx.Reuse, outcome.FirstTouchLeftWarm, ctx.Linked,
             // Contained only when one suite failed its second pass, as the summary row says.
             leakSpreads: failing.Count > 1, systemicHardKills: sweep.Runs.SystemicHardKills, alone: sweep.Alone,
-            unansweredRechecks: ctx.UnansweredRechecks);
+            unansweredRechecks: ctx.UnansweredRechecks, unstable: sweep.Unstable,
+            changedSnapshots: sweep.ChangedSnapshots?.Count ?? 0);
     }
 
     /// <summary>The exit code for a run that reached the report. An abort wins over the gate:

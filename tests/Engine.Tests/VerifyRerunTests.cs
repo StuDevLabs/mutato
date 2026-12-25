@@ -119,4 +119,36 @@ public class VerifyRerunTests
             r.StdOut.Contains("not idempotent in-process", StringComparison.OrdinalIgnoreCase)).IsTrue().Because(
             "the second pass must report the suite cannot run twice in-process:\n" + r.Merged);
     }
+
+    // A suite whose tests accept a changed snapshot (AutoVerify), on a Verify without assert-only mode: accepting a
+    // mutant's output would pass the test and overwrite the committed file. Run on a copy, which it could overwrite.
+    //
+    // Revert check: without SuiteQuirks' refusal, mutants of Describe and Greet read Survived and their files change;
+    // with the global AutoVerify, those of all three do.
+    [Test, NotInParallel("fixture:VerifyRerun")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_suite_that_accepts_changed_snapshots_still_kills_and_keeps_its_files(bool global)
+    {
+        var root = Harness.CopyFixture("VerifyRerun", "verify-auto-" + global);
+        var tests = Path.Combine(root, "VerifyRerun.AutoVerify.Tests");
+        var before = Snapshots();
+        var report = Path.Combine(Harness.ScratchDir("verify-auto-out-" + global), "report.json");
+        var r = Harness.MutateIn(root, new Dictionary<string, string> { ["VERIFYRERUN_GLOBAL"] = global ? "1" : "0" },
+            "--project", Path.Combine(root, "VerifyRerun", "VerifyRerun.csproj"),
+            "--test-project", Path.Combine(tests, "VerifyRerun.AutoVerify.Tests.csproj"),
+            "--json", report,
+            "--workers", "1");
+
+        await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
+        var mutants = Harness.ParseReport(report);
+        var survived = mutants.Where(m => m.Status == "Survived").Select(m => m.Replacement).Order().ToList();
+        await Assert.That(survived).IsEquivalentTo(Equivalent).Because(
+            string.Join("\n", mutants) + "\n" + r.Merged);
+        await Assert.That(Snapshots()).IsEqualTo(before).Because(r.Merged);
+        await Assert.That(r.StdOut).DoesNotContain("changed while the run was on").Because(r.Merged);
+
+        string Snapshots() => string.Join("\n", Directory.GetFiles(tests, "*.verified.*").Order()
+            .Select(f => $"{Path.GetFileName(f)}: {File.ReadAllText(f)}"));
+    }
 }

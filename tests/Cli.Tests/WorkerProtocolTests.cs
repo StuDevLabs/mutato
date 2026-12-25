@@ -236,7 +236,7 @@ public class WorkerProtocolTests
     }
 
     [Test]
-    public async Task VerifiedChanged_detects_rewritten_or_added_verified_files_outside_build_output()
+    public async Task VerifiedChanges_names_rewritten_added_and_removed_verified_files_outside_build_output()
     {
         var root = Directory.CreateTempSubdirectory("mutato-verified").FullName;
         try
@@ -246,15 +246,20 @@ public class WorkerProtocolTests
             File.WriteAllText(verified, "approved");
             var before = SnapshotFiles.VerifiedStamps(root);
 
-            await Assert.That(SnapshotFiles.VerifiedChanged(root, before)).IsFalse();
+            await Assert.That(SnapshotFiles.VerifiedChanges(root, before)).IsEmpty();
 
             // Build output does not count.
             File.WriteAllText(Path.Combine(root, "bin", "Ignored.verified.txt"), "ignored");
-            await Assert.That(SnapshotFiles.VerifiedChanged(root, before)).IsFalse();
+            await Assert.That(SnapshotFiles.VerifiedChanges(root, before)).IsEmpty();
 
             // Rewriting a verified snapshot is detected.
             File.WriteAllText(verified, "mutated-output");
-            await Assert.That(SnapshotFiles.VerifiedChanged(root, before)).IsTrue();
+            await Assert.That(SnapshotFiles.VerifiedChanges(root, before)).IsEquivalentTo([verified]);
+
+            var added = Path.Combine(root, "T.Other.verified.txt");
+            File.WriteAllText(added, "mutated-output");
+            File.Delete(verified);
+            await Assert.That(SnapshotFiles.VerifiedChanges(root, before)).IsEquivalentTo([verified, added]);
         }
         finally
         {
