@@ -354,7 +354,7 @@ public class GuardStackTests
 
         var result = 0;
 
-        Exception? OnStack(int size) => OnThread(size, () => Run(unrelated.Id, () =>
+        Exception? Descend() => Run(unrelated.Id, () =>
         {
             if (guardedFirst)
             {
@@ -362,12 +362,14 @@ public class GuardStackTests
             }
 
             DescendThen(() => result = depth(5));
-        }));
+        });
 
         // Compiled on a roomy stack first: the JIT needs more than these threads have.
-        OnStack(OneMegabyte);
+        OnThread(OneMegabyte, Descend);
         result = 0;
-        var thrown = OnStack(stackSize);
+        // An ended thread's stack goes to the next thread that fits it, as other tests' stacks do here.
+        OnThread(256 * 1024, () => null);
+        var thrown = OnSmallStack(stackSize, Descend);
 
         await Assert.That(thrown).IsNull().Because($"{thrown}");
         await Assert.That(result).IsEqualTo(5);
@@ -408,6 +410,24 @@ public class GuardStackTests
         frame[^1] = 1;
         body();
         GC.KeepAlive(frame[0]);
+    }
+
+    // glibc gives a new thread the stack of an ended one, up to four times the size asked for. On such a thread the
+    // runtime's line is far from the top, so this one keeps that stack in use and the next thread gets another.
+    private static Exception? OnSmallStack(int stackSize, Func<Exception?> body) => OnThread(stackSize, () =>
+    {
+        var top = StackPosition();
+        long line = 0;
+        DescendThen(() => line = StackPosition());
+        return top - line <= 72 * 1024 ? body() : OnSmallStack(stackSize, body);
+    });
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static long StackPosition()
+    {
+        byte here = 0;
+        return System.Runtime.CompilerServices.Unsafe.ByteOffset(
+            ref System.Runtime.CompilerServices.Unsafe.NullRef<byte>(), ref here);
     }
 
     private static Exception? OnThread(int stackSize, Func<Exception?> body)
