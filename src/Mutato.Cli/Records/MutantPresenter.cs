@@ -62,21 +62,21 @@ internal static class MutantPresenter
             .GroupBy(m => m.Source?.File ?? "(no source)")
             .OrderBy(g => g.Key);
 
-        // A file's fluent-return survivors print as one entry: they are the same gap once per overload.
-        var grouped = MutantIdioms.FluentGroups(mutants.Where(m => outcome.StatusOf(m) == MutantStatus.Survived))
-            .ToDictionary(g => g.Key, g => g.ToList());
+        // Survivors of one idiom print as one entry: they are the same gap once per overload, or once per table row.
+        var grouped = MutantIdioms.Groups(mutants.Where(m => outcome.StatusOf(m) == MutantStatus.Survived))
+            .SelectMany(g => g, (g, m) => (Mutant: m, Group: g))
+            .ToDictionary(x => x.Mutant, x => x.Group);
         foreach (var file in byFile)
         {
             var name = System.IO.Path.GetFileName(file.Key);
             sb.AppendLine($"╶─ {name} " + new string('─', Math.Max(0, 60 - name.Length)));
-            var fluent = grouped.GetValueOrDefault(file.Key);
             foreach (var m in file.OrderBy(m => m.Source?.StartLine ?? 0).ThenBy(m => m.Id))
             {
-                if (fluent is not null && fluent.Contains(m))
+                if (grouped.GetValueOrDefault(m) is { } group)
                 {
-                    if (m == fluent.MinBy(x => (x.Source!.StartLine, x.Id)))
+                    if (m == group.MinBy(x => (x.Source!.StartLine, x.Id)))
                     {
-                        sb.AppendLine(FluentGroupLine(fluent));
+                        sb.AppendLine(GroupLine([.. group]));
                     }
                     continue;
                 }
@@ -86,13 +86,16 @@ internal static class MutantPresenter
         return sb.ToString();
     }
 
-    /// <summary>One line for a file's fluent-return survivors: how many, and where.</summary>
-    public static string FluentGroupLine(IReadOnlyCollection<Mutant> group)
+    /// <summary>One entry for the survivors of one idiom: what they are, how many, and where.</summary>
+    public static string GroupLine(IReadOnlyCollection<Mutant> group)
     {
         var lines = group.Select(m => m.Source!.StartLine).Distinct().Order().ToList();
         string at = string.Join(", ", lines.Take(8)) + (lines.Count > 8 ? $", +{lines.Count - 8} more" : "");
-        return $"{group.Count,4}× fluent return → null [SURVIVED]  lines {at}\n"
-            + "      each overload hands back what it was called on; no test chains a call after it";
+        var (what, why) = MutantIdioms.RepeatedCallee(group.First().Idiom) is { } callee
+            ? ($"in repeated {callee}(…) calls",
+                "the calls read as a table of fixed values; no test notices a change to these rows")
+            : ("fluent return → null", "each overload hands back what it was called on; no test chains a call after it");
+        return $"{group.Count,4}× {what} [SURVIVED]  lines {at}\n      {why}";
     }
 
     /// <summary>

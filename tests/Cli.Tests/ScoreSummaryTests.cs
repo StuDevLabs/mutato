@@ -191,6 +191,16 @@ public class ScoreSummaryTests
             "  report    report.html · 76 survivors inside, 17 of them fluent returns grouped by file");
     }
 
+    [Test]
+    public async Task The_report_row_counts_the_grouped_repeated_calls()
+    {
+        var s = Stateless() with { HtmlPath = "report.html", FluentGrouped = 17, TableGrouped = 40 };
+
+        await Assert.That(Row(Lines(s), "report")).IsEqualTo(
+            "  report    report.html · 76 survivors inside, 17 of them fluent returns grouped by file"
+            + ", 40 of them in repeated calls grouped by table");
+    }
+
     private static Mutant Sourced(int id, string file, int line, string? idiom = null) => new()
     {
         Id = id,
@@ -230,7 +240,29 @@ public class ScoreSummaryTests
         await Assert.That(dump).Contains("#4 ");
         await Assert.That(dump).Contains("#5 ");
         await Assert.That(dump).DoesNotContain("#1 ");
-        await Assert.That(MutantIdioms.FluentGroups(o.Survivors).Single().Count()).IsEqualTo(3);
+        await Assert.That(MutantIdioms.Groups(o.Survivors).Single().Count()).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task The_text_dump_prints_each_table_of_repeated_calls_as_one_entry()
+    {
+        const string first = "repeated-call:10:Map";
+        const string second = "repeated-call:30:this.Names.Add";
+        var o = Survivors(
+            Sourced(1, "Mapper.cs", 10, first),
+            Sourced(2, "Mapper.cs", 11, first),
+            Sourced(3, "Mapper.cs", 30, second),
+            Sourced(4, "Mapper.cs", 31, second),
+            Sourced(5, "Mapper.cs", 31, second),
+            Sourced(6, "Mapper.cs", 50, MutantIdioms.FluentReturn));
+
+        var dump = MutantPresenter.RenderReport([.. o.Survivors], o);
+
+        await Assert.That(dump).Contains("   2× in repeated Map(…) calls [SURVIVED]  lines 10, 11");
+        await Assert.That(dump).Contains("   3× in repeated this.Names.Add(…) calls [SURVIVED]  lines 30, 31");
+        await Assert.That(dump).Contains("#6 ");
+        await Assert.That(dump).DoesNotContain("#1 ");
+        await Assert.That(MutantIdioms.RepeatedCallee(MutantIdioms.FluentReturn)).IsNull();
     }
 
     [Test]

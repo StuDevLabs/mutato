@@ -14,7 +14,8 @@ namespace Mutato;
 /// type initializer, so it is routed cold.</param>
 /// <param name="Member">A hash of the code of the member the mutant sits in: the run history reuses a verdict only while
 /// it is unchanged.</param>
-/// <param name="Idiom">A recurring shape the reports group survivors by, such as "fluent-return"; null otherwise.</param>
+/// <param name="Idiom">A recurring shape the reports group survivors by, such as "fluent-return" or
+/// "repeated-call:30:Map"; null otherwise.</param>
 /// <param name="LazyInit">The mutant sits in a lazy initialization of a static field: only the first evaluation decides
 /// anything, and a warm worker has made it before the mutant is active, so it is routed cold.</param>
 /// <param name="Disabled">A disable comment took the mutant out (ADR 0004), with the reason the report gives: it has an

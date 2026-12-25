@@ -66,18 +66,33 @@
   }
   const fc = R.files.map(f => counts(f.mutants));
   const total = counts(R.files.flatMap(f => f.mutants));
-  // Fluent-return survivors fold into one row per file, where a file holds at least two (the same rule as
-  // MutantIdioms.FluentGroups): `return this` → null once per overload is one gap, not N. The group's first
-  // member stands for it in n/p navigation, so stepping through survivors visits it once.
-  const FLUENT = m => SURVIVOR(m) && m.idiom === "fluent-return";
-  const groups = R.files.map(f => {
-    const g = f.mutants.filter(FLUENT);
-    return g.length >= 2 ? g : null;
+  // A file's survivors of one idiom fold into one row, where there are at least two (the same rule as
+  // MutantIdioms.Groups): `return this` → null once per overload is one gap, not N, and so is a table of calls no
+  // test checks. The group's first member stands for it in n/p navigation, so stepping through survivors visits it once.
+  const groupOf = new Map();   // mutant -> its group
+  const groups = [];
+  R.files.forEach(f => {
+    const byIdiom = new Map();
+    f.mutants.filter(m => SURVIVOR(m) && m.idiom).forEach(m => {
+      if (!byIdiom.has(m.idiom)) byIdiom.set(m.idiom, []);
+      byIdiom.get(m.idiom).push(m);
+    });
+    byIdiom.forEach((ms, idiom) => {
+      if (ms.length < 2) return;
+      // `repeated-call:LINE:METHOD`, as MutantIdioms.RepeatedCallee reads it.
+      const g = { id: groups.length, ms, callee: /^repeated-call:\d+:(.*)$/.exec(idiom)?.[1] };
+      groups.push(g);
+      ms.forEach(m => groupOf.set(m, g));
+    });
   });
-  const grouped = groups.reduce((a, g) => a + (g ? g.length : 0), 0);
+  const inGroups = table => groups.reduce((a, g) => a + (!!g.callee === table ? g.ms.length : 0), 0);
+  const groupedNote = [
+    inGroups(false) && `${inGroups(false)} of them are fluent returns, one row per file.`,
+    inGroups(true) && `${inGroups(true)} of them are in tables of repeated calls, one row per table.`,
+  ].filter(Boolean).map(s => " " + s).join("");
   const survivors = [];
   R.files.forEach((f, fi) => f.mutants.forEach(m => {
-    if (SURVIVOR(m) && (!groups[fi] || !FLUENT(m) || groups[fi][0] === m))
+    if (SURVIVOR(m) && (!groupOf.has(m) || groupOf.get(m).ms[0] === m))
       survivors.push({ fi, m });
   }));
 
@@ -86,7 +101,7 @@
   let survOnly = false;
   let filter = "";
   let survPos = -1;
-  const openGroups = new Set(); // file indexes whose fluent-return group is expanded
+  const openGroups = new Set(); // ids of the expanded groups
   const active = new Map();    // `${fi}|${line}` -> mutant id
 
   // The run's own grades (thresholds.high and break), so a score reads here as it does in the console.
@@ -212,7 +227,7 @@
     const hero = total.s === 0 && total.u === 0 && !unconfirmed && !pending && !R.noScore && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants${R.diff ? " in the changed lines" : ""} — every covered mutant was killed.</span></div>`
       : total.s > 0
-        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
+        ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${groupedNote}</span></div>`
         : R.nothingToMutate
           ? `<div class="hero none">${icon()}<span><b>Nothing to mutate${R.diff ? " in the diff" : ""}</b>: ${esc(R.noScore)}.</span></div>`
           : pending && !R.noScore
@@ -313,15 +328,16 @@
       <div class="pad" style="padding-top:0">
         <div class="code" id="code"></div>
         <table><tr><th></th><th class="r">Line</th><th>Mutator</th><th>Change</th><th class="r">Tests</th><th></th></tr>
-        ${f.mutants.map(m => !groups[fi] || !FLUENT(m) ? mutRow(m, "")
-          : groups[fi][0] === m ? groupRow(fi) + groups[fi].map(x => mutRow(x, " gm" + (openGroups.has(fi) ? " open" : ""))).join("")
-            : "").join("")}
+        ${f.mutants.map(m => {
+          const g = groupOf.get(m);
+          return !g ? mutRow(m) : g.ms[0] === m ? groupRow(g) + g.ms.map(x => mutRow(x, g)).join("") : "";
+        }).join("")}
         </table></div>`;
     renderCode(fi);
   }
 
-  function mutRow(m, extra) {
-    return `<tr class="click${extra}" data-line="${m.line}">
+  function mutRow(m, g) {
+    return `<tr class="click${g ? ` gm${openGroups.has(g.id) ? " open" : ""}` : ""}"${g ? ` data-of="${g.id}"` : ""} data-line="${m.line}">
           <td><span class="badge ${cls(m)}">${icon()}${label(m)}</span>${ftBadge(m)}</td>
           <td class="r">${m.line}</td>
           <td class="d">${esc(m.op)}</td>
@@ -331,17 +347,20 @@
         </tr>`;
   }
 
-  // The row a file's fluent-return group shows where its first member would sit. Its members follow it directly
-  // as `gm` rows, hidden until the group is expanded.
-  function groupRow(fi) {
-    const g = groups[fi], m = g[0];
-    const lines = [...new Set(g.map(x => x.line))];
-    const open = openGroups.has(fi);
-    return `<tr class="click grp" tabindex="0" role="button" aria-expanded="${open}" data-grp="${fi}" data-line="${m.line}" title="${open ? "collapse" : "expand"} the ${g.length} survivors">
-      <td><span class="badge Survived">${icon()}survived ×${g.length}</span></td>
+  // The row a group shows where its first member would sit. Its members follow it directly as `gm` rows, hidden
+  // until the group is expanded.
+  function groupRow(g) {
+    const lines = [...new Set(g.ms.map(x => x.line))];
+    const open = openGroups.has(g.id);
+    const [what, why, note] = g.callee
+      ? [`in repeated ${esc(g.callee)}(…) calls`, "the calls read as a table of fixed values", "no test notices a change to these rows"]
+      : ["fluent return → null", "each overload hands back what it was called on, and no test chains a call after it",
+        "no test chains a call after these overloads"];
+    return `<tr class="click grp" tabindex="0" role="button" aria-expanded="${open}" data-grp="${g.id}" data-line="${g.ms[0].line}" title="${open ? "collapse" : "expand"} the ${g.ms.length} survivors">
+      <td><span class="badge Survived">${icon()}survived ×${g.ms.length}</span></td>
       <td class="r">${lines[0]}</td>
-      <td class="d">${esc(m.op)}</td>
-      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> fluent return → null</span><span class="cov" title="each overload hands back what it was called on, and no test chains a call after it">lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""} · no test chains a call after these overloads</span></td>
+      <td class="d">${[...new Set(g.ms.map(x => esc(x.op)))].join(", ")}</td>
+      <td><span class="d"><span class="caret">${open ? "▾" : "▸"}</span> ${what}</span><span class="cov" title="${why}">lines ${lines.slice(0, 12).join(", ")}${lines.length > 12 ? ` +${lines.length - 12} more` : ""} · ${note}</span></td>
       <td class="r"></td><td></td></tr>`;
   }
 
@@ -414,10 +433,10 @@
     const grp = t.closest("tr[data-grp]");
     if (grp) {
       // Toggled in place rather than re-rendered, so the table keeps its scroll position.
-      const fi = +grp.dataset.grp;
-      const open = !openGroups.has(fi);
-      if (open) openGroups.add(fi); else openGroups.delete(fi);
-      document.querySelectorAll("#main tr.gm").forEach(r => r.classList.toggle("open", open));
+      const id = +grp.dataset.grp;
+      const open = !openGroups.has(id);
+      if (open) openGroups.add(id); else openGroups.delete(id);
+      document.querySelectorAll(`#main tr.gm[data-of="${id}"]`).forEach(r => r.classList.toggle("open", open));
       grp.querySelector(".caret").textContent = open ? "▾" : "▸";
       grp.setAttribute("aria-expanded", String(open));
       return;

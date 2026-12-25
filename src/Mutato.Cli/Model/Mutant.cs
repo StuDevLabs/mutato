@@ -116,7 +116,7 @@ internal sealed class Mutant
     /// <summary>
     /// A recurring shape the rewriter recognised at the mutation site (<see cref="MutantIdioms"/>), so the reports
     /// can group its survivors instead of listing each one: a class of fluent overloads yields one near-identical
-    /// survivor per overload. Null for an ordinary mutant. Never part of the score.
+    /// survivor per overload, a table written as calls a few per row. Null for an ordinary mutant. Never part of the score.
     /// </summary>
     public string? Idiom
     {
@@ -174,11 +174,24 @@ internal static class MutantIdioms
     /// chains a call after that overload, so a fluent API yields one per overload.</summary>
     public const string FluentReturn = "fluent-return";
 
-    /// <summary>The survivors the reports fold into one row per file: fluent returns, where a file holds at least
+    private const string RepeatedCallPrefix = "repeated-call:";
+
+    /// <summary>
+    /// The method a table calls once per row (<c>Map("URL", typeof(Uri)); Map("GEO", typeof(Location)); …</c>), or
+    /// null for any other idiom. The value is <c>repeated-call:LINE:METHOD</c>, where LINE is the table's first line, so
+    /// two tables of one file stay apart.
+    /// </summary>
+    public static string? RepeatedCallee(string? idiom) =>
+        idiom?.StartsWith(RepeatedCallPrefix, StringComparison.Ordinal) == true
+            ? idiom[(idiom.IndexOf(':', RepeatedCallPrefix.Length) + 1)..]
+            : null;
+
+    /// <summary>The survivors the reports fold into one row: those of one idiom in one file, where there are at least
     /// two of them (one alone is just a row). report.js applies the same rule.</summary>
-    public static IReadOnlyList<IGrouping<string, Mutant>> FluentGroups(IEnumerable<Mutant> survivors) =>
+    public static IReadOnlyList<IGrouping<(string File, string Idiom), Mutant>> Groups(
+        IEnumerable<Mutant> survivors) =>
         [.. survivors
-                .Where(m => m.Idiom == FluentReturn && m.Source is not null)
-                .GroupBy(m => m.Source!.File)
+                .Where(m => m.Idiom is not null && m.Source is not null)
+                .GroupBy(m => (m.Source!.File, m.Idiom!))
                 .Where(g => g.Count() >= 2)];
 }
