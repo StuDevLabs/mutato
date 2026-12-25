@@ -264,6 +264,9 @@ internal static class RunQueries
 
         public static readonly string[] All = [Survived, Untrusted, NoCoverage, Ignored];
 
+        /// <summary><see cref="All"/> in words: "a, b or c".</summary>
+        public static string Listed => $"{string.Join(", ", All[..^1])} or {All[^1]}";
+
         public static string Meaning(string group) => group switch
         {
             Survived => "covering tests ran and all passed with the mutant active: a gap a test could close",
@@ -488,9 +491,7 @@ internal static class RunQueries
     {
         var t = page.Totals;
         yield return $"run {page.RunId} ({page.Phase}{(page.Aborted ? ", cancelled: partial results" : "")}): "
-            + (ExitCodes.LeftOutOnly(t.Killed, t.Survived, t.NoCoverage, t.Unverified + t.Unconfirmed)
-                ? RunOutcome.NoVerifiedScore(t.Unverified, t.Unconfirmed)
-                : $"score {t.Score:0.#}%")
+            + t.ScoreText
             + $" — {t.Killed} killed, {t.Survived} survived, {t.NoCoverage} with no "
             + $"coverage{(t.Pending > 0 ? $", {t.Pending} never scored" : "")}"
             + (t.Unverified > 0 ? $"; {RunOutcome.UnverifiedNote(t.Unverified)}, listed as untrusted" : "")

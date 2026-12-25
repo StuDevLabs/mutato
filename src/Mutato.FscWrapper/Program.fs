@@ -195,17 +195,15 @@ let main argv =
                         code
                     else
                         // The rescued assembly is built from the ORIGINAL sources, so it carries
-                        // none of the schemata the catalog Run just wrote — leaving that catalog in
-                        // place would make every mutant report as a false survivor. Empty it, the
-                        // same honest-outcome signal the CLI reads elsewhere, so it sees "no
-                        // mutants" rather than a phantom wall of survivors.
-                        let catalog = req.CatalogPath
+                        // none of the schemata the catalog Run just wrote: a bail, recorded as one. An
+                        // empty catalog would read as a project with nothing to mutate.
+                        let firstError =
+                            (out + "\n" + err).Split '\n'
+                            |> Array.map (fun l -> l.Trim())
+                            |> Array.tryFind (fun l -> l.Contains ": error ")
+                            |> Option.defaultValue $"exit {code}"
 
-                        if catalog <> "" then
-                            try
-                                File.WriteAllText(catalog, "[]")
-                            with _ ->
-                                ()
+                        RewriteCore.WriteWrapperBail req.CatalogPath $"mutated compile failed: {firstError}"
 
                         log.AppendLine
                             $"[fsc-mutato] mutated compile FAILED (exit {code}) — recompiling the ORIGINAL sources"

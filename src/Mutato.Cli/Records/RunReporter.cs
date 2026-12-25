@@ -122,6 +122,7 @@ internal sealed class RunReporter : IDisposable
                 Timeouts = s.Timeouts,
                 Pending = s.Scored - s.Killed - s.Survived - s.NoCoverage - s.LeftOut,
                 Score = Math.Round(SummaryRenderer.MeasuredScore(s).Score, 1),
+                NoScore = s.NoScore,
             },
             Diff = s.Diff,
             BreakExcused = s.BreakExcused,

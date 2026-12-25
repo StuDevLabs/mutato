@@ -358,6 +358,99 @@ public partial class DisableCommentsTests
             .IsEquivalentTo(["Snippet.cs:11: `// Stryker disable once Boolean` leaves no mutant out"]);
     }
 
+    private const string Nulls = """
+        #nullable enable
+        namespace Probe
+        {
+            public static class N
+            {
+                private static string? _s;
+
+                public static string Coalesce(string? a, string b)
+                {
+                    // Stryker disable once NullCoalescing : the default is cosmetic
+                    return a ?? b;
+                }
+
+                public static string CoalesceAssignment(string? a, string b)
+                {
+                    // Stryker disable once Assignment
+                    return a ?? b;
+                }
+
+                public static void Assign(string b)
+                {
+                    // Stryker disable once Assignment
+                    _s ??= b;
+                }
+
+                public static string AssignExpression(string b)
+                {
+                    // Stryker disable once Assignment
+                    return _s ??= b;
+                }
+
+                public static void AssignCoalescing(string b)
+                {
+                    // Stryker disable once NullCoalescing
+                    _s ??= b;
+                }
+
+                public static string? Access(string? a)
+                {
+                    // Stryker disable once NullCoalescing, Assignment
+                    return a?.Trim();
+                }
+
+                public static string? AccessAll(string? a)
+                {
+                    // Stryker disable once all
+                    return a?.Trim();
+                }
+            }
+        }
+        """;
+
+    [Test]
+    public async Task Strykers_NullCoalescing_and_Assignment_split_the_null_handling_mutants_as_Stryker_does()
+    {
+        var r = Snippets.Rewrite(Nulls, gated: [GatedOperator.NullHandling]);
+        await Snippets.AssertMutatedCompiles(r);
+
+        List<string> Of(string member, bool disabled) =>
+            [.. r.In(member).Where(m => m.Category == "NullHandling" && (m.Disabled is not null) == disabled)
+                    .Select(m => m.Symbol)];
+
+        await Assert.That(Of("Coalesce", disabled: true)).IsEquivalentTo(["a ?? b -> a", "a ?? b -> b"])
+            .Because(r.Dump());
+        await Assert.That(Of("Assign", disabled: true)).IsEquivalentTo(["??= -> ="]).Because(r.Dump());
+        await Assert.That(Of("AssignExpression", disabled: true)).IsEquivalentTo(["??= -> ="]).Because(r.Dump());
+        await Assert.That(Of("AccessAll", disabled: true)).IsEquivalentTo(["?. -> ."]).Because(r.Dump());
+
+        // The other mutator's, or no mutator's at all.
+        foreach (var member in new[] { "CoalesceAssignment", "AssignCoalescing", "Access" })
+        {
+            await Assert.That(Of(member, disabled: true)).IsEmpty().Because(r.Dump());
+            await Assert.That(Of(member, disabled: false)).IsNotEmpty().Because(r.Dump());
+        }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_Stryker_comment_above_a_coalesce_counts_as_used_with_null_handling_on_or_off(bool on)
+    {
+        var r = Snippets.Rewrite(Nulls, gated: on ? [GatedOperator.NullHandling] : []);
+
+        await Assert.That(r.Catalog.Any(m => m.Category == "NullHandling")).IsEqualTo(on).Because(r.Dump());
+        // Only the comments that name the wrong mutator for their line.
+        await Assert.That(r.Recovery.Warnings).IsEquivalentTo([
+            "Snippet.cs:16: `// Stryker disable once Assignment` leaves no mutant out",
+            "Snippet.cs:34: `// Stryker disable once NullCoalescing` leaves no mutant out",
+            "Snippet.cs:40: `// Stryker disable once NullCoalescing, Assignment` leaves no mutant out",
+        ]);
+    }
+
     [Test]
     public async Task Mutation_once_covers_the_statement_below_it()
     {

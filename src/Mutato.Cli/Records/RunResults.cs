@@ -179,16 +179,31 @@ internal sealed record ResultTotals
     {
         get; init;
     }
+    /// <summary>0 when nothing was scored, and when <see cref="NoScore"/> says why there is none.</summary>
     public double Score
     {
         get; init;
     }
+    /// <summary>Why the run gives no score though it counts kills (<see cref="RunSummary.SystemicNoteFor"/>); null, and
+    /// left out of the JSON, when it gives one.</summary>
+    public string? NoScore
+    {
+        get; init;
+    }
+
+    /// <summary>The score in words: "score 75%", or why there is none.</summary>
+    [JsonIgnore]
+    public string ScoreText =>
+        NoScore
+        ?? (ExitCodes.LeftOutOnly(Killed, Survived, NoCoverage, Unverified + Unconfirmed)
+            ? RunOutcome.NoVerifiedScore(Unverified, Unconfirmed)
+            : $"score {Score:0.#}%");
 
     /// <summary>Recomputes <see cref="Score"/> from the stored counts using the unified formula (NoCoverage as
     /// survived), so an older results file cannot surface a covered-basis score.</summary>
     internal ResultTotals WithUnifiedScore()
     {
-        int denom = Killed + Survived + NoCoverage;
+        int denom = NoScore is null ? Killed + Survived + NoCoverage : 0;
         return this with { Score = denom == 0 ? 0 : Math.Round(100.0 * Killed / denom, 1) };
     }
 }
@@ -255,6 +270,7 @@ internal sealed record RunResults
     /// <param name="reportTests">The tests by name, as the reports name them.</param>
     /// <param name="targetOf">Each mutant's target in a run with several; null with one, named by
     /// <paramref name="targetName"/>.</param>
+    /// <param name="noScore">Why the run gives no score; null when it gives one.</param>
     /// <param name="divergent">The mutants the isolation audit got another verdict for in another order.</param>
     /// <param name="sourcesFrom">When the build read the sources: a file written since is not the one it built. The
     /// default is when this process started.</param>
@@ -263,7 +279,7 @@ internal sealed record RunResults
         IReadOnlyDictionary<string, double> baselines, ReportTests reportTests, IReadOnlyList<string> trust,
         Func<Mutant, string>? targetOf,
         string targetName, int timeouts, bool aborted, DateTime? sourcesFrom = null,
-        IReadOnlyCollection<int>? divergent = null)
+        IReadOnlyCollection<int>? divergent = null, string? noScore = null)
     {
         var auditDivergent = divergent?.ToHashSet() ?? [];
         var handles = MutantHandles.For(keyCatalog, repoDir, targetOf ?? (_ => targetName));
@@ -367,7 +383,8 @@ internal sealed record RunResults
                 Ignored = ignored,
                 Timeouts = timeouts,
                 Pending = outcome.Pending,
-                Score = Math.Round(outcome.Score, 1),
+                Score = noScore is null ? Math.Round(outcome.Score, 1) : 0,
+                NoScore = noScore,
             },
             Trust = trust,
             Aborted = aborted,

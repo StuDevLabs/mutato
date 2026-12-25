@@ -82,12 +82,13 @@ The semantics are Stryker.NET's, taken from its `CommentParser` and `MutationCon
 - One difference from Stryker: an unknown name disables nothing and gets a warning naming the file and line. Stryker
   logs an error and, through an unset array slot, disables `Statement` instead.
 
-The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it. Two operators are shared
+The same table maps `ignore-mutations` in `init --from-stryker` (§3), and a test pins it. Three operators are shared
 between Stryker mutators, and a comment splits them by site as the table does: `Pattern` between `Equality` and
-`Logical`, and `ForcedConditional` between `Conditional` (a ternary's condition, forced true and false as mutato
+`Logical`, `NullHandling` between `NullCoalescing` (either side of `??` dropped) and `Assignment` (`??=` turned into
+`=`), and `ForcedConditional` between `Conditional` (a ternary's condition, forced true and false as mutato
 does) and `Boolean`, whose NegateConditionMutator negates an `if`'s or a `while`'s condition except `!x`, `==`, `!=`
 and a bare `is` pattern. A forced condition Stryker makes no mutant for (a loop other than `while`, or one of those
-shapes) is covered only by `all`. `exclude-operators` names whole operators, so an import excludes a shared one only
+shapes) is covered only by `all`, as is a removed `?.`. `exclude-operators` names whole operators, so an import excludes a shared one only
 when it ignores every mutator that shares it; until then it lists the entry as imported in part. Excluding all of
 `ForcedConditional` for an ignored `Boolean` would also drop the ternary mutants of the `Conditional` the config
 keeps, which are on by default:
@@ -100,8 +101,10 @@ keeps, which are on by default:
 | `Conditional` | `ForcedConditional` on a ternary's condition |
 | `Logical` | `Logical`, and `Pattern` for `and`/`or` patterns |
 | `Linq` | `Linq`, `LinqUnwrap` |
-| `Arithmetic`, `Unary`, `Update`, `Assignment`, `String`, `StringMethod`, `Bitwise`, `Math` | the operator of the same name |
-| `Checked`, `Regex`, `Initializer`, `CollectionExpression`, `NullCoalescing` | none: mutato has no such operators (its `InitializerValue` changes a value, not the collection's shape), so the name is valid and disables nothing |
+| `NullCoalescing` | the opt-in `NullHandling` on `??` |
+| `Assignment` | `Assignment`, and the opt-in `NullHandling` on `??=` |
+| `Arithmetic`, `Unary`, `Update`, `String`, `StringMethod`, `Bitwise`, `Math` | the operator of the same name |
+| `Checked`, `Regex`, `Initializer`, `CollectionExpression` | none: mutato has no such operators (its `InitializerValue` changes a value, not the collection's shape), so the name is valid and disables nothing |
 
 #### The `mutation` spelling: the extended grammar
 

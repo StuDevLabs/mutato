@@ -78,6 +78,8 @@ internal static class HtmlReport
             w.WriteNumber("unverified", outcome.Unverified);
             // Kills the alone pass stopped before reading again. Not in "killed" or the score.
             w.WriteNumber("unconfirmed", outcome.Unconfirmed);
+            // Mutants with no verdict: an interrupted run's.
+            w.WriteNumber("pending", outcome.Pending);
             w.WriteEndObject();
             // The grades scores are coloured by, the run's own as the console and the job summary read them.
             var (gradeHigh, gradeLow) = ReportSchema.Thresholds(high, thresholdBreak);
