@@ -340,7 +340,14 @@ internal static class RunQueries
         if (problem is null
             && targets.Concat(suites).FirstOrDefault(p => !File.Exists(p)) is { } missing)
         {
-            problem = $"{RunResults.Relative(repoDir, missing)} doesn't exist: fix the path in the config";
+            // The config names what it lists; the rest was read from the test projects' references.
+            var configured = (config?.Projects ?? []).Concat(config?.TestProjects ?? []).Select(Full)
+                .Contains(missing, PathCanon.Comparer);
+            var why = ProjectDiscovery.WhyMissing(missing, configured ? null : suites,
+                p => RunResults.Relative(repoDir, p));
+            problem = $"{RunResults.Relative(repoDir, missing)} doesn't exist"
+                + string.Concat((configured ? why.Prepend("fix the path in the config") : why)
+                    .Select((line, i) => (i == 0 ? ": " : "; ") + line));
         }
 
         // Nor will a run take a target no suite reaches, or a suite that reaches no target (ADR 0002). Read from the

@@ -907,6 +907,57 @@ public class InitSelectionTests : IDisposable
         await Assert.That(setup.Suites.Count).IsEqualTo(2);
     }
 
+    /// <summary>A reference spelled in another case finds its project only where file names ignore case: the setup says
+    /// where the path came from and names the file, and doesn't blame a config that isn't there.</summary>
+    [Test]
+    public async Task A_reference_in_the_wrong_case_is_named_with_the_file_it_means()
+    {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS())
+        {
+            return;
+        }
+        var lib = Project("src/Pack.NETStandard", "Pack.NETStandard");
+        var asked = Path.Combine(_root, "src", "Pack.NetStandard", "Pack.NetStandard.csproj");
+        var tests = Project("test/Pack.Tests", "Pack.Tests", asked);
+
+        string Rel(string p) => Path.GetRelativePath(_root, p);
+
+        var why = ProjectDiscovery.WhyMissing(asked, [tests], Rel);
+        var given = ProjectDiscovery.WhyMissing(asked, null, Rel);
+        var setup = RunQueries.DescribeSetup(_root, TimeProvider.System);
+
+        await Assert.That(why).IsEquivalentTo(new[]
+        {
+            $"the path comes from a ProjectReference in {Rel(tests)}",
+            $"{Rel(lib)} exists and differs only in case, which matters on this file system: correct the ProjectReference",
+        });
+        await Assert.That(given).IsEquivalentTo(new[]
+        {
+            $"{Rel(lib)} exists and differs only in case, which matters on this file system: correct the path",
+        });
+        await Assert.That(setup.Problem!).IsEqualTo($"{Rel(asked)} doesn't exist: {string.Join("; ", why)}");
+
+        Directory.CreateDirectory(Path.Combine(_root, MutatoDir.Name));
+        File.WriteAllText(MutatoDir.ConfigPath(_root),
+            $$"""{ "projects": ["{{Rel(asked)}}"], "test-projects": ["{{Rel(tests)}}"] }""");
+        await Assert.That(RunQueries.DescribeSetup(_root, TimeProvider.System).Problem!)
+            .IsEqualTo($"{Rel(asked)} doesn't exist: fix the path in the config; {given[0]}");
+    }
+
+    [Test]
+    public async Task A_reference_to_no_project_at_all_names_only_where_it_is()
+    {
+        var gone = Path.Combine(_root, "src", "Gone", "Gone.csproj");
+        var tests = Project("test/Gone.Tests", "Gone.Tests", gone);
+
+        await Assert.That(ProjectDiscovery.WhyMissing(gone, [tests], p => Path.GetRelativePath(_root, p)))
+            .IsEquivalentTo(new[]
+            {
+                $"the path comes from a ProjectReference in {Path.GetRelativePath(_root, tests)}",
+                "correct the ProjectReference, or name the project to mutate with --project",
+            });
+    }
+
     private (string Foo, string Bar, string FooTests, string BarTests) TwoLibrariesRepo()
     {
         var foo = Project("src/Foo", "Foo");
