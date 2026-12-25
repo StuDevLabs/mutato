@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Engine.Tests;
 
 /// <summary>
@@ -48,7 +50,13 @@ public class SlowClassFixtureTests
         await Assert.That(r.ExitCode).IsEqualTo(1).Because(r.Merged);
         await Assert.That(r.StdOut).Contains("hard-killed with no test running").Because(r.Merged);
         await Assert.That(r.StdOut).DoesNotContain("100.0%").Because(r.Merged);
+        // Nor in the JSON, where a viewer would otherwise score every stuck run as a kill.
         await Assert.That(File.Exists(report)).IsTrue().Because(r.Merged);
+        using var json = JsonDocument.Parse(File.ReadAllText(report));
+        await Assert.That(json.RootElement.GetProperty("config").GetProperty("noScore").GetString()!)
+            .Contains("hard-killed with no test running");
+        await Assert.That(Harness.ParseReport(report).Select(m => m.Status).Distinct()).IsEquivalentTo(["Ignored"])
+            .Because(r.Merged);
     }
 
     private static (ProcResult Result, string Report) Run(string name, Dictionary<string, string> env,

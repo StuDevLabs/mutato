@@ -207,13 +207,20 @@
     const nf = new Set(survivors.map(x => x.fi)).size;
     // The run's count, as in the header: one with no source to list has no row below, but is unconfirmed all the same.
     const unconfirmed = R.totals.unconfirmed || 0;
-    const hero = total.s === 0 && total.u === 0 && !unconfirmed && total.k > 0
+    const pending = R.totals.pending || 0;
+    // A run that gives no score, or stopped before some mutants had a verdict, can't say everything was killed.
+    const hero = total.s === 0 && total.u === 0 && !unconfirmed && !pending && !R.noScore && total.k > 0
       ? `<div class="hero Killed">${icon()}<span>No surviving mutants${R.diff ? " in the changed lines" : ""} — every covered mutant was killed.</span></div>`
       : total.s > 0
         ? `<div class="hero s Survived">${icon()}<span><b>${total.s} surviving mutant${total.s > 1 ? "s" : ""}</b> in ${nf} file${nf > 1 ? "s" : ""} — these code changes went undetected by the tests.${grouped ? ` ${grouped} of them are fluent returns, one row per file.` : ""}</span></div>`
         : R.nothingToMutate
           ? `<div class="hero none">${icon()}<span><b>Nothing to mutate${R.diff ? " in the diff" : ""}</b>: ${esc(R.noScore)}.</span></div>`
-          : "";
+          : pending && !R.noScore
+            ? `<div class="hero none">${icon()}<span><b>${pending} mutant${pending > 1 ? "s" : ""} got no verdict</b>: these results are partial.</span></div>`
+            : "";
+    const noScoreHero = R.noScore && !R.nothingToMutate
+      ? `<div class="hero u">${icon("Unconfirmed")}<span>${esc(R.noScore[0].toUpperCase() + R.noScore.slice(1))}.</span></div>`
+      : "";
     // Their own line, as no cover has its own column: not test gaps until a fresh process decides them.
     const uvHero = total.u
       ? `<div class="hero u">${icon("FirstTouch")}<span><b>${total.u} survivor${total.u > 1 ? "s" : ""} not verified</b>: first touch, over the reroute budget. They are left out of the score and the survivors above: on the suites checked by hand most of them were really killed. Scope the run (<code>--filter</code>/<code>--files</code>) to decide them in a fresh process.</span></div>`
@@ -223,7 +230,7 @@
       : "";
     document.getElementById("main").innerHTML = `<div class="pad">
       <h2>Summary</h2><div class="path">${R.files.length} mutated files · ${R.files.reduce((a, f) => a + f.mutants.length, 0)} mutants${R.diff ? " · changed lines only" : ""}</div>
-      ${hero}${uvHero}${ucHero}
+      ${noScoreHero}${hero}${uvHero}${ucHero}
       <table><tr><th>File</th><th></th><th class="r">Score</th><th class="r">Killed</th>${total.q ? `<th class="r" title="${esc(UC_TITLE)}">Unconfirmed</th>` : ""}<th class="r">Survived</th>${total.u ? `<th class="r" title="${esc(UV_TITLE)}">Unverified</th>` : ""}<th class="r">No cover</th><th class="r">Mutants</th></tr>
       ${rows.map(({ f, fi, c }) => `<tr class="click" data-f="${fi}">
         <td><span class="fp">${f.target ? `${esc(f.target)} · ` : ""}${esc(f.path)}</span></td>

@@ -511,7 +511,7 @@ public class RewriteTests
     }
 
     [Test]
-    public async Task A_failed_mutated_compile_falls_back_to_the_original_sources()
+    public async Task A_failed_mutated_compile_falls_back_to_the_original_sources_and_is_recorded_as_a_bail()
     {
         // The last fail-open. Everything upstream — parse gate, backstop, bail paths —
         // exists to guarantee the forwarded argv compiles; this asserts what happens when
@@ -543,10 +543,30 @@ public class RewriteTests
             $"a replayed diagnostic would fail the build we just rescued:\n{dump}");
 
         // The rescued dll is the ORIGINAL sources, with none of the schemata the catalog
-        // described — so the catalog must be emptied, or every mutant reports as a false
-        // survivor against an assembly that cannot express them.
-        await Assert.That(r.Catalog.Trim()).IsEqualTo("[]").Because(
-            $"a stale catalog turns the rescue into a phantom wall of survivors:\n{dump}");
+        // described: a catalog left in place makes every mutant a false survivor, and an empty
+        // one reads as a project with nothing to mutate, which exits 0. So there is none, and the
+        // record says why.
+        await Assert.That(r.Catalog).IsEqualTo("").Because($"a bail leaves no catalog:\n{dump}");
+        await Assert.That(r.Recovery?.Outcome).IsEqualTo("bail").Because(dump);
+        await Assert.That(r.Recovery!.Reason).StartsWith("mutated compile failed: ").Because(dump);
+        await Assert.That(r.Recovery.Reason).Contains(": error FS").Because(dump);
+        await Assert.That(r.Recovery.Kept).IsEqualTo(0).Because(dump);
+    }
+
+    [Test]
+    public async Task A_file_with_nothing_to_mutate_keeps_its_empty_catalog()
+    {
+        var r = Snippets.RunWrapper(
+            """
+            namespace Probe
+
+            type Marker = interface end
+            """);
+
+        var dump = string.Join("\n", r.Log.Select(l => "  log: " + l)) + "\n  output: " + r.Output;
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(dump);
+        await Assert.That(r.Catalog.Trim()).IsEqualTo("[]").Because(dump);
+        await Assert.That(r.Recovery?.Outcome).IsEqualTo("ok").Because(dump);
     }
 
     // Drives the shared MutantContext.ActiveId cell; ExecutionGate serialises that part.
