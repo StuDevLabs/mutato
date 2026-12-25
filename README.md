@@ -133,7 +133,8 @@ standard [Stryker schema](https://stryker-mutator.io/), so `--json` output drops
 Stryker viewer or dashboard. Mutants Mutato leaves out of its score, unverified first-touch survivors,
 unconfirmed kills and data-table mutants, are `Ignored` there, with a `statusReason` that starts with
 the verdict they had (`unverified: Survived`, `unconfirmed: Killed`, `data-coverage: Killed`), so a
-viewer scores the run as the console does. Passing `--no-html` prints survivor diffs to the terminal instead, as
+viewer scores the run as the console does. A run that gives no score, because every warm run got stuck in the
+suite's set-up, lists all of its mutants that way (`no score: Killed`). Passing `--no-html` prints survivor diffs to the terminal instead, as
 above. Pressing `Ctrl-C` aborts gracefully: in-flight mutants finish and the partial report is
 still written.
 

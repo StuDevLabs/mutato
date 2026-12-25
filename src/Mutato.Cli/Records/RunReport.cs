@@ -287,7 +287,7 @@ internal static class RunReport
         {
             WriteArtifact(jf, ReportSchema.BuildReport(
                 outcome, plan.Config.Thresholds?.High, plan.ThresholdBreak, reportedCoverage ??= ctx.ReportedCoverage(),
-                ctx.Tests, ctx.TargetOf, summary.Diff, breakExcused: summary.BreakExcused));
+                ctx.Tests, ctx.TargetOf, summary.Diff, breakExcused: summary.BreakExcused, noScore: summary.NoScore));
             ui.Report($"  Stryker JSON: {jf}");
         }
         if (htmlPath is { } hf)
@@ -304,9 +304,7 @@ internal static class RunReport
                 TrustNotesOf(),
                 ctx.TargetOf,
                 ctx.Tests,
-                noScore: sweep.Runs.SystemicHardKills > 0
-                    ? RunSummary.SystemicNoteFor(sweep.Runs.SystemicHardKills)
-                    : null,
+                noScore: summary.NoScore,
                 high: plan.Config.Thresholds?.High,
                 thresholdBreak: plan.ThresholdBreak,
                 diff: summary.Diff,
@@ -324,7 +322,7 @@ internal static class RunReport
                 Directory.GetCurrentDirectory(), reportedCoverage ??= ctx.ReportedCoverage(),
                 ctx.Baselines ?? new Dictionary<string, double>(), ctx.Tests ?? ReportTests.None,
                 [.. TrustNotesOf().Select(n => n.Text)], ctx.TargetOf, ctx.TargetFileName, sweep.Runs.TimeoutKilled + sweep.Runs.CrashKilled + sweep.Runs.GuardKilled,
-                ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList()) with
+                ctx.Aborted, divergent: ctx.Audit?.Divergences.Select(d => d.Mutant.Id).ToList(), noScore: summary.NoScore) with
             {
                 Diff = summary.Diff,
             });

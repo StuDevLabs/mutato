@@ -57,7 +57,8 @@ internal static class ReportSchema
     /// side by side, and each says which it is. <paramref name="diff"/> is what a <c>--since</c> run was compared with,
     /// carried in the schema's free-form <c>config</c>: the schema has no field for a partial report. When such a run had
     /// nothing to mutate, <paramref name="nothingToMutate"/> says why the report is empty; when it passed its break only by the
-    /// mutant a diff is excused, <paramref name="breakExcused"/> says so.</summary>
+    /// mutant a diff is excused, <paramref name="breakExcused"/> says so. <paramref name="noScore"/> says why the run gives
+    /// no score: a viewer works one out from the statuses, so every scored mutant is then Ignored.</summary>
     public static string BuildReport(
         RunOutcome outcome,
         int? high = null, int? low = null,
@@ -66,7 +67,8 @@ internal static class ReportSchema
         Func<Mutant, string>? targetOf = null,
         DiffScope? diff = null,
         string? nothingToMutate = null,
-        string? breakExcused = null)
+        string? breakExcused = null,
+        string? noScore = null)
     {
         var (reportHigh, reportLow) = Thresholds(high, low);
 
@@ -104,6 +106,9 @@ internal static class ReportSchema
                 bool firstTouch = outcome.FirstTouchLeftWarm.Contains(m.Id);
                 bool unverified = outcome.IsUnverified(m);
                 bool unconfirmed = outcome.IsUnconfirmed(m);
+                bool leftOut = m.IsData || unverified || unconfirmed || m.Disabled is not null;
+                bool unscored = noScore is not null && !leftOut && verdict.Status is MutantStatus.Killed
+                    or MutantStatus.Timeout or MutantStatus.Survived or MutantStatus.NoCoverage;
                 var node = new JsonObject
                 {
                     ["id"] = m.Id.ToString(),
@@ -114,9 +119,9 @@ internal static class ReportSchema
                     ["description"] = linked ? $"{m.Symbol} (in {targetOf!(m)})" : m.Symbol,
                     // Static-data-table entries (--data-detail), unverified first-touch survivors and unconfirmed
                     // kills are reported as Ignored so the Stryker viewer/dashboard leaves them out of the score, exactly as we
-                    // do; the real Killed/Survived outcome is preserved in statusReason.
-                    ["status"] = m.IsData || unverified || unconfirmed || m.Disabled is not null
-                        ? "Ignored" : Status(verdict.Status),
+                    // do, as is every mutant of a run that gives no score; the real Killed/Survived outcome is preserved
+                    // in statusReason.
+                    ["status"] = leftOut || unscored ? "Ignored" : Status(verdict.Status),
                     ["location"] = location,
                 };
                 // Beside the schema's own fields, which it allows: the target, for a reader of a run with several.
@@ -139,6 +144,7 @@ internal static class ReportSchema
                     m.IsData ? $"data-coverage: {Status(verdict.Status)}" : null,
                     unverified ? "unverified: Survived" : null,
                     unconfirmed ? $"unconfirmed: {Status(verdict.Status)}" : null,
+                    unscored ? $"no score: {Status(verdict.Status)}" : null,
                     verdict.Unconfirmed ? RunOutcome.UnconfirmedReason : null,
                     firstTouch ? RunOutcome.FirstTouchLeftWarmReason : null,
                     verdict.Reason ?? verdict.InferredReason,
@@ -168,6 +174,11 @@ internal static class ReportSchema
             ["thresholds"] = new JsonObject { ["high"] = reportHigh, ["low"] = reportLow },
             ["files"] = files,
         };
+        var config = new JsonObject();
+        if (noScore is not null)
+        {
+            config["noScore"] = noScore;
+        }
         if (diff is not null)
         {
             var scope = new JsonObject
@@ -184,7 +195,11 @@ internal static class ReportSchema
             {
                 scope["breakExcused"] = breakExcused;
             }
-            report["config"] = new JsonObject { ["diff"] = scope };
+            config["diff"] = scope;
+        }
+        if (config.Count > 0)
+        {
+            report["config"] = config;
         }
         if (tests is { Files.Count: > 0 })
         {
