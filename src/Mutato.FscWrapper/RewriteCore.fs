@@ -1709,7 +1709,8 @@ let internal isInvariantHead (declared: HashSet<string>) (names: string list) =
 /// Is this expression a call to an invariant? Applied directly (`Debug.Assert(c, "m")`) or
 /// piped, either way round: `x |> ArgumentNullException.ThrowIfNull`,
 /// `ArgumentNullException.ThrowIfNull <| x`. `appCall` stops at an infix application, so the
-/// pipe is read here or the whole call goes unscreened.
+/// pipe is read here or the whole call goes unscreened. The `assert` keyword is one too: F#
+/// compiles it to `Debug.Assert`, and it has a node of its own rather than a call's.
 let private isInvariantCall (declared: HashSet<string>) (e: SynExpr) =
     let rec names (h: SynExpr) =
         match appCall h with
@@ -1729,6 +1730,7 @@ let private isInvariantCall (declared: HashSet<string>) (e: SynExpr) =
         | ns -> isInvariantHead declared ns
 
     match e with
+    | SynExpr.Assert _ -> true
     | SynExpr.App(_, _, SynExpr.App(_, true, opExpr, lhs, _), rhs, _) ->
         match opIdent opExpr with
         | Some("op_PipeRight", _) -> head rhs
