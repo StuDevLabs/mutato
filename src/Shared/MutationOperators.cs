@@ -45,7 +45,8 @@ internal static class MutationOperators
             ["Boolean"] = ["Boolean", "ForcedConditional"],
             // and/or patterns are Stryker's logical mutator.
             ["Logical"] = ["Logical", "Pattern"],
-            ["Assignment"] = ["Assignment"],
+            // Stryker's assignment mutator also turns ??= into =.
+            ["Assignment"] = ["Assignment", "NullHandling"],
             ["Unary"] = ["Unary"],
             ["Update"] = ["Update"],
             ["Checked"] = [],
@@ -54,7 +55,8 @@ internal static class MutationOperators
             ["Bitwise"] = ["Bitwise"],
             ["Initializer"] = [],
             ["Regex"] = [],
-            ["NullCoalescing"] = [],
+            // Stryker drops either side of `??`, and has no mutant for `?.`.
+            ["NullCoalescing"] = ["NullHandling"],
             ["Math"] = ["Math"],
             ["StringMethod"] = ["StringMethod"],
             ["Conditional"] = ["ForcedConditional"],
@@ -63,14 +65,16 @@ internal static class MutationOperators
 
     /// <summary>The categories whose mutants Stryker.NET spreads over several of its mutators, each with those
     /// mutators: Equality flips relational and <c>not</c> patterns where Logical swaps <c>and</c> and <c>or</c>;
-    /// Conditional forces a ternary's condition where Boolean negates an <c>if</c>'s or a <c>while</c>'s. A comment
-    /// tells the parts apart by site. <c>exclude-operators</c> names whole operators, so an import excludes one of
+    /// Conditional forces a ternary's condition where Boolean negates an <c>if</c>'s or a <c>while</c>'s; NullCoalescing
+    /// drops a side of <c>??</c> where Assignment turns <c>??=</c> into <c>=</c>. A comment tells the parts apart by
+    /// site. <c>exclude-operators</c> names whole operators, so an import excludes one of
     /// these only when it ignores every mutator listed.</summary>
     public static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> StrykerShared =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal)
         {
             ["Pattern"] = ["Equality", "Logical"],
             ["ForcedConditional"] = ["Boolean", "Conditional"],
+            ["NullHandling"] = ["Assignment", "NullCoalescing"],
         };
 
     private static string Key(string name) =>

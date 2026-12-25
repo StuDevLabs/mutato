@@ -155,6 +155,14 @@ public class StrykerImportTests
             "boolean", "forced-conditional", "equality", "comparison", "pattern", "logical",
         ]);
         await Assert.That(both.NotImported).IsEmpty();
+
+        // `??` is NullCoalescing's and `??=` Assignment's; mutato's null-handling makes both.
+        var coalesce = Map("""{ "stryker-config": { "ignore-mutations": ["NullCoalescing"] } }""");
+        await Assert.That(coalesce.Config.ExcludeOperators).IsNull();
+        await Assert.That(DroppedKeys(coalesce)).IsEquivalentTo(["ignore-mutations (NullCoalescing)"]);
+        await Assert.That(coalesce.NotImported.Single().Why).Contains("Stryker's Assignment");
+        await Assert.That(Map("""{ "stryker-config": { "ignore-mutations": ["NullCoalescing", "Assignment"] } }""")
+            .Config.ExcludeOperators).IsEquivalentTo(["null-handling", "assignment"]);
     }
 
     [Test]

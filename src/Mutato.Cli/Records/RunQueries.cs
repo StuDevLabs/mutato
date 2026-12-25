@@ -264,6 +264,9 @@ internal static class RunQueries
 
         public static readonly string[] All = [Survived, Untrusted, NoCoverage, Ignored];
 
+        /// <summary><see cref="All"/> in words: "a, b or c".</summary>
+        public static string Listed => $"{string.Join(", ", All[..^1])} or {All[^1]}";
+
         public static string Meaning(string group) => group switch
         {
             Survived => "covering tests ran and all passed with the mutant active: a gap a test could close",

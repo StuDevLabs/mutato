@@ -32,7 +32,7 @@ sealed partial class SchemataRewriter
         // `a ?? b` (--null-handling, NullHandling.cs): no other operator reads a coalesce.
         if (node.IsKind(SyntaxKind.CoalesceExpression))
         {
-            return NullHandlingOn ? NullCoalesce(node, rewritten) : rewritten;
+            return NullHandlingOn || !_comments.IsEmpty ? NullCoalesce(node, rewritten) : rewritten;
         }
 
         if (TypeTestFlip(node, rewritten) is { } typeTest)

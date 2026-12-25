@@ -282,7 +282,7 @@ What maps, and what doesn't:
 | `solution` | Not imported: mutato builds the target/test pair. |
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of measured test time isn't mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, as-is: the glob syntax is the same. |
-| `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below). An operator two mutators share, `pattern` (`Equality`, `Logical`) or `forced-conditional` (`Boolean`, `Conditional`), is excluded only when both are ignored, since an operator list can't split it; with one of them, init lists the entry as imported in part. A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
+| `ignore-mutations` | `exclude-operators`: each mutator becomes the operators that make the same kind of change (the table below). An operator two mutators share, `pattern` (`Equality`, `Logical`), `forced-conditional` (`Boolean`, `Conditional`) or `null-handling` (`Assignment`, `NullCoalescing`), is excluded only when both are ignored, since an operator list can't split it; with one of them, init lists the entry as imported in part. A finer entry such as `linq.Sum`, and a mutator mutato has no counterpart to, are listed as not imported. |
 | `mutation-level`, `reporters`, `dashboard-*`, `baseline`, … | Not imported (no equivalent). |
 
 Every key that isn't imported is listed in init's output with the reason. YAML
@@ -323,10 +323,12 @@ init says how many it found. The rules are Stryker's, not those of the
 | `Linq` | `linq`, `linq-unwrap` |
 | `Boolean` | `boolean`, and the `forced-conditional` mutants on an `if` or `while` condition, which Stryker negates (not on `!x`, `==`, `!=` or a bare `is` pattern, which it leaves to other mutators) |
 | `Conditional` | the `forced-conditional` mutants on a ternary's condition |
-| `Arithmetic`, `Assignment`, `Unary`, `Update`, `String`, `Bitwise`, `Math`, `StringMethod` | the operator of the same name |
-| `Checked`, `Initializer`, `Regex`, `NullCoalescing`, `CollectionExpression` | none: mutato makes no such mutants |
+| `NullCoalescing` | the `null-handling` mutants that drop a side of `??` (opt-in, `--null-handling`) |
+| `Assignment` | `assignment`, and the `null-handling` mutants that turn `??=` into `=` |
+| `Arithmetic`, `Unary`, `Update`, `String`, `Bitwise`, `Math`, `StringMethod` | the operator of the same name |
+| `Checked`, `Initializer`, `Regex`, `CollectionExpression` | none: mutato makes no such mutants |
 
-A forced condition Stryker makes no mutant for, such as a `for` loop's, is covered only by `all`.
+A mutant Stryker has no counterpart to, such as a forced `for` condition or a removed `?.`, is covered only by `all`.
 
 Rewriting a comment from `Stryker` to `mutation` means following the `mutation`
 rules: move an end-of-line comment to the end of the line it covers, and use
