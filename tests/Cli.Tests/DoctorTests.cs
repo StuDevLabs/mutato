@@ -237,6 +237,57 @@ public class DoctorTests
         await Assert.That(output.ToString()).DoesNotContain("more than one test framework");
     }
 
+    [Test]
+    public async Task Frameworks_keep_the_order_the_project_declares_them_in()
+    {
+        // With a platform on each, a run takes the first; the restore lists them sorted.
+        using var dir = new TempRepo();
+        var suite = dir.Write("App.Tests/App.Tests.csproj", """
+            <Project>
+              <PropertyGroup><TargetFrameworks>net8.0-windows7.0;net6.0-windows7.0</TargetFrameworks></PropertyGroup>
+            </Project>
+            """);
+        dir.Write("App.Tests/obj/project.assets.json", """
+            { "version": 3,
+              "targets": {
+                "net6.0-windows7.0": { "NUnit/3.11.0": { "type": "package" } },
+                "net8.0-windows7.0": { "xunit.core/2.3.1": { "type": "package" }, "xunit.runner.visualstudio/2.3.1": { "type": "package" } } },
+              "project": { "restore": { "originalTargetFrameworks": ["net6.0-windows7.0", "net8.0-windows7.0"] } } }
+            """);
+        var output = new StringWriter();
+
+        await DoctorCommand.RunAsync(dir.Path, null, [suite], null, run: false, noRestore: true, plain: true, output,
+            TimeProvider.System);
+
+        await Assert.That(output.ToString()).Contains(
+            "(as net8.0-windows7.0, of net8.0-windows7.0;net6.0-windows7.0)");
+        await Assert.That(output.ToString()).Contains("xUnit v2 2.3.1");
+    }
+
+    [Test]
+    public async Task A_suite_that_is_not_restored_still_decides_the_framework_the_suites_share()
+    {
+        using var dir = new TempRepo();
+        var suite = dir.Write("App.Tests/App.Tests.csproj", """
+            <Project>
+              <PropertyGroup><TargetFrameworks>net472;net8.0;netcoreapp3.1</TargetFrameworks></PropertyGroup>
+            </Project>
+            """);
+        dir.Write("App.Tests/obj/project.assets.json", TwoFrameworkAssets);
+        var unrestored = dir.Write("Old.Tests/Old.Tests.csproj", """
+            <Project>
+              <PropertyGroup><TargetFramework>netcoreapp3.1</TargetFramework></PropertyGroup>
+            </Project>
+            """);
+        var output = new StringWriter();
+
+        await DoctorCommand.RunAsync(dir.Path, null, [suite, unrestored], null, run: false, noRestore: true,
+            plain: true, output, TimeProvider.System);
+
+        await Assert.That(output.ToString()).Contains("(as netcoreapp3.1, of net472;net8.0;netcoreapp3.1)");
+        await Assert.That(output.ToString()).Contains("packages not read");
+    }
+
     sealed class TempRepo : IDisposable
     {
         public string Path

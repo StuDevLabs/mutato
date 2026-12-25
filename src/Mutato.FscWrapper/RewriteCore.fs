@@ -610,6 +610,8 @@ type private ProjectDecls =
         /// A module-level value's name, and for each module that declares one, the module's name and whether the
         /// value is a string or char literal.
         Values: Dictionary<string, ResizeArray<string * bool>>
+        /// Each module's name with each name a `let` of it binds, a function's as a value's.
+        Members: HashSet<struct (string * string)>
     }
 
     static member Empty =
@@ -617,6 +619,7 @@ type private ProjectDecls =
             Fields = Dictionary(StringComparer.Ordinal)
             Types = Dictionary(StringComparer.Ordinal)
             Values = Dictionary(StringComparer.Ordinal)
+            Members = HashSet()
         }
 
 /// The name a `let` gives a value, rather than a function or the parts of a pattern. The parser
@@ -716,6 +719,12 @@ let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
             | SynModuleDecl.Types(typeDefns, _) -> List.iter typeDefn typeDefns
             | SynModuleDecl.Let(bindings = bindings) ->
                 for SynBinding(headPat = pat; returnInfo = ri; expr = rhs) in bindings do
+                    match pat with
+                    | SynPat.Named(ident = SynIdent(id, _))
+                    | SynPat.LongIdent(longDotId = SynLongIdent([ id ], _, _)) ->
+                        decls.Members.Add(struct (moduleName, id.idText)) |> ignore
+                    | _ -> ()
+
                     match pat with
                     | ValueName id -> add decls.Values id.idText (moduleName, ri.IsNone && isTextLiteral rhs)
                     | _ -> ()
@@ -4006,6 +4015,10 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
             not declared.IsEmpty && declared |> List.forall snd
         | _ -> false
 
+    // `String.Join` is the BCL's unless a module of the project's own `String` declares a `Join`.
+    let isBcl (ty: string) (name: string) =
+        not (cx.Decls.Members.Contains(struct (ty, name)))
+
     let fields (name: string) =
         match cx.Decls.Fields.TryGetValue name with
         | true, xs -> List.ofSeq xs
@@ -4060,10 +4073,10 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
             false
     | SynExpr.LongIdent(_, SynLongIdent(ids, _, _), _, _), None ->
         match ids |> List.map (fun i -> i.idText) with
-        | [ "Environment"; "NewLine" ]
         | [ "System"; "Environment"; "NewLine" ]
-        | [ "String"; "Empty" ]
         | [ "System"; "String"; "Empty" ] -> [ OperandKind.Text ], true
+        | [ "Environment" as ty; ("NewLine" as name) ]
+        | [ "String" as ty; ("Empty" as name) ] when isBcl ty name -> [ OperandKind.Text ], true
         | path when
             path.Length > 1
             && moduleText ((=) path.[path.Length - 2]) (List.last path)
@@ -4085,8 +4098,8 @@ let rec private operandEvidence (cx: FileScan) (e: SynExpr) : OperandKind list *
         | [ "TimeSpan"; f ]
         | [ "System"; "TimeSpan"; f ] when f.StartsWith("From", StringComparison.Ordinal) ->
             [ OperandKind.Duration ], true
-        | [ "String"; ("Join" | "Concat" | "Format") ]
         | [ "System"; "String"; ("Join" | "Concat" | "Format") ] -> [ OperandKind.Text ], true
+        | [ "String" as ty; ("Join" | "Concat" | "Format" as name) ] when isBcl ty name -> [ OperandKind.Text ], true
         | _ :: _ :: _ as path when List.last path = "ToString" -> [ OperandKind.Text ], true
         | _ -> [], false
     | SynExpr.App(funcExpr = SynExpr.DotGet(longDotId = SynLongIdent(ids, _, _))), None when

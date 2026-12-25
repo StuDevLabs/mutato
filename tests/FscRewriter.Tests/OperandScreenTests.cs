@@ -434,6 +434,49 @@ public class OperandScreenTests
             }
         """;
 
+    private const string OwnModules = """
+        module Probe.Own
+
+        module Environment =
+            let NewLine = 3
+
+        module String =
+            let Join (a: int, b: int) = a * b
+        """;
+
+    private const string OwnModuleSites = """
+        module Probe.OwnSites
+
+        open System
+        open Probe.Own
+
+        let ownValue (n: int) = n + Environment.NewLine
+        let ownFunction (n: int) = n + String.Join(n, 2)
+        let bclValue other = other () + System.Environment.NewLine
+        let bclFunction other = other () + String.Concat("a", "b")
+        """;
+
+    /// <summary>A project's own <c>Environment</c> or <c>String</c> module decides what the names it declares are.
+    /// </summary>
+    [Test]
+    public async Task A_module_named_as_a_bcl_type_hides_the_members_it_declares()
+    {
+        var r = Snippets.Rewrite(OwnModuleSites, extraSources: ("Own.fs", OwnModules));
+
+        await Assert.That(r.Log.Any(Snippets.IsGateDrop)).IsFalse().Because(r.Dump());
+        foreach (var (method, minuses) in new[]
+        {
+            ("ownValue", 1),
+            ("ownFunction", 1),
+            ("bclValue", 0),
+            ("bclFunction", 0),
+        })
+        {
+            await Assert.That(r.Catalog.Count(m => m.MethodName == method && m.Category == "Arithmetic"))
+                .IsEqualTo(minuses).Because($"{method}\n{r.Dump()}");
+        }
+    }
+
     /// <summary>Text an annotation doesn't name: a value of the file or of another file's module, a local bound to
     /// one, a sum of strings, a call that gives a string. Its <c>+</c> has no <c>-</c>, and swaps its operands
     /// instead; a number under the same name keeps its <c>-</c>.</summary>

@@ -300,6 +300,25 @@ public class NativeLibraryHintTests
     }
 
     [Test]
+    public async Task A_dll_the_import_names_is_a_copy_unless_it_is_a_windows_one()
+    {
+        // Off Windows the runtime tries an import's name as written, so foo.dll may hold an ELF library.
+        const string failure = "T.Calls — System.DllNotFoundException : Unable to load shared library 'foo.dll' or one";
+        var library = Touch("App.Tests/bin/net9.0/foo.dll", "\u007fELF");
+        var output = Path.GetDirectoryName(library)!;
+
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure], output, dir, null)!)
+            .Contains("though the test output has foo.dll");
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure.Replace("foo.dll", "foo")], output, dir, null)!)
+            .Contains("it has one for another platform (foo.dll)");
+
+        File.WriteAllText(library, "MZ");
+
+        await Assert.That(BaselineFailures.NativeLibraryHint([failure], output, dir, null)!)
+            .Contains("it has one for another platform (foo.dll)");
+    }
+
+    [Test]
     public async Task A_crash_with_another_cause_gets_no_native_library_hint()
     {
         await Assert.That(BaselineFailures.CrashMessage("Stack overflow.", TestOutput, dir, null))

@@ -102,7 +102,8 @@ internal static class BaselineFailures
         string? testsProject, StringComparer? paths = null, string who = "the failing tests")
     {
         var names = failures.SelectMany(f => NativeLoadFailure.Matches(f))
-            .Select(m => (Name: LibraryName(m.Groups["name"].Value), Loads: LoadableExtensions(m.Groups["kind"].Value)))
+            .Select(m => (Imported: m.Groups["name"].Value, Name: LibraryName(m.Groups["name"].Value),
+                Kind: m.Groups["kind"].Value))
             .Where(n => n.Name.Length > 0)
             .DistinctBy(n => n.Name, StringComparer.Ordinal)
             .Take(3)
@@ -114,9 +115,11 @@ internal static class BaselineFailures
 
         var lines = new List<string>();
         var output = Path.GetRelativePath(relativeTo, testOutput);
-        foreach (var (name, loads) in names)
+        foreach (var (imported, name, kind) in names)
         {
-            if (CopiesOf(name, testOutput, loads).FirstOrDefault() is { } deployed)
+            bool Loads(string file) => IsLoadable(file, imported, kind);
+
+            if (CopiesOf(name, testOutput, Loads).FirstOrDefault() is { } deployed)
             {
                 lines.Add($"  hint: {who} couldn't load the native library '{name}', though the test output has "
                     + Path.GetRelativePath(testOutput, deployed) + ":");
@@ -127,7 +130,7 @@ internal static class BaselineFailures
 
             lines.Add($"  hint: {who} couldn't load the native library '{name}', and the test output ({output})"
                 + " holds no copy of it.");
-            if (CopiesOf(name, testOutput, NativeExtensions).FirstOrDefault() is { } foreign)
+            if (CopiesOf(name, testOutput, _ => true).FirstOrDefault() is { } foreign)
             {
                 lines.Add($"  it has one for another platform ({Path.GetRelativePath(testOutput, foreign)}): this platform's"
                     + " may be in a package the test project doesn't reference.");
@@ -136,7 +139,7 @@ internal static class BaselineFailures
             }
             if (testsProject is not null && FetchedCopy(
                     name,
-                    loads,
+                    Loads,
                     testsProject,
                     testOutput,
                     paths ?? PathCanon.Comparer) is var (fetched, inBin))
@@ -185,10 +188,35 @@ internal static class BaselineFailures
     /// </summary>
     static readonly Regex NativeLoadFailure = new(@"Unable to load (?<kind>shared library|DLL) '(?<name>[^']+)'");
 
-    /// <summary>The extensions the platform a load failed on loads a library from: Windows' runtime says "DLL", and the
-    /// others' "shared library".</summary>
-    static string[] LoadableExtensions(string kind) =>
-        kind == "DLL" ? [".dll"] : OperatingSystem.IsMacOS() ? [".dylib", ".so"] : [".so"];
+    /// <summary>Whether the platform a load failed on could load <paramref name="file"/> for a <c>DllImport</c> of
+    /// <paramref name="imported"/>: Windows' runtime says "DLL", and the others' "shared library". Those try the name as
+    /// it is written too, so an import of "foo.dll" loads a foo.dll that isn't a Windows one.</summary>
+    static bool IsLoadable(string file, string imported, string kind)
+    {
+        var isDll = HasExtension(file, ".dll");
+        return kind == "DLL"
+            ? isDll
+            : isDll
+                ? HasExtension(imported, ".dll") && !IsWindowsImage(file)
+                : OperatingSystem.IsMacOS() || !HasExtension(file, ".dylib");
+
+        static bool HasExtension(string path, string extension) =>
+            path.EndsWith(extension, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Whether a file starts as every Windows executable image does.</summary>
+    static bool IsWindowsImage(string file)
+    {
+        try
+        {
+            using var stream = File.OpenRead(file);
+            return stream.ReadByte() == 'M' && stream.ReadByte() == 'Z';
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>The library a <c>DllImport</c> names, without a folder or a native extension: "duckdb" of
     /// "runtimes/linux-x64/native/libduckdb.so" and of "libduckdb.so.1".</summary>
@@ -212,17 +240,17 @@ internal static class BaselineFailures
     /// <summary>A versioned shared object's suffix: ".so.1", ".so.1.2.3".</summary>
     static readonly Regex VersionedSo = new(@"\.so(?:\.\d+)+$", RegexOptions.IgnoreCase);
 
-    /// <summary>Whether <paramref name="file"/> is a build of the native library <paramref name="name"/> with one of
-    /// <paramref name="extensions"/>: duckdb.dll, libduckdb.so, libduckdb.so.1, libduckdb.dylib.</summary>
-    static bool IsLibrary(string file, string name, string[] extensions)
+    /// <summary>Whether <paramref name="file"/> is a build of the native library <paramref name="name"/> for any
+    /// platform: duckdb.dll, libduckdb.so, libduckdb.so.1, libduckdb.dylib.</summary>
+    static bool IsLibrary(string file, string name)
     {
         foreach (var stem in new[] { name, "lib" + name })
         {
             if (file.StartsWith(stem, StringComparison.OrdinalIgnoreCase) && file.Length > stem.Length)
             {
                 var rest = file[stem.Length..];
-                if (extensions.Any(e => rest.Equals(e, StringComparison.OrdinalIgnoreCase))
-                    || (extensions.Contains(".so") && rest.StartsWith(".so.", StringComparison.OrdinalIgnoreCase)))
+                if (NativeExtensions.Any(e => rest.Equals(e, StringComparison.OrdinalIgnoreCase))
+                    || rest.StartsWith(".so.", StringComparison.OrdinalIgnoreCase))
                 {
                     return true;
                 }
@@ -252,9 +280,9 @@ internal static class BaselineFailures
         }
     }
 
-    /// <summary>The copies of a native library with one of <paramref name="extensions"/> under
-    /// <paramref name="folder"/>, its runtimes/ included; none when it can't be read.</summary>
-    static IEnumerable<string> CopiesOf(string name, string folder, string[] extensions)
+    /// <summary>The copies of a native library under <paramref name="folder"/> that <paramref name="wanted"/> takes, its
+    /// runtimes/ included; none when it can't be read.</summary>
+    static IEnumerable<string> CopiesOf(string name, string folder, Func<string, bool> wanted)
     {
         if (!Directory.Exists(folder))
         {
@@ -264,7 +292,7 @@ internal static class BaselineFailures
         try
         {
             return Directory.EnumerateFiles(folder, "*", NativeSearch)
-                .Where(f => IsLibrary(Path.GetFileName(f), name, extensions) && !IsManaged(f))
+                .Where(f => IsLibrary(Path.GetFileName(f), name) && !IsManaged(f) && wanted(f))
                 .Order(StringComparer.Ordinal)
                 .ToList();
         }
@@ -288,14 +316,14 @@ internal static class BaselineFailures
     /// running RID (runtimes/linux-x64/) before those for others. Whether a copy is in a bin/ folder is read below its
     /// project's folder: a checkout at ~/bin/repo puts "bin" in every path. Where paths ignore case, a Bin/ folder is
     /// the same bin/ folder.</remarks>
-    static (string Path, bool InBin)? FetchedCopy(string name, string[] extensions, string testsProject,
+    static (string Path, bool InBin)? FetchedCopy(string name, Func<string, bool> wanted, string testsProject,
         string testOutput, StringComparer paths)
     {
         var output = Path.GetFullPath(testOutput);
         return ProjectDiscovery.ReferenceClosure([Path.GetFullPath(testsProject)], built: true)
             .Select(p => Path.GetDirectoryName(Path.GetFullPath(p))!)
             .Distinct(PathCanon.Comparer)
-            .SelectMany(folder => CopiesOf(name, folder, extensions)
+            .SelectMany(folder => CopiesOf(name, folder, wanted)
                 .Select(f => (Path: f, Below: Segments(Path.GetRelativePath(folder, f)))))
             .Where(f => !Under(f.Path, output))
             .Select(f => (f.Path, InBin: f.Below.Contains("bin", paths),

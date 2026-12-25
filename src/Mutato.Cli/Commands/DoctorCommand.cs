@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Mutato.Cli.Build;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Run;
 using Mutato.Cli.Setup;
@@ -40,26 +41,24 @@ internal static class DoctorCommand
         bool PassedBy(PackageAssets? assets) =>
             !named && assets is not null && !Doctor.HasTestFramework(assets.All);
 
-        // The framework a run would build each suite for, which decides the packages its tests get.
+        // The framework a run would build each suite for, which decides the packages its tests get. A suite whose
+        // packages can't be read still has a say in the one they share, as it does in a run.
+        var frameworks = new string[read.Count][];
+        Parallel.For(0, read.Count, new ParallelOptions { MaxDegreeOfParallelism = 4 },
+            k => frameworks[k] = PassedBy(read[k].Assets) ? [] : Frameworks(read[k].Suite, read[k].Assets));
         var shared = TfmPolicy.SharedTestsTf(
-            [.. read.Where(r => !PassedBy(r.Assets) && r.Assets is { Frameworks.Length: > 0 })
-                    .Select(r => r.Assets!.Frameworks)
-                    .Where(tfms => TfmPolicy.FrameworkOnlyTests(tfms, "") is null)],
+            [.. frameworks.Where(tfms => tfms.Length > 0 && TfmPolicy.FrameworkOnlyTests(tfms, "") is null)],
             cfg.TargetFramework);
-        foreach (var (suite, assets, why) in read)
+        foreach (var ((suite, assets, why), tfms) in read.Zip(frameworks))
         {
             if (PassedBy(assets))
             {
                 passedBy.Add(Rel(suite));
                 continue;
             }
-            var tf = assets is { Frameworks.Length: > 0 }
-                ? TfmPolicy.TestsTf(assets.Frameworks, cfg.TargetFramework, shared, Rel(suite)).Tf
-                : null;
+            var tf = tfms.Length > 0 ? TfmPolicy.TestsTf(tfms, cfg.TargetFramework, shared, Rel(suite)).Tf : null;
             output.WriteLine();
-            output.WriteLine(Rel(suite) + (assets is { Frameworks.Length: > 1 }
-                    ? $" (as {tf}, of {string.Join(";", assets.Frameworks)})"
-                    : ""));
+            output.WriteLine(Rel(suite) + (tfms.Length > 1 ? $" (as {tf}, of {string.Join(";", tfms)})" : ""));
             var findings = new List<DoctorFinding>();
             if (assets is not null)
             {
@@ -381,6 +380,24 @@ internal static class DoctorCommand
         {
             return "";
         }
+    }
+
+    /// <summary>The project's target frameworks, in the order it declares them. Its restore lists them sorted, which
+    /// says as much only when there is one; it stands in for a project that can't be evaluated.</summary>
+    static string[] Frameworks(string project, PackageAssets? assets)
+    {
+        if (assets is { Frameworks.Length: 1 })
+        {
+            return assets.Frameworks;
+        }
+        foreach (var name in PropertyReads.TfmProps)
+        {
+            if (MsBuildProperty(project, name) is { Length: > 0 } declared)
+            {
+                return declared.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            }
+        }
+        return assets?.Frameworks ?? [];
     }
 
     static string? MsBuildProperty(string project, string name)
