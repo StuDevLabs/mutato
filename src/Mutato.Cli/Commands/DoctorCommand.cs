@@ -35,21 +35,35 @@ internal static class DoctorCommand
         var counts = new int[Enum.GetValues<DoctorLevel>().Length];
         var passedBy = new List<string>();
         var named = testProjects is { Count: > 0 } || cfg.TestProjects is { Length: > 0 };
-        foreach (var suite in suites)
+        var read = suites.Select(s => (Suite: s, Assets: ReadPackages(s, noRestore, out var why), Why: why)).ToList();
+        // Found by name alone, and its packages say it isn't a suite (an AOT smoke test, a console harness).
+        bool PassedBy(PackageAssets? assets) =>
+            !named && assets is not null && !Doctor.HasTestFramework(assets.All);
+
+        // The framework a run would build each suite for, which decides the packages its tests get.
+        var shared = TfmPolicy.SharedTestsTf(
+            [.. read.Where(r => !PassedBy(r.Assets) && r.Assets is { Frameworks.Length: > 0 })
+                    .Select(r => r.Assets!.Frameworks)
+                    .Where(tfms => TfmPolicy.FrameworkOnlyTests(tfms, "") is null)],
+            cfg.TargetFramework);
+        foreach (var (suite, assets, why) in read)
         {
-            var packages = ReadPackages(suite, noRestore, out var why);
-            // Found by name alone, and its packages say it isn't a suite (an AOT smoke test, a console harness).
-            if (!named && packages is not null && !Doctor.HasTestFramework(packages))
+            if (PassedBy(assets))
             {
                 passedBy.Add(Rel(suite));
                 continue;
             }
+            var tf = assets is { Frameworks.Length: > 0 }
+                ? TfmPolicy.TestsTf(assets.Frameworks, cfg.TargetFramework, shared, Rel(suite)).Tf
+                : null;
             output.WriteLine();
-            output.WriteLine(Rel(suite));
+            output.WriteLine(Rel(suite) + (assets is { Frameworks.Length: > 1 }
+                    ? $" (as {tf}, of {string.Join(";", assets.Frameworks)})"
+                    : ""));
             var findings = new List<DoctorFinding>();
-            if (packages is not null)
+            if (assets is not null)
             {
-                findings.AddRange(Doctor.PackageFindings(packages));
+                findings.AddRange(Doctor.PackageFindings(assets.For(tf)));
             }
             else
             {
@@ -202,10 +216,24 @@ internal static class DoctorCommand
             SharedOutput: false,
             ThresholdBreak: null);
 
-    /// <summary>The project's resolved packages (id → version, the highest where target frameworks differ), from its
-    /// project.assets.json, restoring the project first when it has none (unless <paramref name="noRestore"/>). Null,
-    /// with why, when they can't be read.</summary>
-    internal static Dictionary<string, Version>? ReadPackages(string project, bool noRestore, out string why)
+    /// <summary>A project's resolved packages (id → version), as its project.assets.json lists them.</summary>
+    /// <param name="Frameworks">The project's target frameworks.</param>
+    /// <param name="All">The packages of every target framework, the highest version where they differ.</param>
+    /// <param name="ByFramework">The packages of each target framework.</param>
+    internal sealed record PackageAssets(
+        string[] Frameworks,
+        IReadOnlyDictionary<string, Version> All,
+        IReadOnlyDictionary<string, IReadOnlyDictionary<string, Version>> ByFramework)
+    {
+        /// <summary>The packages a build for <paramref name="tf"/> gets; <see cref="All"/> where the file doesn't say.
+        /// </summary>
+        public IReadOnlyDictionary<string, Version> For(string? tf) =>
+            tf is not null && ByFramework.TryGetValue(tf, out var own) ? own : All;
+    }
+
+    /// <summary>The project's resolved packages, from its project.assets.json, restoring the project first when it has
+    /// none (unless <paramref name="noRestore"/>). Null, with why, when they can't be read.</summary>
+    internal static PackageAssets? ReadPackages(string project, bool noRestore, out string why)
     {
         why = "";
         // Asked again after a restore: before one, an artifacts-layout repo (UseArtifactsOutput, set by a props file
@@ -242,17 +270,54 @@ internal static class DoctorCommand
         }
     }
 
-    /// <summary>Every package in a project.assets.json's "libraries", id → version (prerelease and build metadata
-    /// dropped; the highest where the target frameworks resolve different ones).</summary>
-    internal static Dictionary<string, Version> PackagesFromAssets(string json)
+    /// <summary>The packages a project.assets.json resolved: "libraries" for them all, and each of "targets" for one
+    /// target framework's (prerelease and build metadata dropped from a version).</summary>
+    internal static PackageAssets PackagesFromAssets(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        var byFramework = new Dictionary<string, IReadOnlyDictionary<string, Version>>(
+            StringComparer.OrdinalIgnoreCase);
+        foreach (var target in Members(root, "targets"))
+        {
+            // Without a RID: "net8.0/linux-x64" repeats net8.0's packages with that RID's assets.
+            if (!target.Name.Contains('/'))
+            {
+                byFramework[ShortName(target.Name)] = Packages(target.Value.EnumerateObject());
+            }
+        }
+        var restore = root.TryGetProperty("project", out var project) && project.TryGetProperty("restore", out var r)
+            ? r
+            : default;
+        string[] frameworks = restore.ValueKind == JsonValueKind.Object
+            && restore.TryGetProperty("originalTargetFrameworks", out var original)
+            ? [.. original.EnumerateArray().Select(f => f.GetString()!)]
+            : [.. byFramework.Keys];
+        return new(frameworks, Packages(Members(root, "libraries")), byFramework);
+    }
+
+    static IEnumerable<JsonProperty> Members(JsonElement of, string name) =>
+        of.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Object ? value.EnumerateObject() : [];
+
+    /// <summary>A target as a project spells its framework: ".NETCoreApp,Version=v3.1" is netcoreapp3.1, and
+    /// ".NETFramework,Version=v4.7.2" net472. Any other is spelled so already.</summary>
+    static string ShortName(string target) => target.Split(",Version=v") is [var framework, var version]
+        ? framework switch
+        {
+            ".NETCoreApp" => (version[0] is >= '5' and <= '9' || version.IndexOf('.') > 1
+                    ? "net"
+                    : "netcoreapp") + version,
+            ".NETStandard" => "netstandard" + version,
+            ".NETFramework" => "net" + version.Replace(".", ""),
+            _ => target,
+        }
+        : target;
+
+    /// <summary>The packages among <paramref name="libraries"/>, each named "id/version".</summary>
+    static Dictionary<string, Version> Packages(IEnumerable<JsonProperty> libraries)
     {
         var packages = new Dictionary<string, Version>(StringComparer.OrdinalIgnoreCase);
-        using var doc = JsonDocument.Parse(json);
-        if (!doc.RootElement.TryGetProperty("libraries", out var libraries))
-        {
-            return packages;
-        }
-        foreach (var lib in libraries.EnumerateObject())
+        foreach (var lib in libraries)
         {
             if (!lib.Value.TryGetProperty("type", out var type) || type.GetString() != "package")
             {
