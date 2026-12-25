@@ -58,13 +58,13 @@ internal sealed class SuiteRoutes
     /// <summary>The mutants in <see cref="WarmFirst"/> for a hit under a type initializer alone.</summary>
     public required HashSet<int> TypeInitFirst
     {
-        get; init;
+        get; set;
     }
 
     /// <summary>The ids of <see cref="WarmFirst"/> as routed, before a later suite's kills are dropped.</summary>
     public required HashSet<int> WarmFirstRouted
     {
-        get; init;
+        get; set;
     }
 
     /// <summary>Each run mutant's route, as the run history records it.</summary>
@@ -95,6 +95,40 @@ internal sealed class SuiteRoutes
         RouteOf = new(),
         Runs = [],
     };
+
+    /// <summary>Folds in a second unmutated pass that landed after <see cref="Route"/>: every mutant ends on the route
+    /// it would have had if the pass had landed first. The sets are replaced rather than changed, since the cold phase
+    /// can be reading them.</summary>
+    /// <param name="scan">The scan of the late pass, planned.</param>
+    /// <param name="rerouted">The mutants <paramref name="scan"/> moved cold.</param>
+    public void Settle(FirstTouchScan scan, IReadOnlyList<Mutant> rerouted, CoverageData coverage)
+    {
+        FirstTouch = scan;
+        var moved = rerouted.Select(m => m.Id).ToHashSet();
+        foreach (var list in new[] { Warm, WarmCovered, WarmFirst, OffFlow })
+        {
+            list.RemoveAll(m => moved.Contains(m.Id));
+        }
+        Cold.AddRange(rerouted);
+        foreach (var id in moved)
+        {
+            RouteOf[id] = HistoryRoute.Cold;
+        }
+
+        // First-touch code that a type initializer runs is the scan's to decide, as RouteByAttribution leaves it.
+        var leftWarm = TypeInitFirst.Where(scan.LeftWarm.Contains).ToHashSet();
+        foreach (var id in leftWarm)
+        {
+            RouteOf[id] = HistoryRoute.Warm;
+        }
+        OffFlow.AddRange(WarmFirst.Where(m => leftWarm.Contains(m.Id) && coverage.OffFlow.Contains(m.Id)));
+        WarmFirst.RemoveAll(m => leftWarm.Contains(m.Id));
+
+        bool Stays(int id) => !moved.Contains(id) && !leftWarm.Contains(id);
+
+        TypeInitFirst = TypeInitFirst.Where(Stays).ToHashSet();
+        WarmFirstRouted = WarmFirstRouted.Where(Stays).ToHashSet();
+    }
 
     /// <summary>Routes <paramref name="catalog"/> by what the coverage pass saw, and records NoCoverage in
     /// <paramref name="ledger"/> for each warm mutant no test reached.</summary>

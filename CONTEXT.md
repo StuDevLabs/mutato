@@ -169,8 +169,9 @@ every later test that only reads it runs the code's result without being credite
 `static readonly Options Default = new()` runs each instance initializer once, under whichever test reads `Default`
 first. Its mutant runs warm first on the tests it has, as a mutant also hit outside any test does, and one that survives
 them gets the cold one-shot, whose whole suite includes the readers. A mutant the first-touch scan finds (its code runs
-only once per process) is left to that scan. Not bracketed: the test assembly's own statics, F# targets, and lazy caches
-(`Lazy<T>`, `??=`), which aren't type initialization.
+only once per process) is left to that scan, so while the second unmutated pass is still running beside the sweep, a
+type-init mutant waits for it and the other warm mutants run first. Not bracketed: the test assembly's own statics, F#
+targets, and lazy caches (`Lazy<T>`, `??=`), which aren't type initialization.
 _Avoid_: cctor mutant (that is code written in the initializer, routed cold by name)
 
 **Clean replay**:

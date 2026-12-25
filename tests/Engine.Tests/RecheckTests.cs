@@ -4,7 +4,7 @@ namespace Engine.Tests;
 
 /// <summary>
 /// The second unmutated pass (`--recheck`). Two signals fall out of running the suite twice
-/// at baseline and diffing, and each gets a fixture engineered to produce exactly one of them:
+/// at baseline and diffing, and the first two fixtures are each engineered to produce exactly one of them:
 ///
 /// <list type="bullet">
 /// <item><b>FirstTouchCache</b> — an idempotent suite over a library with a static memo and a
@@ -15,6 +15,8 @@ namespace Engine.Tests;
 /// unmutated run fails. mutato must say so and must REFUSE to reroute, because a pass-2 failure
 /// makes the coverage diff meaningless (a test that died early never reached the code whose absence
 /// would otherwise read as "first touch only").</item>
+/// <item><b>FirstTouchMemo</b> — first-touch mutants only a full suite run kills, and a second pass that can be held up,
+/// for what a pass landing late does to them.</item>
 /// </list>
 ///
 /// Unlike the isolation audit (see <see cref="IsolationAuditTests"/>), both signals here are
@@ -346,45 +348,71 @@ public class RecheckTests
     /// <summary>
     /// A warm survivor reused from an earlier <c>--no-recheck</c> run must not keep its stale warm verdict when a later
     /// run with <c>--recheck</c> finds it is first-touch only: the overlapped recheck withdraws the reuse and re-decides
-    /// it in a cold full-suite run.
+    /// it in a cold full-suite run. FirstTouchMemo's survivors are ones only that run kills, and its slow second pass
+    /// lands after the reuse, so the verdict shows both.
     /// </summary>
     [Test]
     public async Task A_reused_warm_survivor_found_first_touch_is_redecided_cold()
     {
-        var root = Harness.CopyFixture("FirstTouchCache", "recheck-reused-firsttouch");
         var scratch = Harness.ScratchDir("recheck-reused-firsttouch-out");
+        var root = Harness.CopyFixture("FirstTouchMemo", "recheck-reused-firsttouch");
         var history = Path.Combine(scratch, "history.bin");
 
-        ProcResult Run(string report, params string[] extra) => Harness.MutateIn(root,
+        var warmReport = Path.Combine(scratch, "warm.json");
+        var first = MutateMemo(root, warmReport, history, [], "--no-recheck");
+        await Assert.That(Load("Memo.cs", warmReport)).IsEquivalentTo(["Survived", "Survived"]).Because(first.Merged);
+
+        var recheckReport = Path.Combine(scratch, "recheck.json");
+        var second = MutateMemo(root, recheckReport, history, new() { ["SECOND_PASS_MS"] = SlowPassMs },
+            "--recheck", "--reuse");
+        await Assert.That(second.StdOut).Contains("2 survivor(s) and 0 hang(s) reused, not re-run")
+            .Because("with nothing reused there is nothing to withdraw:\n" + second.Merged);
+        await Assert.That(Load("Memo.cs", recheckReport)).IsEquivalentTo(["Killed", "Killed"]).Because(second.Merged);
+    }
+
+    /// <summary>
+    /// A mutant that runs under a type initializer and is also first-touch only belongs to the first-touch scan. Past
+    /// the reroute budget its survivor is unverified, whether the second pass lands before the mutants are routed or
+    /// during the sweep. Routed on the late pass alone, it went on to a cold full-suite run and was scored.
+    /// </summary>
+    [Test]
+    public async Task A_late_second_pass_leaves_a_type_init_mutant_with_the_verdict_an_early_one_gives()
+    {
+        var scratch = Harness.ScratchDir("recheck-late-typeinit-out");
+        var root = Harness.CopyFixture("FirstTouchMemo", "recheck-late-typeinit");
+
+        foreach (var passMs in new[] { "0", SlowPassMs })
+        {
+            var report = Path.Combine(scratch, $"pass-{passMs}.json");
+            var r = MutateMemo(root, report, Path.Combine(scratch, $"pass-{passMs}.bin"),
+                new() { ["SECOND_PASS_MS"] = passMs, ["MUTATO_FIRST_TOUCH_BUDGET_MS"] = "0" }, "--recheck");
+            await Assert.That(r.StdOut).Contains("4 mutant(s) only execute on first touch").Because(r.Merged);
+            await Assert.That(Load("Rates.cs", report)).IsEquivalentTo(["Ignored", "Ignored"])
+                .Because($"with a second pass held up {passMs} ms:\n" + r.Merged);
+        }
+    }
+
+    /// <summary>Long enough that FirstTouchMemo's second pass is still running when its mutants are routed.</summary>
+    private const string SlowPassMs = "4000";
+
+    private static ProcResult MutateMemo(string root, string report, string history, Dictionary<string, string> env,
+        params string[] extra)
+    {
+        return Harness.MutateIn(root, env,
         [
-            "--project", Path.Combine(root, "FirstTouchCache", "FirstTouchCache.csproj"),
-            "--test-project", Path.Combine(root, "FirstTouchCache.Tests", "FirstTouchCache.Tests.csproj"),
+            "--project", Path.Combine(root, "FirstTouchMemo", "FirstTouchMemo.csproj"),
+            "--test-project", Path.Combine(root, "FirstTouchMemo.Tests", "FirstTouchMemo.Tests.csproj"),
             "--json", report,
             "--workers", "2",
             "--history", history,
             .. extra,
         ]);
+    }
 
-        // Run 1 without recheck records warm verdicts (including false warm survivors behind the static cache).
-        var warmReport = Path.Combine(scratch, "warm.json");
-        var r1 = Run(warmReport, "--no-recheck");
-        await Assert.That(r1.TimedOut).IsFalse().Because(r1.Merged);
-        await Assert.That(File.Exists(warmReport)).IsTrue().Because(r1.Merged);
-
-        // Run 2 with --recheck and reuse enabled (default) must withdraw any reused first-touch warm survivors and
-        // match a fresh --no-reuse --recheck run.
-        var recheckReport = Path.Combine(scratch, "recheck.json");
-        var r2 = Run(recheckReport, "--recheck");
-        await Assert.That(r2.TimedOut).IsFalse().Because(r2.Merged);
-        await Assert.That(File.Exists(recheckReport)).IsTrue().Because(r2.Merged);
-
-        var freshReport = Path.Combine(scratch, "fresh.json");
-        var r3 = Run(freshReport, "--recheck", "--no-reuse");
-        await Assert.That(r3.TimedOut).IsFalse().Because(r3.Merged);
-
-        string Verdicts(string path) =>
-            string.Join("\n", Harness.ParseReport(path).Select(m => m.ToString()).Order(StringComparer.Ordinal));
-
-        await Assert.That(Verdicts(recheckReport)).IsEqualTo(Verdicts(freshReport)).Because(r2.Merged);
+    /// <summary>The verdicts on the helper behind <paramref name="file"/>'s cached value.</summary>
+    private static List<string> Load(string file, string report)
+    {
+        var line = file == "Memo.cs" ? 19 : 13;
+        return Harness.ParseReport(report).Where(m => m.File == file && m.Line == line).Select(m => m.Status).ToList();
     }
 }

@@ -500,12 +500,7 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         RecheckView = resolved.View;
         FirstTouchScan.ReportIdempotence(ui, RecheckView);
         resolved.Scan.Report(ui);
-        Routes.FirstTouch = resolved.Scan;
-        foreach (var m in resolved.ReroutedCold)
-        {
-            Routes.RouteOf[m.Id] = HistoryRoute.Cold;
-            Routes.TypeInitFirst.Remove(m.Id);
-        }
+        Routes.Settle(resolved.Scan, resolved.ReroutedCold, Data);
         history.Routed(Routes);
         // A pass cut short by Ctrl-C was aborted by the user, not lost to a hang or crash: don't flag it unanswered
         // or reset the build's clean streak in history.
