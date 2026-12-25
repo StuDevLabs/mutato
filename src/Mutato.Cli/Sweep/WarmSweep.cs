@@ -460,6 +460,9 @@ internal sealed partial class WarmSweep
         warmByFile = (fileSiblings ?? warmCovered).ToLookup(FileOf, StringComparer.Ordinal);
         // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
         // overlap the fast body across the pool instead of trailing into an idle drain.
+        // In the scoring sweep, mutants whose kill would otherwise require a fresh-worker re-read
+        // (warm-first, off-flow, last-run survivors) sit in the fresh-preferring queue so any
+        // already-fresh worker takes them first without an extra respawn.
         // The audit pass inverts it — SPT — for one reason: it must not reproduce the
         // first pass's lane composition, or it would re-derive the same contaminated verdicts
         // and report a clean bill of health. Inverting guarantees a different mutant reaches
@@ -475,7 +478,15 @@ internal sealed partial class WarmSweep
         };
         var held = ordered.ToLookup(m => awaitRecheck?.Contains(m.Id) == true);
         waiting = [.. held[true]];
-        queue = new LaneQueue<Mutant>(held[false]);
+        if (kind == SweepKind.Scoring)
+        {
+            var byFresh = held[false].ToLookup(m => PrefersFreshWorker(m.Id));
+            queue = new LaneQueue<Mutant>(byFresh[false], byFresh[true]);
+        }
+        else
+        {
+            queue = new LaneQueue<Mutant>(held[false]);
+        }
 
         // "*" names no test, so a warm-first mutant runs its named tests alone. The test that killed
         // the mutant last run goes first: bail then stops on it, where fastest-first would
@@ -1577,6 +1588,9 @@ internal sealed partial class WarmSweep
             set;
         }
 
+        /// <summary>Whether no mutant has run in <see cref="Worker"/> yet.</summary>
+        public bool IsFresh => !ReferenceEquals(Worker, LastSized);
+
         /// <summary>Retires the worker and carries on in its replacement, with a drift watch of its own
         /// (<see cref="SwapWorkerAsync"/>). False when none started, and the lane ends.</summary>
         public async Task<bool> ReplaceWorkerAsync(string why, bool midMutant, bool ownFolder = false)
@@ -1702,6 +1716,13 @@ internal sealed partial class WarmSweep
         }
     }
 
+    /// <summary>Whether a kill of <paramref name="mutantId"/> would trigger a fresh-worker re-read unless its first
+    /// reading already runs in a fresh worker.</summary>
+    internal bool PrefersFreshWorker(int mutantId) =>
+        ((confirmCold.Contains(mutantId) && !typeInitFirst.Contains(mutantId)) || rereadKills.Contains(mutantId))
+            && !trustedKills.Contains(mutantId)
+        || survivedLastRun.Contains(mutantId);
+
     /// <summary>What the history and the routing say about <paramref name="m"/>, for <see cref="RecheckPlan"/>.</summary>
     private MutantPriors PriorsOf(Mutant m) =>
         IsLeftToFirstTouch(m)
@@ -1767,7 +1788,8 @@ internal sealed partial class WarmSweep
         }
 
         Task<bool> ReadQueueAsync() =>
-            queue.ReadAsync(number, () => !abort.IsCancellationRequested && !stopAlone, ReadOneAsync);
+            queue.ReadAsync(number, () => !abort.IsCancellationRequested && !stopAlone, ReadOneAsync,
+                () => lane.IsFresh);
 
         // Twice at most: what waited for the recheck goes into the queue once.
         if (!await ReadQueueAsync() || (await MoreQueuedAsync() && !await ReadQueueAsync()))

@@ -738,13 +738,14 @@ internal sealed class RunHistory
     /// no verdict for another operating system or processor.</summary>
     public static string SetupOf(string testsProject, string targetFramework, string configuration,
         TestSelection? selection = null, bool optimized = false, string runnerSettings = "", string runtime = "",
-        string platform = "") =>
+        string platform = "", string msbuildProperties = "") =>
         $"tests={testsProject.Replace('\\', '/')};tf={targetFramework};configuration={configuration}"
         + (selection is null ? "" : $";selection={selection.Key()}")
         + (optimized ? ";optimize" : "")
         + (runnerSettings.Length == 0 ? "" : $";runner={runnerSettings}")
         + (runtime.Length == 0 ? "" : $";runtime={runtime}")
-        + (platform.Length == 0 ? "" : $";platform={platform}");
+        + (platform.Length == 0 ? "" : $";platform={platform}")
+        + (msbuildProperties.Length == 0 ? "" : $";msbuild={msbuildProperties}");
 
     /// <summary>The operating system and processor mutato runs on, such as <c>linux-x64</c>. Its workers share them,
     /// unless PATH finds a <c>dotnet</c> built for another processor.</summary>

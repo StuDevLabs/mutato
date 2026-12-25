@@ -208,13 +208,19 @@ internal sealed partial record RunPlan
             // configuration and red in the other, so the output has to say which one ran.
             SetupLog.Fact(SetupFact.Configuration, $"  configuration: {configuration}", configuration);
         }
+        var msbuildProperties = BuildTooling.ResolveBuildProperties(opts.MsbuildProperty, config.MsbuildProperties);
+        if (msbuildProperties.Count > 0)
+        {
+            SetupLog.Line($"  msbuild      : {BuildTooling.FormatBuildProperties(msbuildProperties)}");
+        }
         var bt = new BuildTooling(
             Path.GetDirectoryName(project)!,
             opts.Wrapper,
             RunUi.IsPlain(opts.Plain),
             time,
             sharedOutput,
-            configuration);
+            configuration,
+            msbuildProperties);
         if (testsProject is not null)
         {
             testsProject = PathCanon.Full(testsProject);
@@ -259,7 +265,8 @@ internal sealed partial record RunPlan
                         RunUi.IsPlain(opts.Plain),
                         time,
                         sharedOutput,
-                        configuration);
+                        configuration,
+                        msbuildProperties);
                 }
             }
         }

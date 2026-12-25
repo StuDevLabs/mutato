@@ -118,4 +118,111 @@ public class ConfigurationTests
         await Assert.That(hint).Contains("--no-optimize");
         await Assert.That(hint).Contains("--configuration Release");
     }
+
+    [Test]
+    public async Task Non_authoritative_builds_disable_source_link_and_untracked_source_embedding()
+    {
+        await Assert.That(BuildTooling.NonAuthoritative).Contains("/p:EnableSourceLink=false");
+        await Assert.That(BuildTooling.NonAuthoritative).Contains("/p:EmbedUntrackedSources=false");
+    }
+
+    [Test]
+    public async Task Build_properties_override_defaults_omit_nulls_escape_semicolons_and_merge_cli_over_config()
+    {
+        var config = new Dictionary<string, string?>
+        {
+            ["EnableSourceLink"] = null, // let the project's own MSBuild settings decide
+            ["EmbedUntrackedSources"] = "true",
+            ["DefineConstants"] = "TRACE;MY_MODE",
+            ["NoWarn"] = "CS1591,CS0618",
+            ["CustomFlag"] = "from-config",
+        };
+        var merged = BuildTooling.ResolveBuildProperties(
+            ["customflag=from-cli", "Extra=a=b"],
+            config);
+
+        var buildArgs = BuildTooling.BuildPropertyArgs(merged);
+        await Assert.That(buildArgs).DoesNotContain("/p:EnableSourceLink=false");
+        await Assert.That(buildArgs).DoesNotContain("/p:EnableSourceLink=true");
+        await Assert.That(buildArgs).Contains("/p:EmbedUntrackedSources=true");
+        await Assert.That(buildArgs).DoesNotContain("/p:EmbedUntrackedSources=false");
+        await Assert.That(buildArgs).Contains("/p:RunAnalyzers=false");
+        await Assert.That(buildArgs).Contains("/p:DefineConstants=TRACE%3BMY_MODE");
+        await Assert.That(buildArgs).Contains("/p:NoWarn=CS1591%2CCS0618");
+        await Assert.That(buildArgs).Contains("/p:CustomFlag=from-cli");
+        await Assert.That(buildArgs).Contains("/p:Extra=a=b");
+
+        var evalArgs = BuildTooling.EvalPropertyArgs(merged);
+        await Assert.That(evalArgs).Contains("-p:EmbedUntrackedSources=true");
+        await Assert.That(evalArgs).Contains("-p:DefineConstants=TRACE%3BMY_MODE");
+        await Assert.That(evalArgs).Contains("-p:NoWarn=CS1591%2CCS0618");
+        await Assert.That(evalArgs).Contains("-p:CustomFlag=from-cli");
+        await Assert.That(evalArgs).Contains("-p:Extra=a=b");
+        await Assert.That(evalArgs.Any(a => a.StartsWith("-p:EnableSourceLink=", StringComparison.OrdinalIgnoreCase)))
+            .IsFalse();
+    }
+
+    [Test]
+    public async Task Build_properties_reject_malformed_invalid_and_managed_names()
+    {
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["NoEquals"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["123Bad=1"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["Configuration=Release"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["TargetFramework=net10.0"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["BaseOutputPath=/tmp/out"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["OutDir=/tmp/out"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["OutputPath=/tmp/out"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["IntermediateOutputPath=/tmp/obj"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(["_MutatoCustom=1"], null))
+            .Throws<ExitException>();
+        await Assert.That(() => BuildTooling.ResolveBuildProperties(
+                null, new Dictionary<string, string?> { ["CscToolPath"] = "/tmp" }))
+            .Throws<ExitException>();
+    }
+
+    [Test]
+    public async Task The_cache_key_and_history_setup_move_with_custom_msbuild_properties()
+    {
+        var plain = BuildTooling.Stamp("engine", "/sdk/csc.dll", "/repo/Lib/Lib.csproj", "net10.0", "Debug", Request());
+        var withSourceLink = BuildTooling.Stamp("engine", "/sdk/csc.dll", "/repo/Lib/Lib.csproj", "net10.0", "Debug",
+            Request(), msbuildProperties: new Dictionary<string, string?> { ["EnableSourceLink"] = "true" });
+        var withLowerCaseKey = BuildTooling.Stamp("engine", "/sdk/csc.dll", "/repo/Lib/Lib.csproj", "net10.0", "Debug",
+            Request(), msbuildProperties: new Dictionary<string, string?> { ["enablesourcelink"] = "true" });
+        var withUnset = BuildTooling.Stamp("engine", "/sdk/csc.dll", "/repo/Lib/Lib.csproj", "net10.0", "Debug",
+            Request(), msbuildProperties: new Dictionary<string, string?> { ["EnableSourceLink"] = null });
+        var withLiteralNull = BuildTooling.Stamp("engine", "/sdk/csc.dll", "/repo/Lib/Lib.csproj", "net10.0", "Debug",
+            Request(), msbuildProperties: new Dictionary<string, string?> { ["EnableSourceLink"] = "null" });
+        var withLiteralUnset = BuildTooling.Stamp("engine", "/sdk/csc.dll", "/repo/Lib/Lib.csproj", "net10.0", "Debug",
+            Request(), msbuildProperties: new Dictionary<string, string?> { ["EnableSourceLink"] = "<unset>" });
+
+        await Assert.That(plain).DoesNotContain("msbuild:");
+        await Assert.That(withSourceLink).Contains("msbuild: enablesourcelink=\"true\"");
+        await Assert.That(withLowerCaseKey).IsEqualTo(withSourceLink);
+        await Assert.That(withUnset).Contains("msbuild: enablesourcelink=null");
+        await Assert.That(withSourceLink).IsNotEqualTo(plain);
+        await Assert.That(withUnset).IsNotEqualTo(plain);
+        await Assert.That(withUnset).IsNotEqualTo(withSourceLink);
+        await Assert.That(withUnset).IsNotEqualTo(withLiteralNull);
+        await Assert.That(withUnset).IsNotEqualTo(withLiteralUnset);
+
+        var plainSetup = RunHistory.SetupOf("Tests.csproj", "net10.0", "Debug");
+        var customSetup = RunHistory.SetupOf("Tests.csproj", "net10.0", "Debug", msbuildProperties: "abcd1234");
+        await Assert.That(plainSetup).DoesNotContain(";msbuild=");
+        await Assert.That(customSetup).EndsWith(";msbuild=abcd1234");
+    }
+
+    [Test]
+    public async Task Cli_parses_msbuild_property_flags_including_short_colon_form()
+    {
+        var parse = CliApp.BuildRoot().Parse(["-p:EnableSourceLink=true", "--msbuild-property", "MyFlag=1"]);
+        await Assert.That(parse.Errors).IsEmpty();
+    }
 }

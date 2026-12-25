@@ -95,6 +95,16 @@
       "default": "Debug",
       "description": "MSBuild configuration to build and mutate (default: \"Debug\"). Match the configuration your CI tests against."
     },
+    "msbuild-properties": {
+      "type": "object",
+      "description": "MSBuild global properties passed to every build and property evaluation (overrides mutato's non-authoritative defaults such as EnableSourceLink, EmbedUntrackedSources, RunAnalyzers, or TreatWarningsAsErrors when the same name is set). Set a property to null to omit that default or inherited property so the project's own MSBuild settings decide. CLI --msbuild-property / -p flags merge on top per key.",
+      "additionalProperties": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
     "workers": {
       "type": "integer",
       "minimum": 1,

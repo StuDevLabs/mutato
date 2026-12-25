@@ -102,6 +102,13 @@ internal sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>MSBuild global properties passed to every build and property evaluation (--msbuild-property / -p).
+    /// A string value passes <c>/p:Name=Value</c> (overriding mutato's non-authoritative default of the same name);
+    /// <c>null</c> omits a default or inherited property so the project's own MSBuild settings decide.</summary>
+    public Dictionary<string, string?>? MsbuildProperties
+    {
+        get; set;
+    }
     public int? Workers
     {
         get; set;
@@ -453,6 +460,17 @@ internal sealed class MutationConfig
                 foreach (var (name, value) in (Dictionary<string, JsonElement>)theirs)
                 {
                     unknown.TryAdd(name, value);
+                }
+            }
+            else if (mine is Dictionary<string, string?> mineProps)
+            {
+                var present = new HashSet<string>(mineProps.Keys, StringComparer.OrdinalIgnoreCase);
+                foreach (var (name, value) in (Dictionary<string, string?>)theirs)
+                {
+                    if (present.Add(name))
+                    {
+                        mineProps[name] = value;
+                    }
                 }
             }
             else if (ConfigJsonContext.Default.GetTypeInfo(key.PropertyType) is { Kind: JsonTypeInfoKind.Object } nested)

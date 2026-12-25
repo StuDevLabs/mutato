@@ -91,6 +91,8 @@ public class LaneSizingTests
         const long own = 512L << 20;
         // Budget 15 GB - 0.5 GB own = 14.5 GB; 4 cold = 4 GB -> room for 10 warm lanes of 16 upfront.
         await Assert.That(LaneSizing.InitialLanes(4, 16, worker, 4, worker, own, 15 * Gb)).IsEqualTo(10);
+        // Counting a live overlapped recheck worker (+1 cold) lowers upfront lanes to stay within the same budget.
+        await Assert.That(LaneSizing.InitialLanes(4, 16, worker, 5, worker, own, 15 * Gb)).IsEqualTo(9);
         // Tight budget: never below baseLanes.
         await Assert.That(LaneSizing.InitialLanes(8, 16, 2 * Gb, 8, 2 * Gb, own, 12 * Gb)).IsEqualTo(8);
         // Unknown sizes: stay at baseLanes until the sweep measures lanes.
@@ -115,5 +117,39 @@ public class LaneSizingTests
 
         await Assert.That(plan.LaneCeilingFor(4)).IsLessThan(plan.LaneCeilingFor(2));
         await Assert.That(plan.LaneCeilingFor(4)).IsGreaterThanOrEqualTo(plan.ColdBytes);
+    }
+
+    [Test]
+    [Arguments(4.0, 10.0, false)] // 0.4 busy cores: wait-bound, recheck shares CPU headroom
+    [Arguments(4.9, 10.0, false)] // just under 0.5 busy cores
+    [Arguments(5.0, 10.0, true)] // 0.5 busy cores: reserve a lane
+    [Arguments(8.0, 10.0, true)] // CPU-busy suite: reserve a lane
+    public async Task Recheck_does_not_reserve_a_lane_when_a_wait_bound_suite_scaled_above_base_lanes(
+        double cpuS, double wallS, bool expected)
+    {
+        var reserve = LaneSizing.ReserveLaneForRecheck(
+            recheckPending: true, startLanes: 16, baseLanes: 8, workersSet: false,
+            TimeSpan.FromSeconds(cpuS), TimeSpan.FromSeconds(wallS));
+        await Assert.That(reserve).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task Recheck_keeps_its_reserved_lane_when_workers_are_pinned_unscaled_or_unmeasured()
+    {
+        var lightCpu = TimeSpan.FromSeconds(2);
+        var wall = TimeSpan.FromSeconds(10);
+
+        // Explicit -w: respect the user's cap by reserving a lane for the overlapped recheck.
+        await Assert.That(LaneSizing.ReserveLaneForRecheck(true, 16, 8, workersSet: true, lightCpu, wall)).IsTrue();
+        // Unscaled suite: keep the reservation.
+        await Assert.That(LaneSizing.ReserveLaneForRecheck(true, 8, 8, workersSet: false, lightCpu, wall)).IsTrue();
+        // Missing CPU or wall reading: keep the reservation.
+        await Assert.That(LaneSizing.ReserveLaneForRecheck(true, 16, 8, workersSet: false, TimeSpan.Zero, wall))
+            .IsTrue();
+        await Assert.That(LaneSizing.ReserveLaneForRecheck(true, 16, 8, workersSet: false, lightCpu, TimeSpan.Zero))
+            .IsTrue();
+        // No pending recheck, or only one lane: nothing to reserve.
+        await Assert.That(LaneSizing.ReserveLaneForRecheck(false, 16, 8, workersSet: false, wall, wall)).IsFalse();
+        await Assert.That(LaneSizing.ReserveLaneForRecheck(true, 1, 1, workersSet: false, wall, wall)).IsFalse();
     }
 }

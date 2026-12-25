@@ -21,6 +21,29 @@ internal static class LaneSizing
 {
     public const int MaxPerCore = 2;
 
+    /// <summary>Cores the coverage pass must keep busy before an overlapped second unmutated pass reserves a warm
+    /// lane while it runs. Below this, the pass mostly waits and adds little CPU load beside lanes already sized
+    /// above the base count.</summary>
+    public const double RecheckReserveBusyCores = 0.5;
+
+    /// <summary>Whether an overlapped second unmutated pass should hold back one warm lane while it runs: always when
+    /// the user pinned <c>-w</c> (<paramref name="workersSet"/>), when the sweep did not scale above its base lane
+    /// count, or when the coverage pass kept at least <see cref="RecheckReserveBusyCores"/> cores busy (or reported no
+    /// CPU/wall).</summary>
+    public static bool ReserveLaneForRecheck(bool recheckPending, int startLanes, int baseLanes, bool workersSet,
+        TimeSpan suiteCpu, TimeSpan suiteWall)
+    {
+        if (!recheckPending || startLanes <= 1)
+        {
+            return false;
+        }
+        if (workersSet || startLanes <= baseLanes || suiteWall <= TimeSpan.Zero || suiteCpu <= TimeSpan.Zero)
+        {
+            return true;
+        }
+        return suiteCpu / suiteWall >= RecheckReserveBusyCores;
+    }
+
     /// <summary>The lane count the suite's CPU use asks for, never below <paramref name="baseLanes"/>. Scaled from
     /// <paramref name="baseLanes"/>, not the machine's cores: it already respects the CPUs the run may use and
     /// keeps one for the orchestrator, so a busy suite keeps it even in a container given a few of many cores.</summary>

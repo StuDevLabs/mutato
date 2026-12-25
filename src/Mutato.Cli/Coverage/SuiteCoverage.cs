@@ -371,8 +371,9 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
                 Environment.ProcessorCount,
                 baseline.SuiteCpu, TimeSpan.FromMilliseconds(baseline.SuiteWallMs)) is var target && target > plan.Workers)
         {
-            var startLanes = LaneSizing.InitialLanes(plan.Workers, target, Memory.LaneBytes, plan.Workers,
-                Memory.ColdBytes, Memory.OwnBytes, Memory.BudgetBytes);
+            var recheckRuns = baseline.PendingRecheck is { IsCompleted: false } ? 1 : 0;
+            var startLanes = LaneSizing.InitialLanes(plan.Workers, target, Memory.LaneBytes,
+                plan.Workers + recheckRuns, Memory.ColdBytes, Memory.OwnBytes, Memory.BudgetBytes);
             Growth = new LaneGrowth(target, plan.Workers, Memory.BudgetBytes, StartLanes: startLanes);
             var busy = baseline.SuiteCpu / TimeSpan.FromMilliseconds(baseline.SuiteWallMs);
             ui.Note(startLanes >= target

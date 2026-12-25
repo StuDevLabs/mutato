@@ -47,6 +47,7 @@ public class MutationConfigTests : IDisposable
               "since": "origin/main",
               "target-framework": "net10.0",
               "configuration": "Release",
+              "msbuild-properties": { "EnableSourceLink": "true", "EmbedUntrackedSources": null },
               "workers": 4,
               "timeout": 12,
               "audit-percent": 25,
@@ -78,6 +79,9 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.Since).IsEqualTo("origin/main");
         await Assert.That(cfg.TargetFramework).IsEqualTo("net10.0");
         await Assert.That(cfg.Configuration).IsEqualTo("Release");
+        await Assert.That(cfg.MsbuildProperties).IsNotNull();
+        await Assert.That(cfg.MsbuildProperties!["EnableSourceLink"]).IsEqualTo("true");
+        await Assert.That(cfg.MsbuildProperties["EmbedUntrackedSources"]).IsNull();
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Timeout).IsEqualTo(12);
         await Assert.That(cfg.AuditPercent).IsEqualTo(25);
@@ -375,6 +379,7 @@ public class MutationConfigTests : IDisposable
             """
             {
               "thresholds": { "high": 100, "break": 60 },
+              "msbuild-properties": { "EnableSourceLink": "true", "MyFlag": "from-parent" },
               "ignore-methods": ["*Exception.ctor", "Dispose"],
               "exclude-operators": ["block-removal", "call-removal"],
               "operators": ["guard-removal"],
@@ -387,7 +392,8 @@ public class MutationConfigTests : IDisposable
               "extends": "config.json",
               "exclude-operators": [],
               "operators": ["numeric-literals"],
-              "thresholds": { "break": 90 }
+              "thresholds": { "break": 90 },
+              "msbuild-properties": { "enablesourcelink": null, "Extra": "from-child" }
             }
             """);
 
@@ -404,6 +410,11 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.Workers).IsEqualTo(4);
         await Assert.That(cfg.Thresholds?.High).IsEqualTo(100);
         await Assert.That(cfg.Thresholds?.Break).IsEqualTo(90);
+        await Assert.That(cfg.MsbuildProperties).IsNotNull();
+        await Assert.That(cfg.MsbuildProperties!["enablesourcelink"]).IsNull();
+        await Assert.That(cfg.MsbuildProperties.ContainsKey("EnableSourceLink")).IsFalse();
+        await Assert.That(cfg.MsbuildProperties["MyFlag"]).IsEqualTo("from-parent");
+        await Assert.That(cfg.MsbuildProperties["Extra"]).IsEqualTo("from-child");
     }
 
     [Test]
@@ -428,6 +439,7 @@ public class MutationConfigTests : IDisposable
               "host": "xunit",
               "target-framework": "net10.0",
               "configuration": "Release",
+              "msbuild-properties": { "EnableSourceLink": "true", "MyFlag": "1" },
               "workers": 4,
               "timeout": 12,
               "audit-percent": 25,

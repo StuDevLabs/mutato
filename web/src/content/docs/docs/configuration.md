@@ -51,6 +51,7 @@ Where a key's name differs from its flag:
 | `exclude-test-classes` | `--exclude-test-class` |
 | `test-assembly` | `--test-assembly` (or `--tests`) |
 | `target-framework` | `--target-framework` (or `--tf`) |
+| `msbuild-properties` | `--msbuild-property` (or `-p`), repeated `Name=Value` |
 | `audit-percent` | `--audit-percent` (or `--audit`) |
 | `json-report` | `--json` |
 | `html-report` | `--html` |
@@ -416,6 +417,7 @@ A stale entry in a checked-in config stops every run until it is fixed.
 | `--exclude-test-class <classes>` | Never run these test classes. |
 | `--target-framework <tfm>` | Target framework to build: the project's (its nearest build when it has none for `<tfm>`), and the test project's when it targets it. Default: the test project's newest, and the project's build matched to it. |
 | `--configuration <name>` / `-c` | MSBuild configuration to build and mutate (default `Debug`). Match your CI: a suite only green in `Release` (allocation, GC-lifetime or timing assertions) needs `Release`, which also keeps `#if DEBUG` code that never ships out of the score. |
+| `--msbuild-property <Name=Value>` / `-p` | MSBuild global property passed to builds and property evaluations (repeatable, e.g. `-p:EnableSourceLink=true`). Overrides mutato's non-authoritative build defaults (`RunAnalyzers`, `TreatWarningsAsErrors`, `WarningsAsErrors`, `EnforceCodeStyleInBuild`, `CodeAnalysisTreatWarningsAsErrors`, `EnableSourceLink`, `EmbedUntrackedSources`) and merges over `msbuild-properties` in the config. In `.mutato/config.json`, setting a property to `null` omits that default or inherited property so the project's own MSBuild settings decide. |
 | `--workers <n>` | Number of warm worker hosts. Default: the machine's physical cores, at most logical CPUs minus one (Windows: logical CPUs minus one). Setting it also caps cold runs at the same number; by default they are limited by the CPU and memory in use, up to one per logical CPU. |
 | `--timeout <seconds>` | Per-mutant timeout ceiling. |
 | `--json <path>` | Write a Stryker-schema JSON report. |

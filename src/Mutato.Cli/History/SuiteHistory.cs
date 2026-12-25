@@ -118,7 +118,8 @@ internal sealed class SuiteHistory(Suite suite)
             optimized,
             runnerSettings,
             runtime,
-            RunHistory.Platform);
+            RunHistory.Platform,
+            plan.Bt.BuildPropertiesKey);
 
         Setups = suite.Targets.Select(t => Setup(t, suite.Optimized(t))).ToArray();
         // The suite-wide records describe every target it reaches, so they are optimized when any of those is: a
