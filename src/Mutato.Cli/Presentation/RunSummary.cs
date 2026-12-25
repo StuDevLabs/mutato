@@ -26,6 +26,8 @@ internal sealed record RunSummary(
     IReadOnlyList<(string File, int Count)>? Untested = null,
     // Survivors the HTML report folds into per-file fluent-return groups.
     int FluentGrouped = 0,
+    // Survivors the HTML report folds into one row per table of repeated calls.
+    int TableGrouped = 0,
     // The coverage pass's seconds when that made the default recheck skip itself, else 0.
     double RecheckSkippedS = 0,
     // Survivors not verified: first touch, left warm over the reroute budget; not in Survived or the score.
@@ -292,7 +294,8 @@ internal static class SummaryRenderer
     /// <summary>What follows the report path: how many survivors it holds.</summary>
     internal static string ReportSuffix(RunSummary s, bool color)
     {
-        string grouped = s.FluentGrouped > 0 ? $", {s.FluentGrouped} of them fluent returns grouped by file" : "";
+        string grouped = (s.FluentGrouped > 0 ? $", {s.FluentGrouped} of them fluent returns grouped by file" : "")
+            + (s.TableGrouped > 0 ? $", {s.TableGrouped} of them in repeated calls grouped by table" : "");
         string unverified = s.Unverified > 0 ? $" · {s.Unverified} unverified" : "";
         return s.Survived + s.Unverified > 0
             ? C(color, "dim", $" · {s.Survived} survivors inside{grouped}{unverified}")

@@ -42,7 +42,8 @@ no external css/js/fonts. So the report is one self-contained HTML file.
   survivor buttons. A file's fluent-return survivors (`return this` → null, or an
   extension method's receiver, tagged by the rewriter; two or more in the file)
   fold into one expandable `survived ×N` row, and `n`/`p` visits the group once
-  (#575).
+  (#575). So do the survivors of a table written as calls: more than eight
+  statements in a row that call the same method with fixed values only (#1115).
 - **Visual weighting** (the file view has to read as code first). Statuses are
   ranked by how much attention they deserve: a killed mutant is a hairline
   underline, no-coverage gets a wash, a survivor gets underline + wash + an

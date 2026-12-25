@@ -1000,7 +1000,7 @@ export async function mountPlayground() {
       if (m.staticInit) tagsHtml.push('<span class="m-tag m-tag--cold" title="Reached only from static initializers (routed cold)">static-init</span>');
       if (m.lazyInit) tagsHtml.push('<span class="m-tag m-tag--cold" title="Lazy static field initialization (routed cold)">lazy-init</span>');
       if (m.data) tagsHtml.push('<span class="m-tag m-tag--data" title="Per-element data table mutant">data</span>');
-      if (m.idiom) tagsHtml.push(`<span class="m-tag m-tag--idiom">${escapeHtml(m.idiom)}</span>`);
+      if (m.idiom) tagsHtml.push(`<span class="m-tag m-tag--idiom">${escapeHtml(m.idiom.split(':')[0])}</span>`);
 
       const memberLabel = [m.declaringType, m.methodName].filter(Boolean).join('.');
 
