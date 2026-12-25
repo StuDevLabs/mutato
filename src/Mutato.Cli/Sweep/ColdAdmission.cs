@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Mutato.Cli.Infra;
 
 namespace Mutato.Cli.Sweep;
 
@@ -421,7 +422,10 @@ internal sealed class ProcessCpuMeter
         {
             if (TryCpu(process) is { } now)
             {
-                used += now - before;
+                if (now > before)
+                {
+                    used += now - before;
+                }
                 seen[process] = now;
             }
             else
@@ -562,7 +566,7 @@ internal sealed class ProcessCpuMeter
     {
         try
         {
-            return Read(process, () => process.HasExited ? (TimeSpan?)null : process.TotalProcessorTime);
+            return Read(process, () => ProcessTreeCpu.TryRead(process));
         }
         catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception
             or NotSupportedException)
