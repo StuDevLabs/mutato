@@ -386,7 +386,10 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // Reserve one warm lane (and hold lane growth) while the background recheck runs on covWorker when -w was
         // pinned or the coverage pass used meaningful CPU; wait-bound suites scaled above the base lane count keep
         // all their starting lanes.
-        var reserveLane = LaneSizing.ReserveLaneForRecheck(pendingRecheck is not null, startLanes, plan.Workers,
+        var reserveLane = LaneSizing.ReserveLaneForRecheck(pendingRecheck is
+            {
+                IsCompleted: false
+            }, startLanes, plan.Workers,
             plan.WorkersSet, baseline.SuiteCpu, TimeSpan.FromMilliseconds(baseline.SuiteWallMs));
         try
         {

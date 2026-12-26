@@ -293,8 +293,12 @@ internal static partial class Orchestrator
                 ui.SuiteCovering(s.Name, s.Suite.Index, suites.Count);
             }
             if (await s.Coverage.CoverAsync(ui, run, abort, s.Suite.Mine(catalog),
-                    overlapRecheck: !plan.BaselineOnly && !several) is { } stopped)
+                    overlapRecheck: !plan.BaselineOnly) is { } stopped)
             {
+                foreach (var prev in scored)
+                {
+                    prev.Coverage.CancelPendingRecheck();
+                }
                 return stopped;
             }
             if (s.Suite.Skipped is not null)
@@ -325,6 +329,10 @@ internal static partial class Orchestrator
         if (catalog.Count > 0 && !plan.ScopesMutants
             && scored.All(s => s.Coverage.Baseline.Failed == 0 && s.Coverage.ReachedNothing))
         {
+            foreach (var s in scored)
+            {
+                s.Coverage.CancelPendingRecheck();
+            }
             await SuiteCoverage.RefuseReachedNothingAsync(
                 ui,
                 targets,

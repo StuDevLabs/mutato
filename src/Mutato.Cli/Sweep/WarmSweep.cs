@@ -215,9 +215,11 @@ internal sealed partial class WarmSweep
         get; init;
     }
 
-    // The mutants this sweep has already claimed for a warm lane (1) or rerouted cold by a late recheck (2).
+    // The mutants this sweep has already claimed for a warm lane (1), rerouted cold by a late recheck (2), or
+    // settled in a warm lane so a late recheck can enqueue them cold immediately (3).
     private const int ClaimWarm = 1;
     private const int ClaimCold = 2;
+    private const int ClaimWarmDone = 3;
     private readonly ConcurrentDictionary<int, int> mutantClaim = new();
     // Deduplicates mutants promoted into the fresh-preferring queue while their original entry remains in queue.
     // Keyed by (mutantId, attempt) so a timeout requeue (attempt + 1) at the tail cannot be started early by a stale
@@ -297,16 +299,52 @@ internal sealed partial class WarmSweep
             foreach (var m in reroutedCold)
             {
                 ReroutedCold.TryAdd(m.Id, 0);
-                if (!abort.IsCancellationRequested && coldQueue is not null && covTests.ContainsKey(m.Id)
-                    && mutantClaim.TryAdd(m.Id, ClaimCold))
+                if (!abort.IsCancellationRequested && coldQueue is not null && covTests.ContainsKey(m.Id))
                 {
-                    QueuedByRecheck.TryAdd(m.Id, 0);
-                    if (!auditPass)
+                    var claimedCold = mutantClaim.TryAdd(m.Id, ClaimCold);
+                    var alreadyDone = !claimedCold && mutantClaim.TryGetValue(m.Id, out var st)
+                        && st == ClaimWarmDone && !SentToCold.ContainsKey(m.Id);
+                    if ((claimedCold || alreadyDone) && QueuedByRecheck.TryAdd(m.Id, 0))
                     {
-                        ui.ColdQueued(m);
+                        if (alreadyDone)
+                        {
+                            HeldForAlone.TryRemove(m.Id, out _);
+                            SnapshotKills.TryRemove(m.Id, out _);
+                            Unread.TryRemove(m.Id, out _);
+                            ledger.Record(m.Id, MutantStatus.Pending);
+                        }
+                        if (!auditPass)
+                        {
+                            ui.ColdQueued(m);
+                        }
+                        coldQueue.TryWrite(m);
                     }
-                    coldQueue.TryWrite(m);
                 }
+            }
+        }
+    }
+
+    /// <summary>Marks <paramref name="m"/>'s warm read complete so a late overlapped recheck can enqueue it cold
+    /// immediately rather than waiting until the warm sweep drains; if the recheck already flagged it, enqueues it
+    /// now.</summary>
+    internal void MarkWarmFinished(Mutant m)
+    {
+        lock (recheckNotifyLock)
+        {
+            mutantClaim[m.Id] = ClaimWarmDone;
+            if (!recheckNotifyClosed && !abort.IsCancellationRequested && coldQueue is not null
+                && ReroutedCold.ContainsKey(m.Id) && !SentToCold.ContainsKey(m.Id)
+                && QueuedByRecheck.TryAdd(m.Id, 0))
+            {
+                HeldForAlone.TryRemove(m.Id, out _);
+                SnapshotKills.TryRemove(m.Id, out _);
+                Unread.TryRemove(m.Id, out _);
+                ledger.Record(m.Id, MutantStatus.Pending);
+                if (!auditPass)
+                {
+                    ui.ColdQueued(m);
+                }
+                coldQueue.TryWrite(m);
             }
         }
     }
@@ -1871,6 +1909,10 @@ internal sealed partial class WarmSweep
                 }
                 read = new MutantRead(this, lane, m, attempt: entry.Attempt);
                 next = await read.DecideAsync();
+            }
+            if (entry.Attempt > 0 || !requeuedOnce.ContainsKey(m.Id))
+            {
+                MarkWarmFinished(m);
             }
             return next != AfterRead.EndLane
                 && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());

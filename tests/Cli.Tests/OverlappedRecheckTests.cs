@@ -218,6 +218,63 @@ public class OverlappedRecheckTests
     }
 
     [Test]
+    public async Task Rerouted_mutants_settled_warm_enter_cold_queue_immediately_without_waiting_for_warm_drain()
+    {
+        var dir = Directory.CreateTempSubdirectory("mutato-overlap-early-cold-");
+        try
+        {
+            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
+            File.WriteAllBytes(fakeTests, []);
+            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
+                selection: null, new FakeTimeProvider());
+
+            var settledBeforeRecheck = Mut(1);
+            var settledAfterRecheck = Mut(2);
+            var coverage = new CoverageData(
+                new Dictionary<int, string[]>
+                {
+                    [1] = ["T1"],
+                    [2] = ["T1"],
+                },
+                new Dictionary<string, double> { ["T1"] = 10 },
+                new Dictionary<string, double>());
+            var coldChannel = Channel.CreateUnbounded<Mutant>();
+            var ui = new CapturingUi();
+            var ledger = new VerdictLedger();
+            var sweep = new WarmSweep(pool, ui, coverage, [settledBeforeRecheck, settledAfterRecheck], timeoutSec: 10,
+                suiteWallMs: 100, CancellationToken.None, ledger,
+                confirmCold: (new HashSet<int>(), coldChannel.Writer));
+
+            // Mutant 1 already finished its warm read before the overlapped recheck landed.
+            ledger.Record(1, MutantStatus.Survived);
+            sweep.MarkWarmFinished(settledBeforeRecheck);
+
+            // Mutant 2 is already in flight when the recheck lands; NotifyRecheck queues mutant 1 immediately,
+            // and mutant 2 queues as soon as its warm read finishes.
+            sweep.NotifyRecheck([settledBeforeRecheck], new HashSet<int>(), failedIdempotence: false);
+            await Assert.That(sweep.QueuedByRecheck.ContainsKey(1)).IsTrue();
+            await Assert.That(ledger.StatusOf(1)).IsEqualTo(MutantStatus.Pending);
+
+            sweep.ReroutedCold.TryAdd(2, 0);
+            ledger.Record(2, MutantStatus.Survived);
+            sweep.MarkWarmFinished(settledAfterRecheck);
+            await Assert.That(sweep.QueuedByRecheck.ContainsKey(2)).IsTrue();
+            await Assert.That(ledger.StatusOf(2)).IsEqualTo(MutantStatus.Pending);
+
+            var queued = new List<int>();
+            while (coldChannel.Reader.TryRead(out var m))
+            {
+                queued.Add(m.Id);
+            }
+            await Assert.That(queued).IsEquivalentTo(new[] { 1, 2 });
+        }
+        finally
+        {
+            dir.Delete(recursive: true);
+        }
+    }
+
+    [Test]
     public async Task A_cold_run_the_warm_read_and_the_second_pass_both_asked_for_is_counted_once()
     {
         var dir = Directory.CreateTempSubdirectory("mutato-overlap-count-");
