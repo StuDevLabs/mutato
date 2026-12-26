@@ -4,28 +4,27 @@ namespace Mutato.Cli.Sweep;
 /// How long the sweep has left, for the progress line. Without it a big run reads
 /// <c>186/5736 mutants (1150s …)</c>, and a 20-minute run looks like a 4-hour one.
 /// <para>
-/// <b>Warm</b> progress is weighed by each mutant's predicted cost (<see cref="SweepBudget.PredictedMs"/>), not
-/// counted. The warm queue is longest-first, so the first mutants to finish are the dearest; a count-based rate read
-/// then takes them as typical and overstates the rest many times over. The ratio of elapsed time to predicted work
-/// done absorbs whatever the prediction gets wrong on this machine (contention, kills that stop at their first
-/// failing test), as long as it gets it wrong evenly.
+/// <b>Warm</b> work left is the sum of what each queued mutant should cost a lane, over the lanes at work. The
+/// prediction (<see cref="SweepBudget.PredictedMs"/>) is the whole covering set's time, and only a survivor pays it:
+/// a kill stops at its first failing test, and covering tests run fastest-first. So one ratio of time to predicted work
+/// can't price both. The warm queue is longest-first, its head is nearly all kills, and a ratio read there prices the
+/// survivors behind it at a small fraction of what they take. Each queued mutant is priced as both instead:
+/// <list type="bullet">
+/// <item><b>A survivor</b> costs its prediction times what the survivors so far took over theirs.</item>
+/// <item><b>A kill</b> costs in proportion to the cube root of its prediction, at the rate of the latest kills. A kill
+/// carries costs no prediction counts (a clean replay of the failing test, a fresh worker), so a light one costs far
+/// more than its share of a wide one, and a wide one far less than its prediction.</item>
+/// <item><b>The chance it survives</b> is the share of the latest finishes that did, held toward
+/// <see cref="PriorSurvival"/> while there are few.</item>
+/// </list>
+/// A mutant in flight for much longer than a kill takes is priced as a survivor, less the time it has had: the
+/// survivors of a wide head finish last, so the finishes alone show none until late.
 /// </para>
 /// <para>
-/// It doesn't get it wrong evenly at the light end. A cheap mutant still pays for what no prediction
-/// counts: a clean replay of the failing test, a fresh worker when that replay fails too, a hard
-/// kill waiting out its budget, so the light tail can cost many times its prediction while the head ran true.
-/// So two things guard it:
-/// <list type="bullet">
-/// <item><b>A per-mutant floor.</b> What the latest finishes cost beyond their prediction (at the sweep's own cost per
-/// predicted ms) is a cost each mutant left will pay too: its low decile, times the queue, over the lanes still finishing. It is zero
-/// while costs track the prediction, as they do through a run's heavy head.</item>
-/// <item><b>The recent pace.</b> Nothing in a run's heavy head says what its light tail will cost: one suite's tail
-/// runs as predicted while another's runs ten times over. So the estimate is
+/// Nothing in a run's heavy head says for sure what its light tail will cost. So the estimate is
 /// <see cref="Reading.Firm"/> only while the pace of the latest finishes (the queue at the time per mutant they took)
-/// is within <see cref="FirmFactor"/>× of it, either way. Otherwise the line says how many mutants are queued, and gives the
-/// estimate only as what the prediction says: it is no bound either way (early on it can still run high). Under a longest-first queue the pace overstates (the rest are cheaper), so a
-/// firm reading means the two bracket the truth closely.</item>
-/// </list>
+/// is within <see cref="FirmFactor"/>× of it, either way, and never while what a survivor costs is still a guess. Otherwise the line says how many mutants are queued, and
+/// gives the estimate only as what the prediction says: it is no bound either way.
 /// </para>
 /// <para>
 /// <b>Cold</b> runs overlap the warm lanes, so the time left is whichever half finishes last. While the lanes run, the
@@ -51,18 +50,30 @@ internal sealed class SweepEta
     /// <summary>The least sweep time before warm progress reads as a rate: lanes are still spawning and
     /// JIT-ing before it.</summary>
     internal const double MinWarmMs = 15_000;
-    /// <summary>The least share of the predicted warm work done before it reads as a rate.</summary>
+    /// <summary>The least share of the predicted warm work done before it reads as a rate, while too few finishes are
+    /// timed to price a kill and a survivor apart.</summary>
     internal const double MinWarmShare = 0.02;
-    /// <summary>The recent window, for the pace and the floor: this share of the sweep so far, and at least
-    /// <see cref="MinRecentMs"/>. Long enough that lanes finishing in step don't read as a burst.</summary>
+    /// <summary>The recent window, for the pace, the price of a kill and the share that survive: this share of the
+    /// sweep so far, and at least <see cref="MinRecentMs"/>. Long enough that lanes finishing in step don't read as a burst.</summary>
     internal const double RecentShare = 0.25;
     internal const double MinRecentMs = 30_000;
-    /// <summary>How far the recent pace may sit above the estimate with the estimate still firm.</summary>
-    internal const double FirmFactor = 3;
-    /// <summary>The share of the latest finishes allowed to cost less than the floor.</summary>
-    internal const double FloorQuantile = 0.1;
-    /// <summary>The fewest finishes in the recent window that make a floor.</summary>
-    internal const int MinFloorSamples = 8;
+    /// <summary>How far apart the recent pace and the estimate may sit, either way, with the estimate still firm.</summary>
+    internal const double FirmFactor = 2.5;
+    /// <summary>The fewest timed finishes that price a mutant, and the fewest kills in the recent window that price a
+    /// kill (with fewer, every kill so far does).</summary>
+    internal const int MinTimed = 8;
+    /// <summary>The most kills that price a kill, the latest first: enough to even out, few enough that a queue turning
+    /// from wide mutants to light ones shows soon.</summary>
+    internal const int MaxKills = 100;
+    /// <summary>The share of mutants taken to survive before any finish, and how many finishes that counts as.</summary>
+    internal const double PriorSurvival = 0.25;
+    internal const double PriorFinishes = 10;
+    /// <summary>The predicted time a survivor is taken to have cost exactly, before any has finished.</summary>
+    internal const double PriorSurvivorMs = 2_000;
+    /// <summary>The prediction at or under which a mutant costs a run, whatever was predicted.</summary>
+    internal const double LightMs = 1;
+    /// <summary>How many times a kill's cost a mutant in flight has taken once it is priced as a survivor.</summary>
+    internal const double OutlastsKill = 2;
 
     /// <summary>One reading of the time left. <paramref name="Firm"/>: the recent pace agrees with it; otherwise
     /// <paramref name="Left"/> is only what the prediction says and <paramref name="Queued"/> (warm and cold mutants not yet decided)
@@ -74,10 +85,12 @@ internal sealed class SweepEta
 
     private readonly object gate = new();
     private readonly IReadOnlyDictionary<int, double> weights;
+    private readonly bool measured;
     private readonly double totalWeight;
+    // What the warm mutants yet to finish were predicted to cost.
+    private readonly Dictionary<int, double> queue;
     private readonly double coldRunMs;
     private readonly int coldSlots;
-    private readonly HashSet<int> warmFinished = new();
     private double doneWeight;
     private bool warmPhaseDone;
     private int coldTotal, coldDone, coldDoneAfterWarm;
@@ -85,12 +98,16 @@ internal sealed class SweepEta
     // lane spent on the mutant, the respawn after a kill included. A lane's first finish has no interval (it carries
     // the worker's start).
     private readonly Dictionary<int, double> laneLastMs = new();
-    // Every warm finish in order: when, on which lane, the lane time it took (NaN for a lane's first), and its
-    // predicted cost.
-    private readonly List<(double AtMs, int Lane, double LaneMs, double Weight)> finishes = new();
-    private double timedLaneMs, timedWeight;
-    // The live UI reads every frame; the floor only moves when a finish lands or the window slides past one.
-    private (int Count, int From, double Ms) floorCache = (-1, -1, 0);
+    // The mutant each lane is on, and when it started.
+    private readonly Dictionary<int, (int Id, double StartMs)> laneMutant = new();
+    // Every warm finish in order: when, on which lane, the lane time it took (NaN for a lane's first), its predicted
+    // cost, and whether it survived.
+    private readonly List<(double AtMs, int Lane, double LaneMs, double Weight, bool Survived)> finishes = new();
+    private int timed, timedKills;
+    private double survivorLaneMs, survivorWeight, killRates;
+    // Survivors predicted at next to nothing, and their lane time: no multiple of their prediction prices them.
+    private int lightSurvivors;
+    private double lightSurvivorMs;
     // Cold runs in flight, by mutant id, and when each started.
     private readonly Dictionary<int, double> coldInFlight = new();
     // The runs in flight when the lanes drained: they started under contention, so they say nothing of the
@@ -116,38 +133,77 @@ internal sealed class SweepEta
     {
         this.time = time;
         began = time.GetTimestamp();
-        var measured = warmPredictedMs.Values.Sum() > 0;
+        measured = warmPredictedMs.Values.Sum() > 0;
         weights = measured ? warmPredictedMs : warmPredictedMs.ToDictionary(kv => kv.Key, _ => 1.0);
         totalWeight = weights.Values.Sum();
+        queue = new Dictionary<int, double>(weights);
         coldTotal = coldCount;
         this.coldRunMs = coldRunMs;
         this.coldSlots = Math.Max(1, coldSlots);
     }
 
-    /// <param name="lane">The lane that ran it.</param>
+    /// <param name="lane">The lane that runs it.</param>
     /// <param name="nowMs">Time since the sweep started.</param>
-    public void WarmFinished(int id, int lane, double nowMs)
+    public void WarmStarted(int id, int lane, double nowMs)
+    {
+        lock (gate)
+        {
+            laneMutant[lane] = (id, nowMs);
+        }
+    }
+
+    /// <summary>The lane is done with a mutant. One it never started (<see cref="WarmStarted"/>) it skipped, since a cold
+    /// run had claimed it: that leaves the queue but says nothing of what a mutant costs.</summary>
+    /// <param name="lane">The lane that ran it.</param>
+    /// <param name="survived">Whether its covering tests all passed, so it paid for every one of them.</param>
+    /// <param name="nowMs">Time since the sweep started.</param>
+    public void WarmFinished(int id, int lane, bool survived, double nowMs)
     {
         lock (gate)
         {
             var weight = weights.GetValueOrDefault(id);
-            if (warmFinished.Add(id))
+            if (queue.Remove(id))
             {
                 doneWeight += weight;
             }
 
             // Reports arrive from several lanes; keep the record in time order for the window's binary search.
             var at = finishes.Count > 0 ? Math.Max(nowMs, finishes[^1].AtMs) : nowMs;
+            var ran = laneMutant.Remove(lane, out var on) && on.Id == id;
+            if (!ran)
+            {
+                if (laneLastMs.ContainsKey(lane))
+                {
+                    laneLastMs[lane] = at;
+                }
+
+                return;
+            }
+
             var laneMs = double.NaN;
             if (laneLastMs.TryGetValue(lane, out var last))
             {
                 laneMs = Math.Max(0, at - last);
-                timedLaneMs += laneMs;
-                timedWeight += weight;
+                timed++;
+                if (survived)
+                {
+                    survivorLaneMs += laneMs;
+                    survivorWeight += weight;
+                    if (weight <= LightMs)
+                    {
+                        lightSurvivors++;
+                        lightSurvivorMs += laneMs;
+                    }
+                }
+                else
+                {
+                    timedKills++;
+                    killRates += laneMs / KillWidth(weight);
+                }
             }
 
             laneLastMs[lane] = at;
-            finishes.Add((at, lane, laneMs, weight));
+            finishes.Add((at, lane, laneMs, weight, survived));
         }
     }
 
@@ -157,9 +213,9 @@ internal sealed class SweepEta
     {
         lock (gate)
         {
-            if (warmFinished.Remove(id))
+            if (weights.TryGetValue(id, out var weight) && queue.TryAdd(id, weight))
             {
-                doneWeight -= weights.GetValueOrDefault(id);
+                doneWeight -= weight;
             }
         }
     }
@@ -282,7 +338,7 @@ internal sealed class SweepEta
 
             var (warmMs, firm) = warm.Value;
             var left = Math.Max(warmMs, ColdLeftMs(nowMs, warmMs)) + PassLeftMs();
-            var queued = weights.Count - warmFinished.Count + Math.Max(0, coldTotal - coldDone)
+            var queued = queue.Count + Math.Max(0, coldTotal - coldDone)
                 + (pass is { } p ? Math.Max(0, p.Count - p.Done) : 0);
             return new Reading(TimeSpan.FromMilliseconds(left), firm, queued);
         }
@@ -291,75 +347,99 @@ internal sealed class SweepEta
     private (double Ms, bool Firm)? WarmLeftMs(double nowMs)
     {
         // Mutants queued with nothing predicted (no measured covering test) still cost a run each, so only an empty
-        // queue is done: the floor and the pace still read the rest.
-        var left = Math.Max(0, totalWeight - doneWeight);
-        var queued = weights.Count - warmFinished.Count;
-        if (warmPhaseDone || queued <= 0)
+        // queue is done.
+        var queued = queue.Count;
+        if (warmPhaseDone || queued == 0)
         {
             return (0, true);
         }
 
-        if (nowMs < MinWarmMs || doneWeight < MinWarmShare * totalWeight)
+        if (nowMs < MinWarmMs || (timed < MinTimed && doneWeight < MinWarmShare * totalWeight))
         {
             return null;
         }
 
         var windowMs = Math.Max(MinRecentMs, RecentShare * nowMs);
         var from = FirstAtOrAfter(nowMs - windowMs);
-        var estimate = Math.Max(nowMs * left / doneWeight, queued * FloorMs(from));
+        var (estimate, guessed) = timed < MinTimed
+            ? (nowMs * Math.Max(0, totalWeight - doneWeight) / doneWeight, false)
+            : PricedMs(nowMs, from);
         var recent = finishes.Count - from;
         var pace = recent > 0 ? queued * windowMs / recent : double.PositiveInfinity;
-        // Agreement both ways: an estimate far under the pace is the light-tail collapse, and one far over it reads
-        // the start-up or a costly head as the rest of the run (the pace already overstates a longest-first queue).
+        // Agreement both ways: an estimate far under the pace has yet to see what the tail costs, and one far over it
+        // reads a costly head as the rest of the run.
         var floored = Math.Max(estimate, 1);
-        return (estimate, pace <= FirmFactor * floored && floored <= FirmFactor * pace);
+        return (estimate, !guessed && pace <= FirmFactor * floored && floored <= FirmFactor * pace);
     }
 
-    /// <summary>The wall time a queued mutant costs at least: the lane time beyond its prediction (at the sweep's own
-    /// lane time per predicted ms), its <see cref="FloorQuantile"/> over the finishes from <paramref name="from"/> on,
-    /// shared across the lanes that finished one of them. Lanes the sweep has stopped (LaneSizing, memory) finish
-    /// nothing in the window, so they don't count; a lane still busy on one long mutant doesn't either, which only
-    /// raises the floor.</summary>
-    private double FloorMs(int from)
+    /// <summary>The lane time the queue should cost, over the lanes at work: those on a mutant or that finished one
+    /// from <paramref name="from"/> on. A lane the sweep has stopped (LaneSizing, memory) does neither. Guessed while
+    /// mutants in flight look like survivors and too few have finished to say what one costs.</summary>
+    private (double Ms, bool Guessed) PricedMs(double nowMs, int from)
     {
-        if (floorCache.Count == finishes.Count && floorCache.From == from)
+        var lanes = laneMutant.Keys.ToHashSet();
+        double recentKillRates = 0;
+        int recentKills = 0, recentSurvivors = 0;
+        for (var i = finishes.Count - 1; i >= from; i--)
         {
-            return floorCache.Ms;
-        }
-
-        var ms = ComputeFloorMs(from);
-        floorCache = (finishes.Count, from, ms);
-        return ms;
-    }
-
-    private double ComputeFloorMs(int from)
-    {
-        if (timedWeight <= 0)
-        {
-            return 0;
-        }
-
-        var perWeight = timedLaneMs / timedWeight;
-        var excess = new List<double>(finishes.Count - from);
-        var lanes = new HashSet<int>();
-        for (var i = from; i < finishes.Count; i++)
-        {
-            var (_, lane, laneMs, weight) = finishes[i];
+            var (_, lane, laneMs, weight, survived) = finishes[i];
             lanes.Add(lane);
-            if (!double.IsNaN(laneMs))
+            if (survived)
             {
-                excess.Add(Math.Max(0, laneMs - perWeight * weight));
+                recentSurvivors++;
+            }
+            else if (!double.IsNaN(laneMs) && recentKills < MaxKills)
+            {
+                recentKills++;
+                recentKillRates += laneMs / KillWidth(weight);
             }
         }
 
-        if (excess.Count < MinFloorSamples)
+        // The mean of each kill's own rate, not their total time over their total width: a few wide kills would outvote
+        // the light ones, which most of the queue is like.
+        var killRate = recentKills >= MinTimed ? recentKillRates / recentKills
+            : timedKills > 0 ? killRates / timedKills
+                : 0;
+        // Counted mutants have no predicted time for a survivor to match.
+        var prior = measured ? PriorSurvivorMs : 0;
+        var survivorRate = survivorWeight + prior > 0 ? (survivorLaneMs + prior) / (survivorWeight + prior) : 0;
+        var survival = (recentSurvivors + PriorSurvival * PriorFinishes) / (finishes.Count - from + PriorFinishes);
+
+        var lightRunMs = lightSurvivors > 0 ? lightSurvivorMs / lightSurvivors : 0;
+
+        double Priced(double weight)
         {
-            return 0;
+            var kill = killRate * KillWidth(weight);
+            var survivor = Math.Max(survivorRate * weight, kill);
+            if (weight <= LightMs)
+            {
+                survivor = Math.Max(survivor, lightRunMs);
+                // It costs about a run either way, so with no kill timed yet the survivors price both.
+                kill = timedKills > 0 ? kill : lightRunMs;
+            }
+
+            return survival * survivor + (1 - survival) * kill;
         }
 
-        excess.Sort();
-        return excess[(int)(FloorQuantile * (excess.Count - 1))] / lanes.Count;
+        var left = queue.Values.Sum(Priced);
+        var outlasting = false;
+        foreach (var (id, startMs) in laneMutant.Values)
+        {
+            if (queue.TryGetValue(id, out var weight)
+                && nowMs - startMs > OutlastsKill * killRate * KillWidth(weight))
+            {
+                outlasting = true;
+                left += Math.Max(0, survivorRate * weight - (nowMs - startMs)) - Priced(weight);
+            }
+        }
+
+        // No lane at work: every one is between mutants or starting, so the lanes seen so far are the best count.
+        return (left / Math.Max(1, lanes.Count > 0 ? lanes.Count : laneLastMs.Count),
+            outlasting && survivorWeight < prior);
     }
+
+    /// <summary>What a kill's cost goes by. A mutant predicted at next to nothing still costs a run.</summary>
+    private static double KillWidth(double weight) => Math.Cbrt(Math.Max(LightMs, weight));
 
     private int FirstAtOrAfter(double ms)
     {

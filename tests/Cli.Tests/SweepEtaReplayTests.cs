@@ -16,40 +16,43 @@ public class SweepEtaReplayTests
 
     /// <summary>A scoped sweep (Duration, LocalTime, Period, GregorianYearMonthDayCalculator, ValueCursor,
     /// FormatHelper; 1,444 warm mutants, 4 lanes), from its MUTATO_TRACE: per 30 s of the sweep, the warm mutants
-    /// that finished and their mean predicted cost. The warm phase ended at 1,643.6 s. 95% of the predicted work was
+    /// that finished, their mean predicted cost and how many survived. The warm phase ended at 1,643.6 s. 95% of the predicted work was
     /// done by 930 s, with 1,170 mutants still queued and 12 minutes to go: a projection from predicted cost alone
     /// says "&lt;1m" from 880 s on.</summary>
-    private static readonly (int EndS, int Finished, double PredictedMs)[] ScopedNodaTime =
+    private static readonly (int EndS, int Finished, double PredictedMs, int Survived)[] ScopedNodaTime =
     [
-        (60, 6, 25079), (90, 4, 25077), (120, 5, 25075), (150, 4, 24367), (180, 2, 24131), (210, 6, 24051),
-        (240, 6, 23622), (270, 7, 22669), (300, 3, 22513), (330, 10, 22513), (360, 4, 22476), (390, 4, 22423),
-        (420, 4, 22295), (450, 9, 22024), (480, 8, 22021), (510, 8, 21987), (540, 9, 21260), (570, 17, 21073),
-        (600, 10, 20138), (630, 11, 18420), (660, 7, 18183), (690, 9, 18105), (720, 20, 17846), (750, 15, 17377),
-        (780, 21, 16951), (810, 11, 13362), (840, 12, 8651), (870, 16, 6521), (900, 13, 3616), (930, 8, 3077),
-        (960, 6, 3170), (990, 8, 3022), (1020, 13, 1947), (1050, 8, 1372), (1080, 32, 1345), (1110, 8, 1322),
-        (1140, 11, 1315), (1170, 10, 1275), (1200, 6, 1169), (1230, 16, 978), (1260, 28, 621), (1290, 24, 362),
-        (1320, 188, 18), (1350, 313, 15), (1380, 117, 12), (1410, 59, 37), (1440, 52, 44), (1470, 54, 6),
-        (1500, 93, 17), (1530, 19, 60), (1560, 10, 6), (1590, 78, 58), (1620, 12, 354), (1643, 10, 318),
+        (60, 6, 25079, 0), (90, 4, 25077, 0), (120, 5, 25075, 0), (150, 4, 24367, 0), (180, 2, 24131, 0),
+        (210, 6, 24051, 0), (240, 6, 23622, 0), (270, 7, 22669, 0), (300, 3, 22513, 1), (330, 10, 22513, 2),
+        (360, 4, 22476, 0), (390, 4, 22423, 1), (420, 4, 22295, 0), (450, 9, 22024, 0), (480, 8, 22021, 0),
+        (510, 8, 21987, 0), (540, 9, 21260, 0), (570, 17, 21073, 0), (600, 10, 20138, 1), (630, 11, 18420, 0),
+        (660, 7, 18183, 0), (690, 9, 18105, 0), (720, 20, 17846, 0), (750, 15, 17377, 0), (780, 21, 16951, 1),
+        (810, 11, 13362, 1), (840, 12, 8651, 0), (870, 16, 6521, 1), (900, 13, 3616, 1), (930, 8, 3077, 0),
+        (960, 6, 3170, 0), (990, 8, 3022, 0), (1020, 13, 1947, 1), (1050, 8, 1372, 1), (1080, 32, 1345, 5),
+        (1110, 8, 1322, 0), (1140, 11, 1315, 0), (1170, 10, 1275, 0), (1200, 6, 1169, 0), (1230, 16, 978, 0),
+        (1260, 28, 621, 0), (1290, 24, 362, 0), (1320, 188, 18, 41), (1350, 313, 15, 60), (1380, 117, 12, 26),
+        (1410, 59, 37, 0), (1440, 52, 44, 8), (1470, 54, 6, 10), (1500, 93, 17, 17), (1530, 19, 60, 0),
+        (1560, 10, 6, 0), (1590, 78, 58, 3), (1620, 12, 354, 0), (1643, 10, 318, 0),
     ];
 
-    private sealed record Finish(double AtMs, int Lane, int Id);
+    private sealed record Finish(double AtMs, int Lane, int Id, bool Survived);
 
-    /// <summary>The recorded sweep as finishes: each 30 s chunk's mutants evenly spaced through it, the lanes in
-    /// turn.</summary>
+    /// <summary>The recorded sweep as finishes: each 30 s chunk's mutants evenly spaced through it, its
+    /// survivors evenly among them, the lanes in turn.</summary>
     private static (Dictionary<int, double> Predicted, List<Finish> Finishes, double EndMs) FromChunks(
-        (int EndS, int Finished, double PredictedMs)[] chunks, int lanes)
+        (int EndS, int Finished, double PredictedMs, int Survived)[] chunks, int lanes)
     {
         var predicted = new Dictionary<int, double>();
         var finishes = new List<Finish>();
         double fromMs = 0;
-        foreach (var (endS, count, predictedMs) in chunks)
+        foreach (var (endS, count, predictedMs, survived) in chunks)
         {
             var toMs = endS * 1000.0;
             for (var k = 1; k <= count; k++)
             {
                 var id = predicted.Count;
                 predicted[id] = predictedMs;
-                finishes.Add(new Finish(fromMs + (toMs - fromMs) * k / count, id % lanes, id));
+                finishes.Add(new Finish(fromMs + (toMs - fromMs) * k / count, id % lanes, id,
+                    Survived: k * survived / count > (k - 1) * survived / count));
             }
 
             fromMs = toMs;
@@ -59,9 +62,11 @@ public class SweepEtaReplayTests
     }
 
     /// <summary>A sweep run lane by lane: each lane takes the next mutant off a longest-first queue as it frees up,
-    /// and spends <paramref name="laneMs"/> of it on it.</summary>
+    /// and spends <paramref name="laneMs"/> of it on it, given its predicted cost and whether it survives.</summary>
+    /// <param name="survives">Whether the mutant at this place in the queue survives.</param>
     private static (Dictionary<int, double> Predicted, List<Finish> Finishes, double EndMs) Simulate(
-        double[] predictedMs, Func<double, double> laneMs, int lanes, double startMs = 5_000)
+        double[] predictedMs, Func<int, bool> survives, Func<double, bool, double> laneMs, int lanes,
+        double startMs = 5_000)
     {
         var predicted = predictedMs
             .OrderByDescending(p => p)
@@ -77,8 +82,8 @@ public class SweepEtaReplayTests
         foreach (var (id, p) in predicted)
         {
             free.TryDequeue(out var lane, out var at);
-            var done = at + laneMs(p);
-            finishes.Add(new Finish(done, lane, id));
+            var done = at + laneMs(p, survives(id));
+            finishes.Add(new Finish(done, lane, id, survives(id)));
             free.Enqueue(lane, done);
         }
 
@@ -97,12 +102,31 @@ public class SweepEtaReplayTests
         var (predicted, finishes, endMs) = sweep;
         var eta = new SweepEta(predicted, coldCount: 0, coldRunMs: 0, coldSlots: 1, TimeProvider.System);
         var checks = new List<Check>();
+        // A lane starts its next mutant as its last one finishes.
+        var laneQueue = finishes.GroupBy(f => f.Lane)
+            .ToDictionary(g => g.Key, g => new Queue<int>(g.Select(f => f.Id)));
+
+        void StartNext(int lane, double atMs)
+        {
+            if (laneQueue[lane].TryDequeue(out var id))
+            {
+                eta.WarmStarted(id, lane, atMs);
+            }
+        }
+
+        foreach (var lane in laneQueue.Keys)
+        {
+            StartNext(lane, 0);
+        }
+
         var next = 0;
         for (var now = 5_000.0; now < endMs; now += 5_000)
         {
             while (next < finishes.Count && finishes[next].AtMs <= now)
             {
-                eta.WarmFinished(finishes[next].Id, finishes[next].Lane, finishes[next].AtMs);
+                var (atMs, lane, id, survived) = finishes[next];
+                eta.WarmFinished(id, lane, survived, atMs);
+                StartNext(lane, atMs);
                 next++;
             }
 
@@ -166,7 +190,7 @@ public class SweepEtaReplayTests
         var predicted = Enumerable.Repeat(20_000.0, 300)
             .Concat(Enumerable.Range(0, 300).Select(i => 2_000.0 - 5 * i))
             .Concat(Enumerable.Repeat(10.0, 4_000)).ToArray();
-        var checks = Replay(Simulate(predicted, p => p < 100 ? tailMs : 0.8 * p + 1_000, lanes));
+        var checks = Replay(Simulate(predicted, _ => false, (p, _) => p < 100 ? tailMs : 0.8 * p + 1_000, lanes));
         await AssertSane(checks);
 
         // Half the mutants queued: the projection from predicted cost alone says under a minute.
@@ -181,13 +205,39 @@ public class SweepEtaReplayTests
     [Arguments(16)]
     public async Task A_tail_that_costs_what_it_was_predicted_to_keeps_its_estimate(int lanes)
     {
-        // Costs track the prediction to the end. Firm or not, the number itself stays close.
+        // Every mutant survives, so costs track the prediction to the end. Firm or not, the number itself stays close.
         var predicted = Enumerable.Range(0, 12_000).Select(i => 40_000.0 / (1 + i / 20.0)).ToArray();
-        var checks = Replay(Simulate(predicted, p => 0.6 * p + 20, lanes));
+        var checks = Replay(Simulate(predicted, _ => true, (p, _) => 0.6 * p + 20, lanes));
         await AssertSane(checks);
         foreach (var c in checks)
         {
             await Assert.That(c.Reading.Left.TotalMilliseconds / c.TrueMs).IsBetween(0.5, 2.0).Because(Show(c));
+        }
+    }
+
+    [Test]
+    [Arguments(8)]
+    [Arguments(4)]
+    [Arguments(16)]
+    public async Task A_head_of_quick_kills_does_not_price_the_survivors_behind_it(int lanes)
+    {
+        // Slow tests cover a wide head, and fast tests kill nearly all of it: 59 s predicted, 0.7 s taken. The few that
+        // survive pay the 59 s, and so does the quarter of the narrower mutants behind them, at 2.7 s each. One ratio
+        // of time to predicted work, read from the head's kills, prices all of those at a small share of that.
+        var predicted = Enumerable.Repeat(59_000.0, 280)
+            .Concat(Enumerable.Repeat(25_000.0, 110))
+            .Concat(Enumerable.Repeat(2_700.0, 1_600))
+            .Concat(Enumerable.Repeat(10.0, 250)).ToArray();
+
+        bool Survives(int place) => place < 390 ? place % 35 == 20 : place % 4 == 0;
+
+        var checks = Replay(Simulate(predicted, Survives, (p, survives) => survives ? 1.3 * p + 20 : 15 * Math.Cbrt(p),
+            lanes));
+
+        await Assert.That(checks.Count).IsGreaterThan(10);
+        foreach (var c in checks)
+        {
+            await Assert.That(c.Reading.Left.TotalMilliseconds / c.TrueMs).IsBetween(0.33, 3).Because(Show(c));
         }
     }
 }

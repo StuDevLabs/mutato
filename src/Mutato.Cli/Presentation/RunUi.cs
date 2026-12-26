@@ -300,15 +300,15 @@ internal sealed class PlainRunUi(TimeProvider time) : RunUi
         return $"{line}  ({time.GetElapsedTime(_sweepBegan).TotalSeconds:F0}s{Left()})";
     }
 
-    public override void WarmStarted(int lane, Mutant m)
-    {
-    }
+    public override void WarmStarted(int lane, Mutant m) =>
+        _eta?.WarmStarted(m.Id, lane, time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
 
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
         bool guardKill)
     {
         Interlocked.Increment(ref _done);
-        _eta?.WarmFinished(m.Id, lane, time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
+        _eta?.WarmFinished(m.Id, lane, status == MutantStatus.Survived,
+            time.GetElapsedTime(_sweepBegan).TotalMilliseconds);
         (coopTimeout, hardKill, guardKill) = Tallied(status, coopTimeout, hardKill, guardKill);
         if (coopTimeout)
         {
