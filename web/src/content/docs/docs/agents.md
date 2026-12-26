@@ -56,13 +56,13 @@ whole-repo run by accident. `--all` widens it to the whole repo.
 To look at less than the change, or at code that hasn't changed, name it:
 `--files "src/Parser.cs:120-180"` takes the mutants on those lines, `--filter
 MyLib.Parsing.Lexer.Next` a member and `--filter MyLib.Parsing.Lexer` a type (see
-[Scope a run](/docs/configuration/#scope-a-run)). Each survivor's `member` (and,
+[Scoping runs and selecting tests](/docs/scoping/)). Each survivor's `member` (and,
 for C#, its `signature`) pastes back into `--filter`.
 An entry that names nothing stops the run with the nearest names, so a typo never
 reads as code with no survivors.
 
 **One run at a time per clone.** Every worktree of a clone shares the lock, as
-they share the [run history](/docs/configuration/#run-history). A second start is
+they share the [run history](/docs/performance-and-history/#run-history). A second start is
 refused and names the run already going.
 
 ## Follow it
@@ -75,7 +75,7 @@ mutato status --json           # the run state, for a script
 
 `status` prints the phase (`setup`, `build`, `baseline`, `scoring`, then `done`,
 `failed` or `cancelled`), the progress and the time left. Once the run has ended
-it gives the outcome in words: what the [exit code](/docs/configuration/#exit-codes)
+it gives the outcome in words: what the [exit code](/docs/cli-reference/#exit-codes)
 means and what to do about it, such as *baseline red: the tests fail with no
 mutation at all … fix the failing tests first*. A failed run also shows the end
 of its log. The score of a run limited to a diff comes with what it covers

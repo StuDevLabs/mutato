@@ -180,8 +180,8 @@ Moving over from Stryker.NET? If the repo has a `stryker-config.json`, `mutato i
 offers to import it — thresholds, the `since` target, concurrency and more carry
 over into `.mutato/config.json`, and whatever has no mutato equivalent is listed.
 Pass `--from-stryker` to import without asking (the default without a terminal is
-not to), or `--no-stryker` to skip it. The mapping is in
-[Configuration](/docs/configuration/#coming-from-strykernet).
+not to), or `--no-stryker` to skip it. The full mapping is in
+[Migrating from Stryker.NET](/docs/migrating-from-stryker/).
 
 ## Explicit invocation
 

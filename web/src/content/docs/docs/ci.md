@@ -248,18 +248,35 @@ link.
 
 A run that completes exits `0` whatever its score, so survivors don't fail the
 job by themselves. To fail it below a score, set `thresholds.break` in
-[`.mutato/config.json`](/docs/configuration/#mutatoconfigjson) or pass
+[`.mutato/config.json`](/docs/configuration/#thresholds) or pass
 `--threshold-break <n>`: below it the run exits `2`. See
-[Exit codes](/docs/configuration/#exit-codes).
+[Exit codes](/docs/cli-reference/#exit-codes).
 
 With `--since` the gate reads the score of the changed lines, and excuses one
 undetected mutant, so a small pull request doesn't fail over a single survivor.
-See [The break on a diff](/docs/configuration/#the-break-on-a-diff).
+See [The break on a diff](/docs/cli-reference/#the-break-on-a-diff).
 
 ### Keeping the run history
 
 Mutato remembers each mutant's verdict between runs, which speeds up jobs that
 score the whole target with `--reuse`. A CI runner starts empty, so those jobs
 need to cache the history directory: see
-[the run history in CI](/docs/configuration/#in-ci). Pull request jobs don't
+[Caching run history in CI](/docs/performance-and-history/#caching-run-history-in-ci). Pull request jobs don't
 need it.
+
+## Other CI systems
+
+Outside GitHub Actions (Azure Pipelines, GitLab CI, Buildkite, Jenkins, and so
+on), pass the target base branch explicitly instead of `--since auto`, plus
+`--plain` for clean logs:
+
+```bash
+dotnet tool run mutato --since origin/main --plain --html .mutato/reports/mutation-report.html
+```
+
+Upload `.mutato/reports/mutation-report.html` as a build artifact — it is a
+single self-contained file with no external assets. For scheduled full-target
+runs with `--reuse`, restore and save the `history` folder under
+`MUTATO_CACHE_DIR` between runs. Mutato strips CI job tokens such as
+`SYSTEM_ACCESSTOKEN` and `CI_JOB_TOKEN` from test worker processes
+automatically.
