@@ -4,6 +4,36 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.12 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **xUnit v2 suites run much faster.** mutato now drives xUnit v2 in-process and discovers the tests
+  once per worker, instead of going through the VSTest adapter for every run. The tests most likely to
+  kill a mutant also run first. On Brighter's core (4,094 mutants, three suites), a run went from
+  382 s to 226 s with everything in this release. The new `xunit2` host is picked automatically, reads
+  `xunit.runner.json`, and doesn't need `xunit.runner.visualstudio`. Suites with a custom
+  `[assembly: TestFramework]`, or with another framework's VSTest adapter beside them, stay on
+  VSTest, and `--host vstest` goes back to it for any suite that has the adapter. (#1128)
+- **Less waiting in runs with several suites.** The second unmutated pass now overlaps with the
+  mutants that follow it, as it already did with a single suite, and mutants that need a cold run
+  start sooner. (#1128)
+- **Hung mutants end sooner.** A worker stuck on a mutant is given 150 ms to unwind before it is
+  stopped, down from 500 ms. (#1128)
+- **A better estimate of the time left.** Mutants that survive take far longer than ones that are
+  killed, and the estimate now prices the two apart. Over 21 recorded runs it was typically 1.6× off,
+  down from 3.2×. Suites where kills are unusually quick, such as NUnit's own, can still read high.
+  (#1126, #805)
+- **The summary shows rechecks on their own row.** Time spent deciding mutants again after the cold
+  runs was counted as `cold`. (#1128)
+- **No more 60 s stall per build when `TMPDIR` is a long path (macOS and Linux).** Build progress uses
+  a shorter pipe name, and is left out if the path is still too long. (#1128)
+- **More documentation.** [mutato.dev](https://mutato.dev/docs/) now covers scoping a run, excluding
+  code, F#, every operator, test frameworks, the full command line, troubleshooting and moving from
+  Stryker.NET. (#1127)
+
 ## 0.9.11 (2026-12)
 
 ```bash
