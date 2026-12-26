@@ -100,9 +100,20 @@ public sealed class Xunit2TestDriver : IMutatoXunit2Driver
 
     private static string? GroupKeyOf(ITestCase tc)
     {
+        static bool HasAttrInChain(Type type, string fullName)
+        {
+            for (var t = type; t is not null; t = t.BaseType)
+            {
+                if (t.GetCustomAttributesData().Any(a => a.AttributeType.FullName == fullName))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
         static bool HasAttr(ITypeInfo ti, string fullName) =>
-            ti is IReflectionTypeInfo rti
-            && rti.Type.GetCustomAttributesData().Any(a => a.AttributeType.FullName == fullName);
+            ti is IReflectionTypeInfo rti && HasAttrInChain(rti.Type, fullName);
 
         var col = tc.TestMethod.TestClass.TestCollection;
         if (col.CollectionDefinition is { } colDef

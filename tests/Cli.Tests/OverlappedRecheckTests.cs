@@ -246,17 +246,23 @@ public class OverlappedRecheckTests
                 confirmCold: (new HashSet<int>(), coldChannel.Writer));
 
             // Mutant 1 already finished its warm read before the overlapped recheck landed.
+            await Assert.That(sweep.ClaimForWarm(1)).IsTrue();
             ledger.Record(1, MutantStatus.Survived);
             sweep.MarkWarmFinished(settledBeforeRecheck);
 
-            // Mutant 2 is already in flight when the recheck lands; NotifyRecheck queues mutant 1 immediately,
-            // and mutant 2 queues as soon as its warm read finishes.
-            sweep.NotifyRecheck([settledBeforeRecheck], new HashSet<int>(), failedIdempotence: false);
+            // Mutant 2 is actively claimed warm (in-flight) when the recheck lands: NotifyRecheck must defer it
+            // without queueing or overwriting its ledger status, and MarkWarmFinished enqueues it once settled.
+            await Assert.That(sweep.ClaimForWarm(2)).IsTrue();
+            ledger.Record(2, MutantStatus.Survived);
+
+            sweep.NotifyRecheck([settledBeforeRecheck, settledAfterRecheck], new HashSet<int>(),
+                failedIdempotence: false);
             await Assert.That(sweep.QueuedByRecheck.ContainsKey(1)).IsTrue();
             await Assert.That(ledger.StatusOf(1)).IsEqualTo(MutantStatus.Pending);
+            await Assert.That(sweep.ReroutedCold.ContainsKey(2)).IsTrue();
+            await Assert.That(sweep.QueuedByRecheck.ContainsKey(2)).IsFalse();
+            await Assert.That(ledger.StatusOf(2)).IsEqualTo(MutantStatus.Survived);
 
-            sweep.ReroutedCold.TryAdd(2, 0);
-            ledger.Record(2, MutantStatus.Survived);
             sweep.MarkWarmFinished(settledAfterRecheck);
             await Assert.That(sweep.QueuedByRecheck.ContainsKey(2)).IsTrue();
             await Assert.That(ledger.StatusOf(2)).IsEqualTo(MutantStatus.Pending);

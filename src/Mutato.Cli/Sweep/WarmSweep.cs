@@ -324,6 +324,10 @@ internal sealed partial class WarmSweep
         }
     }
 
+    /// <summary>Claims <paramref name="mutantId"/> for a warm lane unless an overlapped recheck already routed it
+    /// straight to the cold queue.</summary>
+    internal bool ClaimForWarm(int mutantId) => mutantClaim.GetOrAdd(mutantId, ClaimWarm) != ClaimCold;
+
     /// <summary>Marks <paramref name="m"/>'s warm read complete so a late overlapped recheck can enqueue it cold
     /// immediately rather than waiting until the warm sweep drains; if the recheck already flagged it, enqueues it
     /// now.</summary>
@@ -1889,7 +1893,7 @@ internal sealed partial class WarmSweep
 
             // A mutant claimed warm stays warm across a timeout requeue; only one claimed cold by an overlapped
             // recheck before its first warm run is skipped here.
-            if (mutantClaim.GetOrAdd(m.Id, ClaimWarm) == ClaimCold)
+            if (!ClaimForWarm(m.Id))
             {
                 if (!auditPass)
                 {

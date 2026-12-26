@@ -147,33 +147,52 @@ public class TestHostRegistryTests
             "xunit.runner.visualstudio.testadapter.dll", "NUnit3.TestAdapter.dll");
         await Assert.That(TestHostRegistry.Resolve(mixed, null)).IsEqualTo("vstest");
 
-        // Custom [assembly: Xunit.TestFramework(...)] falls back to the VSTest adapter.
+        // Custom [assembly: Xunit.TestFramework(...)] referencing an external xunit.core assembly
+        // (MemberReference -> TypeReference) falls back to the VSTest adapter.
         var customDir = TempDir("xunit.execution.dotnet.dll", "xunit.abstractions.dll",
             "xunit.runner.visualstudio.testadapter.dll");
         var customDll = Path.Combine(customDir, "Custom.Tests.dll");
-        WriteAssemblyWithCustomXunit2Framework(customDll);
+        WriteAssemblyWithCustomXunit2Framework(customDir, customDll);
         await Assert.That(AssemblyAttributes.HasXunitV2CustomFramework(customDll)).IsTrue();
         await Assert.That(TestHostRegistry.Resolve(customDir, null, customDll)).IsEqualTo("vstest");
     }
 
-    private static void WriteAssemblyWithCustomXunit2Framework(string path)
+    private static void WriteAssemblyWithCustomXunit2Framework(string dir, string path)
     {
-        var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
-            [assembly: Xunit.TestFramework("CustomFw", "CustomAsm")]
+        var corlib = Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location);
+        var attrDll = Path.Combine(dir, "xunit.core.dll");
+        var attrTree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
             namespace Xunit
             {
                 [System.AttributeUsage(System.AttributeTargets.Assembly)]
                 public sealed class TestFrameworkAttribute(string typeName, string assemblyName) : System.Attribute;
             }
             """);
-        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+        var attrCompilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+            "xunit.core",
+            [attrTree],
+            [corlib],
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+                Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+        using (var attrFs = File.Create(attrDll))
+        {
+            var attrEmit = attrCompilation.Emit(attrFs);
+            if (!attrEmit.Success)
+            {
+                throw new InvalidOperationException(string.Join(Environment.NewLine, attrEmit.Diagnostics));
+            }
+        }
+
+        var testTree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(
+            """[assembly: Xunit.TestFramework("CustomFw", "CustomAsm")]""");
+        var testCompilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
             "Custom.Tests",
-            [tree],
-            [Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            [testTree],
+            [corlib, Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(attrDll)],
             new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
                 Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
         using var fs = File.Create(path);
-        var emit = compilation.Emit(fs);
+        var emit = testCompilation.Emit(fs);
         if (!emit.Success)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, emit.Diagnostics));
