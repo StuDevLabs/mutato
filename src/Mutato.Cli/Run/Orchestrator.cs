@@ -391,10 +391,11 @@ internal static partial class Orchestrator
         var tTotal = scored[^1].Sweep?.SweepEnd ?? plan.Time.GetElapsedTime(runBegan);
         var swept = scored.Where(s => s.Sweep is not null).ToList();
         var first = scored[0];
-        var (tWarm, tAudit) = several
-            ? (tCoverage + Sum(swept.Select(s => s.Sweep!.TWarm - s.Sweep.SweepStart)), Sum(
-                swept.Select(s => s.Sweep!.TAudit)))
-            : (first.Sweep!.TWarm, first.Sweep.TAudit);
+        var (tWarm, tAudit, tRecheck) = several
+            ? (tCoverage + Sum(swept.Select(s => s.Sweep!.TWarm - s.Sweep.SweepStart)),
+                Sum(swept.Select(s => s.Sweep!.TAudit)),
+                Sum(swept.Select(s => s.Sweep!.TRecheck)))
+            : (first.Sweep!.TWarm, first.Sweep.TAudit, first.Sweep.TRecheck);
 
         // 5. Report. An aborted run still reports (and writes the HTML/JSON for) whatever
         // was scored before the Ctrl-C — partial results beat no results.
@@ -415,7 +416,7 @@ internal static partial class Orchestrator
         }
         var observed = RunObservations.Observe(ui, run, swept, catalog, outcome, several);
         var exitCode = SuiteReports.Write(ui, outcome, plan, suites, scored, catalog, keyCatalog, targets, stats,
-            coldOutcome, coldRuns, displayName, new PhaseTimes(tBuild, tCoverage, tWarm, tTotal, tAudit),
+            coldOutcome, coldRuns, displayName, new PhaseTimes(tBuild, tCoverage, tWarm, tTotal, tAudit, tRecheck),
             abort.Aborted, recovery, observed.Reuse);
         RunObservations.Save(ui, observed, plan, targets, catalog, scored, stats.Runs.SystemicHardKills);
         return exitCode;

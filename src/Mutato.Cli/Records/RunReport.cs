@@ -59,7 +59,8 @@ internal static class RunReport
             Cold: ctx.ColdCount,
             BuildS: t.Build.TotalSeconds, CoverageS: (t.Coverage - t.Build).TotalSeconds,
             WarmS: (t.Warm - t.Coverage).TotalSeconds,
-            ColdS: ctx.ColdCount > 0 ? (t.Total - t.Warm - t.Audit).TotalSeconds : 0, TotalS: t.Total.TotalSeconds,
+            ColdS: ctx.ColdCount > 0 ? Math.Max(0, (t.Total - t.Warm - t.Audit - t.Recheck).TotalSeconds) : 0,
+            TotalS: t.Total.TotalSeconds,
             HardUnguarded: sweep.HardKills.Count(h => h.Ceiling == 0), HardGuarded: sweep.HardKills.Count(
                 h => h.Ceiling > 0),
             DataKilled: outcome.DataKilled, DataDenom: outcome.DataDenom,
@@ -87,7 +88,8 @@ internal static class RunReport
             Alone: sweep.Alone,
             Unstable: sweep.Unstable,
             TimeoutGuard: sweep.Runs.GuardKilled,
-            Diff: DiffScope.Of(plan));
+            Diff: DiffScope.Of(plan),
+            RecheckS: t.Recheck.TotalSeconds);
         ui.Summary(summary);
         if (ctx.Audit is { Clean: false } bad)
         {

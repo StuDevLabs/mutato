@@ -54,6 +54,11 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
     {
         get; private set;
     }
+    /// <summary>Wall time spent in serial post-cold rechecks (alone, shared-failure, unstable, snapshot).</summary>
+    public TimeSpan TRecheck
+    {
+        get; private set;
+    }
     public TimeSpan SweepWall
     {
         get; private set;
@@ -453,6 +458,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         ui.WarmPhaseDone();
         var coldOutcome = await coldTask;
         ColdOutcome = coldOutcome;
+        var tColdDone = plan.Time.GetElapsedTime(runBegan);
         foreach (var note in sweep.Reads.Notes())
         {
             ui.Note(note);
@@ -520,6 +526,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             ui.Note(lateFailure);
         }
         SweepEnd = plan.Time.GetElapsedTime(runBegan);
+        TRecheck = SweepEnd.Value - tColdDone;
         await ui.SweepDone();
         SweepWall = SweepEnd.Value - SweepStart;
     }

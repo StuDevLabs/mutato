@@ -8,7 +8,9 @@ using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Records;
 
-internal sealed record PhaseTimes(TimeSpan Build, TimeSpan Coverage, TimeSpan Warm, TimeSpan Total, TimeSpan Audit);
+internal sealed record PhaseTimes(
+    TimeSpan Build, TimeSpan Coverage, TimeSpan Warm, TimeSpan Total, TimeSpan Audit,
+    TimeSpan Recheck = default);
 
 /// <summary>The presentation-time extras the report tail needs BESIDES the outcome — plan
 /// flags, phase timings, sweep mechanics, trust findings. The verdicts themselves are only

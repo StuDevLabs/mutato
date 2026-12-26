@@ -46,7 +46,9 @@ internal sealed record RunSummary(
     // How many of those only a test that also fails with no mutant active made.
     int UnconfirmedByUnstable = 0,
     // What a --since run was compared with: its score covers only the changed lines. Null for any other run.
-    DiffScope? Diff = null)
+    DiffScope? Diff = null,
+    // Wall seconds spent in serial post-cold rechecks (alone, shared-failure, unstable, snapshot).
+    double RecheckS = 0)
 {
     /// <summary>The covered mutants the score leaves out.</summary>
     public int LeftOut => Unverified + Unconfirmed;
@@ -121,7 +123,9 @@ internal static class SummaryRenderer
         }
         yield return $"            {C(color, Grey, "○ no-cover")}  {s.NoCoverage,5}  {Scaled(color, Grey, s.NoCoverage, omax, 24)}";
         yield return "";
-        double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
+        double pmax = Math.Max(
+            Math.Max(s.BuildS, s.CoverageS),
+            Math.Max(Math.Max(s.WarmS, s.AuditS), Math.Max(s.ColdS, s.RecheckS)));
         yield return $"  {Label(color, "phases")}    {C(color, "dim", "build")}     {s.BuildS,6:F1}s  {Scaled(color, Blue, s.BuildS, pmax, 24, pad: true)} {Share(s.BuildS, s.TotalS, color)}";
         yield return $"            {C(color, "dim", "coverage")}  {s.CoverageS,6:F1}s  {Scaled(color, Teal, s.CoverageS, pmax, 24, pad: true)} {Share(s.CoverageS, s.TotalS, color)}";
         yield return $"            {C(color, "dim", "warm")}      {s.WarmS,6:F1}s  {Scaled(color, Violet, s.WarmS, pmax, 24, pad: true)} {Share(s.WarmS, s.TotalS, color)}";
@@ -132,6 +136,10 @@ internal static class SummaryRenderer
         if (s.AuditSampled > 0)
         {
             yield return $"            {C(color, "dim", "audit")}     {s.AuditS,6:F1}s  {Scaled(color, Grey, s.AuditS, pmax, 24, pad: true)} {Share(s.AuditS, s.TotalS, color)}";
+        }
+        if (s.RecheckS >= 0.05)
+        {
+            yield return $"            {C(color, "dim", "rechecks")}  {s.RecheckS,6:F1}s  {Scaled(color, Grey, s.RecheckS, pmax, 24, pad: true)} {Share(s.RecheckS, s.TotalS, color)}";
         }
         yield return $"            {C(color, "dim", "wall")}      {C(color, "bold", $"{s.TotalS,6:F1}s")}";
         yield return "";
