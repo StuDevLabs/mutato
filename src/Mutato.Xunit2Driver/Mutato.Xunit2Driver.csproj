@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>false</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Mutato.HostContract\Mutato.HostContract.csproj" />
+  </ItemGroup>
+
+  <!-- The frozen xUnit v2 abstractions ABI (2.0.3). The agent loads this driver into
+       SuiteBoundLoadContext where xunit.abstractions binds the suite's own copy, and the driver
+       binds Xunit.Sdk.XunitTestFramework from the suite's deployed xunit.execution.dotnet.dll. -->
+  <ItemGroup>
+    <PackageReference Include="xunit.abstractions" Version="2.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>

@@ -180,9 +180,10 @@ automatically picks the cheapest host that can run your suite:
 | TUnit | in-process TUnit engine | Auto-selected; skips the MTP pipeline (~85 ms/run saved) while keeping TUnit's hooks, injection, and skips. |
 | xUnit v3 on `xunit.v3.core.mtp-v2` (another major, or `--host mtp`) | Microsoft Testing Platform | Framework-agnostic. |
 | NUnit 3.14 and later | in-process NUnit framework | Auto-selected; the suite's own NUnit without the VSTest adapter (~50 ms/run saved), so the adapter is optional. A suite that also deploys another framework's VSTest adapter falls back to the VSTest host when no higher-priority host applies. |
+| xUnit v2 | in-process xUnit v2 runner | Auto-selected (`host: xunit2`); binds the suite's own `xunit.execution.dotnet.dll` directly with priority-ordered staging and `xunit.runner.json` support, so `xunit.runner.visualstudio` is optional. Suites with a custom `[assembly: Xunit.TestFramework]` or another framework's VSTest adapter fall back to `vstest`. |
 | MSTest executable on MTP 2.3.1–2.x | native MSTest on Microsoft.Testing.Platform | Auto-selected (`host: mstest`). Uses MSTest's native runner settings in coverage, warm reruns and cold one-shots. |
 | Classic MSTest, or MSTest on another MTP version | in-process VSTest adapter | Compatibility path (`host: vstest`); does not use native MTP runner settings. |
-| xUnit v2, older NUnit | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
+| Older NUnit, custom xUnit v2 frameworks | in-process VSTest adapter | Fallback; no `vstest.console` or `testhost`. |
 
 ### Troubleshooting test discovery
 
@@ -286,7 +287,7 @@ See the full mapping table at
 | `--filter <selectors>` / `--files <glob>` | Scope by namespace, type or member (`--filter "MyLib.Parser.Parse(string)"`), or by source file, optionally to a line range (`--files "src/Parser.cs:120-180"`). An entry that names nothing stops the run with the nearest names. |
 | `--exclude-files <glob>` | Never mutate matching source files (checked-in generator output); not a scope, so it applies under any `--files`. |
 | `--since <git-ref>` | Mutate only code changed since a git ref (merge-base semantics, uncommitted edits included) — ideal for PR gates. `--since auto` picks the base itself: the pull request's in GitHub Actions, the default branch on your machine. The score is the changed lines', and every report says so. See [`docs/SINCE-SCOPE.md`](docs/SINCE-SCOPE.md). |
-| `--host <xunit\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |
+| `--host <xunit\|xunit2\|mtp\|tunit\|nunit\|mstest\|vstest>` | Override auto-detected test host (see note below). |
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Control report outputs. |
@@ -298,6 +299,9 @@ See the full mapping table at
 > NUnit 3.14+ suites default to `nunit` (the framework driven in-process) unless another
 > framework's VSTest adapter is beside the tests; when NUnit3TestAdapter is deployed, `--host vstest`
 > runs them through it instead.
+> xUnit v2 suites default to `xunit2` (the suite's own `xunit.execution.dotnet.dll` driven in-process)
+> unless a custom `[assembly: Xunit.TestFramework]` or another framework's VSTest adapter is present;
+> `--host vstest` runs them through `xunit.runner.visualstudio` instead.
 > A native MSTest app on MTP 2.3.1 or later in the 2.x series uses `mstest` with auto selection or `--host mtp`.
 > `--host vstest` explicitly selects the compatibility adapter.
 >

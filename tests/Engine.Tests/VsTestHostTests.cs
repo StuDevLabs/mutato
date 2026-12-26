@@ -30,6 +30,7 @@ public class VsTestHostTests
             ColdTraceEnv(traceFile),
             "--project", Path.Combine(fx, "VsTestOnly", "VsTestOnly.csproj"),
             "--test-project", Path.Combine(fx, "VsTestOnly.Tests", "VsTestOnly.Tests.csproj"),
+            "--host", "vstest",
             flag, value,
             "--json", report,
             "--workers", "2");
@@ -495,28 +496,5 @@ public class VsTestHostTests
         await Assert.That(StatusOf("n - n")).IsEqualTo("Survived"); // warm covered-survivor: pinned only at 0
         await Assert.That(StatusOf("10 - 5")).IsEqualTo("Killed"); // cold .cctor kill — MSTest one-shot
         await ColdKillStopsAtFirstFailure(report, traceFile, r.Merged);
-    }
-
-    [Test, NotInParallel("fixture:VsTestOnly")]
-    public async Task Runnerless_xunit_v2_project_fails_fast_with_a_clear_message()
-    {
-        Harness.CleanFixture("VsTestOnly");
-        var fx = Harness.Fixture("VsTestOnly");
-        var mutate = Harness.Mutate("VsTestOnly",
-            "--project", Path.Combine(fx, "VsTestOnly", "VsTestOnly.csproj"),
-            "--test-project", Path.Combine(fx, "VsTestOnly.NoRunner.Tests", "VsTestOnly.NoRunner.Tests.csproj"));
-
-        await Assert.That(mutate.TimedOut).IsFalse().Because("mutato timed out:\n" + mutate.Merged);
-        // Precondition failure, not a crash and not a run: exit 1, never 0/2 (clean/survivors).
-        await Assert.That(mutate.ExitCode).IsEqualTo(1);
-        // The diagnostic names the framework and every runner mutato can bind…
-        await Assert.That(mutate.StdErr).Contains("xUnit v2");
-        await Assert.That(mutate.StdErr).Contains("no test runner");
-        await Assert.That(mutate.StdErr).Contains("VSTest adapter");
-        // …followed by an actionable fix (the VSTest adapter package is the cheapest way in).
-        await Assert.That(mutate.StdErr).Contains("Fix:");
-        await Assert.That(mutate.StdErr).Contains("xunit.runner.visualstudio");
-        // The gate fires before any suite run — no baseline was attempted.
-        await Assert.That(mutate.StdOut).DoesNotContain("baseline green");
     }
 }

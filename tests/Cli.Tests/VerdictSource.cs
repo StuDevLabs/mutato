@@ -39,6 +39,7 @@ internal static partial class VerdictSource
         "src/Mutato.HostContract/",
         "src/Mutato.XunitDriver/",
         "src/Mutato.Xunit3Driver/",
+        "src/Mutato.Xunit2Driver/",
         "src/Mutato.VsTestDriver/",
         "src/Mutato.MtpDriver/",
         "src/Mutato.Cli/Sweep/WorkerPool.cs",

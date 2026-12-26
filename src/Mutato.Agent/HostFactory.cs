@@ -15,6 +15,19 @@ internal static class HostFactory
         {
             case "xunit":
                 return (await XunitDriverHost.CreateAsync(testDll, selection), hostKind, null);
+            case "xunit2":
+                try
+                {
+                    return (Xunit2Host.Create(testDll, selection), hostKind, null);
+                }
+                catch (Exception e) when ((e is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException
+                        or System.Reflection.TargetInvocationException)
+                    && TestHostRegistry.AdapterFiles(Path.GetDirectoryName(Path.GetFullPath(testDll))!).Length > 0)
+                {
+                    var reason = $"the in-process xUnit v2 driver could not bind this suite ({e.GetType().Name}: {e.Message})";
+                    Console.Error.WriteLine($"[xunit2] {reason} — falling back to the VSTest host for this run.");
+                    return (VsTestHost.Create(testDll, selection), "vstest", reason);
+                }
             case "vstest":
                 return (VsTestHost.Create(testDll, selection), hostKind, null);
             case "nunit":
@@ -60,6 +73,7 @@ internal static class HostFactory
             "vstest" => await VsTestHost.RunCold(testDll, selection, time),
             "nunit" => await NUnitHost.RunCold(testDll, selection, time),
             "xunit" => await XunitDriverHost.RunCold(testDll, selection, time),
+            "xunit2" => await Xunit2Host.RunCold(testDll, selection, time),
             "mstest" => await MtpHost.RunColdMSTest(testDll, mstestArgs, time),
             _ => throw new InvalidOperationException($"no cold runner for host '{hostKind}'"),
         };

@@ -57,7 +57,7 @@ names).
 
 | Flag | Description |
 | --- | --- |
-| `--host <flavour>` | Warm-host flavour: `xunit`, `tunit` (alias `tunit-runner`), `nunit`, `mstest`, `mtp` or `vstest`. Default: auto-detected from the test project. See [Test frameworks](/docs/test-frameworks/). |
+| `--host <flavour>` | Warm-host flavour: `xunit`, `xunit2`, `tunit` (alias `tunit-runner`), `nunit`, `mstest`, `mtp` or `vstest`. Default: auto-detected from the test project. See [Test frameworks](/docs/test-frameworks/). |
 | `--workers <n>`, `-w <n>` | Number of parallel warm workers (also caps cold-run concurrency). Default: physical cores, at most logical CPUs minus one (Windows: logical CPUs minus one). |
 | `--timeout <seconds>` | Per-mutant timeout ceiling in seconds (default: `10`, minimum: `2`). |
 | `--no-await-guard` | Disable Mutato's in-process deadline guard on target task waits (`await`, `.Wait()`, `.Result`, `.GetAwaiter().GetResult()`). |

@@ -168,10 +168,17 @@ internal sealed class BuildProgress : IDisposable
 
         try
         {
-            // Let the library mint the name: on Unix a named pipe is a domain socket at
-            // $TMPDIR/CoreFxPipe_<name> and the whole path is capped (104 chars), which on macOS
-            // leaves ~40 for the name.
-            var pipeName = PipeLoggerServer.CreateUniquePipeName("mutato-");
+            // On Unix, .NET maps a named pipe to a domain socket at $TMPDIR/CoreFxPipe_<name>, capped by
+            // sockaddr_un.sun_path (108 bytes on Linux, 104 on macOS/BSD, including NUL). Because
+            // NamedPipeLoggerServer only binds the socket on its background reader thread, an oversized path fails
+            // silently after Start() returns and leaves MSBuild's client logger waiting on its 60s connect timeout.
+            // Use a short unique name and degrade cleanly before starting the server if $TMPDIR still overflows.
+            var pipeName = ShortPipeName();
+            if (!SocketPathFits(Path.GetTempPath(), pipeName, OperatingSystem.IsWindows(), OperatingSystem.IsLinux()))
+            {
+                Log($"disabled: Unix pipe socket path under '{Path.GetTempPath()}' exceeds OS limit");
+                return null;
+            }
             var spec = PipeLoggerServer.GetLoggerSpecification($"name={pipeName}");
             var server = new NamedPipeLoggerServer(pipeName);
             timeline?.Attach(server);
@@ -184,6 +191,20 @@ internal sealed class BuildProgress : IDisposable
             Log($"disabled: {ex.Message}");
             return null;
         }
+    }
+
+    internal static string ShortPipeName() => $"m-{Guid.NewGuid():N}"[..12];
+
+    internal static bool SocketPathFits(string tempDir, string pipeName, bool isWindows, bool isLinux)
+    {
+        if (isWindows)
+        {
+            return true;
+        }
+
+        var socketPath = Path.Combine(tempDir, $"CoreFxPipe_{pipeName}");
+        var maxBytes = isLinux ? 107 : 103;
+        return System.Text.Encoding.UTF8.GetByteCount(socketPath) <= maxBytes;
     }
 
     /// <summary>

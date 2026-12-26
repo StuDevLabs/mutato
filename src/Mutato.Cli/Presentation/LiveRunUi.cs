@@ -770,7 +770,9 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         var stacked = width - 4 - scoreWidth - 3 - 36 < 8;
         int barWidth = stacked ? Math.Clamp(width - 4 - 36, 6, 30) : Math.Clamp(width - 4 - scoreWidth - 3 - 36, 8, 30);
         double omax = SummaryRenderer.OutcomeMax(s);
-        double pmax = Math.Max(Math.Max(s.BuildS, s.CoverageS), Math.Max(Math.Max(s.WarmS, s.AuditS), s.ColdS));
+        double pmax = Math.Max(
+            Math.Max(s.BuildS, s.CoverageS),
+            Math.Max(Math.Max(s.WarmS, s.AuditS), Math.Max(s.ColdS, s.RecheckS)));
 
         // A name past 9 columns takes them from the count's, so the bars still line up.
         string Outcome(string name, string c, int n, string note) =>
@@ -808,6 +810,11 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         if (s.AuditSampled > 0)
         {
             charts.Children.Add(Mk(Phase("audit", Cold, s.AuditS, Share(s.AuditS))));
+        }
+
+        if (s.RecheckS >= 0.05)
+        {
+            charts.Children.Add(Mk(Phase("rechecks", Cold, s.RecheckS, Share(s.RecheckS))));
         }
 
         var body = stacked

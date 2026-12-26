@@ -36,6 +36,7 @@ public class SuiteSideReferencesTests
             ["xunit.v3.extensibility.core"] = "3.0.0",
             ["xunit.v3.runner.common"] = "3.0.0",
         },
+        ["Mutato.Xunit2Driver"] = new() { ["xunit.abstractions"] = "2.0.3" },
         ["Mutato.VsTestDriver"] = new() { ["Microsoft.TestPlatform.ObjectModel"] = "17.0.0" },
     };
 

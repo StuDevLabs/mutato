@@ -198,6 +198,19 @@ public class HostGateTests : IDisposable
     }
 
     [Test]
+    public async Task Explicit_xunit2_requires_xunit_execution_and_vstest_remains_selectable()
+    {
+        var missing = TempDirWith("xunit.runner.visualstudio.testadapter.dll", "xunit.core.dll");
+        await Assert.That(HostGate.Evaluate(missing, "xunit2")).IsNull();
+        await Assert.That(HostGate.Evaluate(missing, null)).IsEqualTo("vstest");
+
+        var present = TempDirWith("xunit.runner.visualstudio.testadapter.dll", "xunit.abstractions.dll");
+        WriteAssembly(present, "xunit.execution.dotnet", new Version(2, 9, 3, 0));
+        await Assert.That(HostGate.Evaluate(present, null)).IsEqualTo("xunit2");
+        await Assert.That(HostGate.Evaluate(present, "vstest")).IsEqualTo("vstest");
+    }
+
+    [Test]
     [Arguments("nunit.framework.dll", "NUnit")]
     [Arguments("xunit.core.dll", "xUnit v2")]
     [Arguments("Microsoft.VisualStudio.TestPlatform.TestFramework.dll", "MSTest")]

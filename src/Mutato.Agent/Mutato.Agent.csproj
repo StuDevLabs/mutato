@@ -27,6 +27,8 @@
                       OutputItemType="AgentDriverOutput" />
     <ProjectReference Include="..\Mutato.Xunit3Driver\Mutato.Xunit3Driver.csproj" ReferenceOutputAssembly="false"
                       OutputItemType="AgentDriverOutput" />
+    <ProjectReference Include="..\Mutato.Xunit2Driver\Mutato.Xunit2Driver.csproj" ReferenceOutputAssembly="false"
+                      OutputItemType="AgentDriverOutput" />
     <ProjectReference Include="..\Mutato.VsTestDriver\Mutato.VsTestDriver.csproj" ReferenceOutputAssembly="false"
                       OutputItemType="AgentDriverOutput" />
   </ItemGroup>

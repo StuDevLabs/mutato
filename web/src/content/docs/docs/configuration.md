@@ -194,5 +194,5 @@ Detailed guides for the larger configuration subsystems live on their own pages:
 - **Exclusions & disable comments** (`exclude-files`, `ignore-methods`, `exclude-operators`, `// mutation disable`): [Excluding and disabling mutants](/docs/excluding-code/)
 - **Stryker.NET import & comment mapping**: [Migrating from Stryker.NET](/docs/migrating-from-stryker/)
 - **Run history, `--reuse`, precompilation, `/optimize+`, and workers**: [Performance and run history](/docs/performance-and-history/)
-- **Test hosts (`xunit`, `tunit`, `nunit`, `mstest`, `mtp`, `vstest`)**: [Test frameworks and hosts](/docs/test-frameworks/)
+- **Test hosts (`xunit`, `xunit2`, `tunit`, `nunit`, `mstest`, `mtp`, `vstest`)**: [Test frameworks and hosts](/docs/test-frameworks/)
 - **CLI flags, exit codes, and environment variables**: [CLI reference](/docs/cli-reference/)

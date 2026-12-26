@@ -71,7 +71,8 @@ internal static class HostGate
         var hasMtp = File.Exists(Path.Combine(testDir, "Microsoft.Testing.Platform.dll"));
         var hasVsTestAdapter = TestHostRegistry.AdapterFiles(testDir).Length > 0;
         var nunitServes = TestHostRegistry.NUnitCanServe(testDir);
-        if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter && !nunitServes)
+        var xunit2Serves = TestHostRegistry.Xunit2CanServe(testDir, tests);
+        if (!hasXunitV3 && !hasMtp && !hasVsTestAdapter && !nunitServes && !xunit2Serves)
         {
             var (fw, fix) = DescribeRunnerless(testDir);
             err.WriteLine(
@@ -196,6 +197,26 @@ internal static class HostGate
                 return default;
             }
             ReportHost($"in-process NUnit {nunit!.ToString(3)}, the suite's own runner without the VSTest adapter, serial execution"
+                + (host is null && hasVsTestAdapter ? " (--host vstest runs it through the adapter instead)" : ""));
+        }
+        if (effHost == "xunit2")
+        {
+            var xunit2 = TestHostRegistry.DeployedXunitV2(testDir);
+            if (!xunit2Serves)
+            {
+                err.WriteLine(!File.Exists(Path.Combine(testDir, "xunit.execution.dotnet.dll"))
+                    || !File.Exists(Path.Combine(testDir, "xunit.abstractions.dll"))
+                    ? "--host xunit2: no xunit.execution.dotnet.dll / xunit.abstractions.dll found beside the tests"
+                    : tests is not null && AssemblyAttributes.HasXunitV2CustomFramework(tests)
+                        ? "--host xunit2: this suite declares a custom [assembly: Xunit.TestFramework], which requires --host vstest"
+                        : "--host xunit2: a VSTest adapter for another framework is beside the tests, and the xUnit v2 host runs only xUnit v2 tests");
+                err.WriteLine(hasVsTestAdapter
+                    ? "  Fix: drop --host to let auto-selection pick the host that runs this suite, or --host vstest for the VSTest adapter."
+                    : "  Fix: drop --host to let auto-selection pick the host that runs this suite.");
+                return default;
+            }
+            var ver = xunit2 is not null ? $" {xunit2.ToString(3)}" : "";
+            ReportHost($"in-process xUnit v2{ver}, the suite's own runner without the VSTest adapter, serial execution"
                 + (host is null && hasVsTestAdapter ? " (--host vstest runs it through the adapter instead)" : ""));
         }
         if (info.RequiresVsTestAdapters)

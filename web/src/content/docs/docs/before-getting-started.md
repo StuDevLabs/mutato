@@ -108,7 +108,7 @@ version:
 | **NUnit** 3.14 or later (4.x preferred) | Recommended | In process, without the VSTest adapter. A few ms per run. |
 | **MSTest** 3.x or 4.x | Good | Native MSTest on MTP 2.3.1 or later in the 2.x series, with `testconfig.json` or the project's `RunSettingsFilePath`. Classic suites and unsupported MTP versions use the in-process VSTest adapter when deployed. |
 | NUnit before 3.14 | Upgrade | The VSTest adapter in process: about 50–70 ms more per run. |
-| xUnit v2 | Migrate to xUnit v3 | The VSTest adapter in process, one test at a time. xUnit v2 gives tests no cancellation token. |
+| **xUnit v2** | Good (v3 preferred) | In process, on the suite's own `xunit.execution.dotnet.dll` without the VSTest adapter. Sub-millisecond rerun overhead, though xUnit v2 gives tests no cancellation token. |
 | MSTest 2.x | Upgrade | Runs, but Mutato's MSTest support is measured on 3.x and 4.x. |
 
 **Do I need to move to Microsoft.Testing.Platform (MTP)?** Not for Mutato.

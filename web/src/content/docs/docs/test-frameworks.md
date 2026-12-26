@@ -40,16 +40,17 @@ priority order:
 | 3 | `xunit` | xUnit v3 3.x and 4.x (`xunit.v3.core.dll` + `xunit.v3.runner.common.dll`) | `TestContext.Current.CancellationToken` | Discovered once per worker; under 1 ms per rerun. |
 | 4 | `mtp` | xUnit v3 on `xunit.v3.core.mtp-v2` (other majors or `--host mtp`), or bare MTP 2.x | Framework's MTP token | Isolated load context binds the suite's own MTP 2.x. |
 | 5 | `nunit` | NUnit 3.14+ (`nunit.framework.dll`) with no other framework's VSTest adapter | `MutationTesting.CancellationToken` (for running tests) | Drives NUnit directly without `NUnit3TestAdapter` (~50–70 ms/run saved). |
-| 6 | `vstest` | xUnit v2, NUnit < 3.14, classic MSTest, or multi-adapter projects (`*TestAdapter.dll`) | Limited (xUnit v2 has none) | In-process VSTest adapter; no `vstest.console` or `testhost`. |
+| 6 | `xunit2` | xUnit v2 (`xunit.execution.dotnet.dll` + `xunit.abstractions.dll`) with no other framework's VSTest adapter or custom `[TestFramework]` | `MutationTesting.CancellationToken` (for running tests) | Drives `xunit.execution.dotnet.dll` directly with priority-ordered staging and `xunit.runner.json` support; `xunit.runner.visualstudio` is optional. |
+| 7 | `vstest` | Custom xUnit v2 frameworks, NUnit < 3.14, classic MSTest, or multi-adapter projects (`*TestAdapter.dll`) | Limited (xUnit v2 has none) | In-process VSTest adapter; no `vstest.console` or `testhost`. |
 
-Pass `--host <xunit|mtp|tunit|nunit|mstest|vstest>` (or `"host"` in
+Pass `--host <xunit|xunit2|mtp|tunit|nunit|mstest|vstest>` (or `"host"` in
 `.mutato/config.json`) to override auto-selection. Removed older spellings
 (`tunit-direct`, `mtp-inproc`) fail fast with their replacements (`tunit`,
 `mtp`).
 
 ## Per-host details
 
-### xUnit v3 (`--host xunit`) and xUnit v2 (`--host vstest`)
+### xUnit v3 (`--host xunit`) and xUnit v2 (`--host xunit2`)
 
 - **xUnit v3 (3.x and 4.x):** Auto-selected on `--host xunit` whenever
   `xunit.v3.core.dll` and `xunit.v3.runner.common.dll` are beside the tests.
@@ -62,10 +63,19 @@ Pass `--host <xunit|mtp|tunit|nunit|mstest|vstest>` (or `"host"` in
   without `xunit.v3.runner.common.dll`) to `--host mtp` if
   `xunit.v3.core.mtp-v2` is deployed. An explicit `--host xunit` across a major
   mismatch is refused up front.
-- **xUnit v2:** Runs through `xunit.runner.visualstudio` on `--host vstest`, one
-  test at a time. Because xUnit v2 has no built-in test cancellation token,
-  migrating to xUnit v3 is recommended (or linking
-  `MutationTesting.CancellationToken` from `Mutato.Testing` — see
+- **xUnit v2 (`--host xunit2`):** Auto-selected whenever
+  `xunit.execution.dotnet.dll` and `xunit.abstractions.dll` are beside the
+  tests, driving xUnit v2 directly in-process without instantiating
+  `xunit.runner.visualstudio` per run. Discovers once per worker, executes
+  filtered fail-fast runs in priority-ordered stages, and honours
+  `xunit.runner.json` (`preEnumerateTheories`, `methodDisplay`,
+  `methodDisplayOptions`, `failSkips`, `culture`). `xunit.runner.visualstudio`
+  is optional. Suites that declare a custom
+  `[assembly: Xunit.TestFramework(...)]` or also deploy another framework's
+  VSTest adapter fall back to `--host vstest` (which also remains selectable
+  explicitly). Because xUnit v2 has no built-in test cancellation token,
+  migrating to xUnit v3 is still recommended for cooperative cancellation (or
+  linking `MutationTesting.CancellationToken` from `Mutato.Testing` — see
   [Cooperative hooks](/docs/hooks/)).
 
 ### TUnit (`--host tunit`)

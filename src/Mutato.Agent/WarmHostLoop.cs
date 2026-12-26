@@ -98,6 +98,11 @@ internal static class WarmHostLoop
     /// paused until the next start arms what is left.</summary>
     private const int PausedMs = int.MaxValue;
 
+    /// <summary>Grace after <c>Poison()</c> on an overstaying test for a cooperative cancel or woven checkpoint
+    /// to unwind before the worker exits with <see cref="WorkerExit.Overstay"/>. Verdict-neutral: both cooperative
+    /// unwind and overstay exit score Killed.</summary>
+    internal const int OverstayGraceMs = 150;
+
     /// <summary>Grace after a clean first-failure bail for in-flight sibling tests to unwind after
     /// <c>Poison()</c>. Past this, an uncancellable sibling is stuck and the worker emits the observed clean kill
     /// before exiting rather than stalling until an outer silence hard kill.</summary>
@@ -775,7 +780,10 @@ internal static class WarmHostLoop
                                 }
                             }
                             Poison();
-                            await Task.Delay(TimeSpan.FromMilliseconds(500), time, wdStop.Token).ConfigureAwait(false);
+                            await Task.Delay(
+                                TimeSpan.FromMilliseconds(OverstayGraceMs),
+                                time,
+                                wdStop.Token).ConfigureAwait(false);
                             if (!wdStop.IsCancellationRequested)
                             {
                                 lock (gate)

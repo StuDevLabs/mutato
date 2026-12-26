@@ -184,3 +184,28 @@ public interface IMutatoVsTestDriver
     /// <paramref name="quiet"/> drops the adapters' log messages (mutant runs fail tests by design).</summary>
     void Run(IReadOnlyList<string>? uids, IMutatoRunSink sink, bool quiet, CancellationToken ct);
 }
+
+/// <summary>The test-side half of the in-process xUnit v2 host: binds the suite's own
+/// <c>xunit.execution.dotnet.dll</c>, discovers once, and executes filtered runs in priority-ordered stages
+/// (<see cref="TestStagePlanner"/>). Implemented by Mutato.Xunit2Driver.</summary>
+public interface IMutatoXunit2Driver
+{
+    /// <summary>The number of cases <see cref="Discover"/> found.</summary>
+    int TestCount
+    {
+        get;
+    }
+
+    /// <summary>Discover once: the cases whose class (full name) <paramref name="classFilter"/> accepts, or all of
+    /// them when null.</summary>
+    void Discover(Func<string?, bool>? classFilter);
+
+    /// <summary>A discovered case's display name; null for a uid discovery did not see.</summary>
+    string? DisplayName(string uid);
+
+    /// <summary>Run the discovered cases with these uids (uids discovery did not see are skipped), or all of them for
+    /// null. When <paramref name="failFast"/> is true and more than one case is requested, the driver executes cases
+    /// in priority-ordered stages sized with <paramref name="caseBudgets"/>.</summary>
+    void Run(IReadOnlyList<string>? uids, IMutatoRunSink sink, CancellationToken ct,
+        bool failFast = false, IReadOnlyDictionary<string, int>? caseBudgets = null);
+}
