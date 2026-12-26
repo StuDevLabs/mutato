@@ -603,12 +603,16 @@ internal sealed class LiveRunUi(TimeProvider time) : RunUi
         }
     }
 
-    public override void WarmStarted(int lane, Mutant m) => Post(() => SetLane(lane, m));
+    public override void WarmStarted(int lane, Mutant m)
+    {
+        _eta?.WarmStarted(m.Id, lane, Since(_sweepBegan).TotalMilliseconds);
+        Post(() => SetLane(lane, m));
+    }
 
     public override void WarmFinished(int lane, Mutant m, MutantStatus status, bool coopTimeout, bool hardKill,
         bool guardKill)
     {
-        _eta?.WarmFinished(m.Id, lane, Since(_sweepBegan).TotalMilliseconds);
+        _eta?.WarmFinished(m.Id, lane, status == MutantStatus.Survived, Since(_sweepBegan).TotalMilliseconds);
         var (timeout, hard, guard) = Tallied(status, coopTimeout, hardKill, guardKill);
         Post(() =>
         {

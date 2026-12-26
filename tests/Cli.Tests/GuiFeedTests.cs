@@ -457,7 +457,7 @@ public class GuiFeedTests
 
             ui.SweepStarted(2, 0, 0, 15000, eta);
             time.Advance(TimeSpan.FromMilliseconds(SweepEta.MinWarmMs));
-            eta.WarmFinished(1, 1, SweepEta.MinWarmMs);
+            eta.WarmFinished(1, 1, survived: false, SweepEta.MinWarmMs);
             // The estimate is read once a second, and has a reading from the next second on.
             time.Advance(TimeSpan.FromSeconds(1));
             await ui.SweepDone();
