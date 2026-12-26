@@ -132,6 +132,55 @@ public class TestHostRegistryTests
     }
 
     [Test]
+    public async Task Xunit_v2_routes_to_its_in_process_host_unless_mixed_or_custom_framework()
+    {
+        var standard = TempDir("xunit.execution.dotnet.dll", "xunit.abstractions.dll",
+            "xunit.runner.visualstudio.testadapter.dll");
+        await Assert.That(TestHostRegistry.Resolve(standard, null)).IsEqualTo("xunit2");
+
+        // Adapterless xUnit v2 runs directly on xunit.execution.dotnet.dll too.
+        var bare = TempDir("xunit.execution.dotnet.dll", "xunit.abstractions.dll");
+        await Assert.That(TestHostRegistry.Resolve(bare, null)).IsEqualTo("xunit2");
+
+        // Another framework's adapter beside it: the VSTest host runs both.
+        var mixed = TempDir("xunit.execution.dotnet.dll", "xunit.abstractions.dll",
+            "xunit.runner.visualstudio.testadapter.dll", "NUnit3.TestAdapter.dll");
+        await Assert.That(TestHostRegistry.Resolve(mixed, null)).IsEqualTo("vstest");
+
+        // Custom [assembly: Xunit.TestFramework(...)] falls back to the VSTest adapter.
+        var customDir = TempDir("xunit.execution.dotnet.dll", "xunit.abstractions.dll",
+            "xunit.runner.visualstudio.testadapter.dll");
+        var customDll = Path.Combine(customDir, "Custom.Tests.dll");
+        WriteAssemblyWithCustomXunit2Framework(customDll);
+        await Assert.That(AssemblyAttributes.HasXunitV2CustomFramework(customDll)).IsTrue();
+        await Assert.That(TestHostRegistry.Resolve(customDir, null, customDll)).IsEqualTo("vstest");
+    }
+
+    private static void WriteAssemblyWithCustomXunit2Framework(string path)
+    {
+        var tree = Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText("""
+            [assembly: Xunit.TestFramework("CustomFw", "CustomAsm")]
+            namespace Xunit
+            {
+                [System.AttributeUsage(System.AttributeTargets.Assembly)]
+                public sealed class TestFrameworkAttribute(string typeName, string assemblyName) : System.Attribute;
+            }
+            """);
+        var compilation = Microsoft.CodeAnalysis.CSharp.CSharpCompilation.Create(
+            "Custom.Tests",
+            [tree],
+            [Microsoft.CodeAnalysis.MetadataReference.CreateFromFile(typeof(object).Assembly.Location)],
+            new Microsoft.CodeAnalysis.CSharp.CSharpCompilationOptions(
+                Microsoft.CodeAnalysis.OutputKind.DynamicallyLinkedLibrary));
+        using var fs = File.Create(path);
+        var emit = compilation.Emit(fs);
+        if (!emit.Success)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, emit.Diagnostics));
+        }
+    }
+
+    [Test]
     public async Task A_bare_mtp_deployment_still_routes_to_mtp_so_the_shim_gap_gets_named()
     {
         // No bindable shim, no adapter: mtp anyway, so FrameworkShim.Detect can say what's missing.
@@ -152,6 +201,7 @@ public class TestHostRegistryTests
         foreach (var h in new[]
         {
             "xunit",
+            "xunit2",
             "mtp",
             "tunit",
             "nunit",
@@ -178,6 +228,12 @@ public class TestHostRegistryTests
         var vstest = TestHostRegistry.Info("vstest");
         await Assert.That(vstest.ColdViaWorker).IsTrue();
         await Assert.That(vstest.RequiresVsTestAdapters).IsTrue();
+
+        // xunit2: its own cold worker, no VSTest adapter required.
+        var xunit2 = TestHostRegistry.Info("xunit2");
+        await Assert.That(xunit2.ColdViaWorker).IsTrue();
+        await Assert.That(xunit2.RequiresVsTestAdapters).IsFalse();
+        await Assert.That(xunit2.UsesMtpPlatform).IsFalse();
 
         // nunit: its own cold worker.
         var nunit = TestHostRegistry.Info("nunit");

@@ -78,6 +78,7 @@
       "enum": [
         "auto",
         "xunit",
+        "xunit2",
         "mtp",
         "tunit",
         "nunit",

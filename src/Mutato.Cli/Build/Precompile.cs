@@ -539,6 +539,10 @@ internal static class Precompile
                 yield return "xunit.v3.core";
                 yield return "xunit.v3.runner.common";
                 break;
+            case "xunit2":
+                yield return "xunit.execution.dotnet";
+                yield return "xunit.abstractions";
+                break;
             case "nunit":
                 yield return "nunit.framework";
                 break;

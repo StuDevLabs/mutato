@@ -27,6 +27,7 @@ internal static class TestHostRegistry
     /// <summary>Every value `--host` accepts.</summary>
     public static readonly string[] KnownHosts = {
         "xunit",
+        "xunit2",
         "mtp",
         "tunit",
         "nunit",
@@ -102,6 +103,11 @@ internal static class TestHostRegistry
             return "nunit";
         }
 
+        if (Xunit2CanServe(testDir, testDll))
+        {
+            return "xunit2";
+        }
+
         return AdapterFiles(testDir).Length > 0 ? "vstest" : "mtp";
     }
 
@@ -127,6 +133,18 @@ internal static class TestHostRegistry
 
     /// <summary>The nunit.framework deployed beside the tests, or null (absent, or not a readable assembly).</summary>
     public static Version? DeployedNUnit(string testDir) => ReadVersion(testDir, "nunit.framework");
+
+    /// <summary>Whether the in-process xUnit v2 host can take the suite beside the tests: both
+    /// <c>xunit.execution.dotnet.dll</c> and <c>xunit.abstractions.dll</c> deployed, no VSTest adapter for another
+    /// framework, and no custom <c>[assembly: Xunit.TestFramework(...)]</c> attribute.</summary>
+    public static bool Xunit2CanServe(string testDir, string? testDll = null) =>
+        File.Exists(Path.Combine(testDir, "xunit.execution.dotnet.dll"))
+        && File.Exists(Path.Combine(testDir, "xunit.abstractions.dll"))
+        && AdapterFiles(testDir).All(f => Path.GetFileName(f).StartsWith("xunit.", StringComparison.OrdinalIgnoreCase))
+        && (testDll is null || !AssemblyAttributes.HasXunitV2CustomFramework(testDll));
+
+    /// <summary>The xunit.execution.dotnet deployed beside the tests, or null.</summary>
+    public static Version? DeployedXunitV2(string testDir) => ReadVersion(testDir, "xunit.execution.dotnet");
 
     /// <summary>Whether the isolated MTP host can take an xUnit v3 suite: the MTP 2 adapter (xunit.v3.mtp-v2)
     /// beside the tests, on an MTP at or above the 2.x floor HostGate enforces (an unreadable MTP is not one).
@@ -182,6 +200,11 @@ internal static class TestHostRegistry
     public static TestHostInfo Info(string host) => host switch
     {
         "xunit" => new TestHostInfo(
+            host,
+            ColdViaWorker: true,
+            UsesMtpPlatform: false,
+            RequiresVsTestAdapters: false),
+        "xunit2" => new TestHostInfo(
             host,
             ColdViaWorker: true,
             UsesMtpPlatform: false,

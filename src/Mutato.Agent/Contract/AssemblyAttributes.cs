@@ -87,6 +87,56 @@ internal static class AssemblyAttributes
 
         return values;
     }
+
+    /// <summary>Whether <paramref name="dll"/> carries an assembly-level <c>[assembly: Xunit.TestFramework(...)]</c>
+    /// attribute, read from PE metadata without loading the assembly. Custom xUnit v2 test frameworks fall back to the
+    /// VSTest adapter host rather than binding stock <c>XunitTestFramework</c>.</summary>
+    public static bool HasXunitV2CustomFramework(string dll)
+    {
+        try
+        {
+            using var pe = new PEReader(File.OpenRead(dll));
+            var md = pe.GetMetadataReader();
+            foreach (var handle in md.GetAssemblyDefinition().GetCustomAttributes())
+            {
+                var ca = md.GetCustomAttribute(handle);
+                string? ns = null;
+                string? name = null;
+                if (ca.Constructor.Kind == HandleKind.MemberReference)
+                {
+                    var parent = md.GetMemberReference((MemberReferenceHandle)ca.Constructor).Parent;
+                    if (parent.Kind == HandleKind.TypeReference)
+                    {
+                        var tr = md.GetTypeReference((TypeReferenceHandle)parent);
+                        ns = md.GetString(tr.Namespace);
+                        name = md.GetString(tr.Name);
+                    }
+                    else if (parent.Kind == HandleKind.TypeDefinition)
+                    {
+                        var td = md.GetTypeDefinition((TypeDefinitionHandle)parent);
+                        ns = md.GetString(td.Namespace);
+                        name = md.GetString(td.Name);
+                    }
+                }
+                else if (ca.Constructor.Kind == HandleKind.MethodDefinition)
+                {
+                    var td = md.GetTypeDefinition(md.GetMethodDefinition((MethodDefinitionHandle)ca.Constructor)
+                        .GetDeclaringType());
+                    ns = md.GetString(td.Namespace);
+                    name = md.GetString(td.Name);
+                }
+
+                if (ns == "Xunit" && name == "TestFrameworkAttribute")
+                {
+                    return true;
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
+            or UnauthorizedAccessException) { }
+
+        return false;
+    }
 }
 
 internal enum MSTestRegistration

@@ -29,6 +29,10 @@ internal static class IsolatedMtpHost
     public static IMutatoXunitDriver CreateXunit3Driver(string testDll) =>
         Create<IMutatoXunitDriver>(testDll, "Mutato.Xunit3Driver", "Mutato.XunitDriver.XunitTestDriver");
 
+    /// <summary>The xUnit v2 driver: the suite's own xunit.execution.dotnet.dll wins the bind.</summary>
+    public static IMutatoXunit2Driver CreateXunit2Driver(string testDll) =>
+        Create<IMutatoXunit2Driver>(testDll, "Mutato.Xunit2Driver", "Mutato.Xunit2Driver.Xunit2TestDriver");
+
     /// <summary>The VSTest driver: the suite's own adapters, through the suite's own ObjectModel.</summary>
     public static IMutatoVsTestDriver CreateVsTestDriver(string testDll) =>
         Create<IMutatoVsTestDriver>(testDll, "Mutato.VsTestDriver", "Mutato.VsTestDriver.VsTestDriver");
