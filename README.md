@@ -278,7 +278,7 @@ folder), it offers to import compatible settings:
   skip it.
 
 See the full mapping table at
-[mutato.dev/docs/configuration#coming-from-strykernet](https://mutato.dev/docs/configuration#coming-from-strykernet).
+[mutato.dev/docs/migrating-from-stryker](https://mutato.dev/docs/migrating-from-stryker/).
 
 ### Flags worth knowing
 
@@ -364,7 +364,7 @@ directory and passing `--reuse`. On GitHub Actions:
 Each run saves under a unique key (GitHub caches are immutable) and the next restores the newest.
 Name the project and any matrix value in the key, so jobs don't restore each other's history. We
 suggest a weekly run with `--no-reuse`, which re-runs every mutant. See
-[mutato.dev/docs/configuration#run-history](https://mutato.dev/docs/configuration#run-history).
+[mutato.dev/docs/performance-and-history](https://mutato.dev/docs/performance-and-history/).
 
 ### GitHub Actions job summary
 

@@ -8,9 +8,13 @@ import { docsInSidebarOrder, markdownPath } from '../lib/agent-markdown';
 /** What each sidebar group is for, shown under its heading. Keyed by the group's label; a
  * group without a note (a renamed or new one) still gets its heading and page links. */
 const groupNotes: Record<string, string> = {
-  'Start here': 'What Mutato is, then installing it and getting a first score.',
+  'Start here': 'What Mutato is, preparing a suite, installing, and migrating from Stryker.NET.',
   Guides:
-    'How it works inside, every config key and flag, the optional test-side hooks, and driving it from an agent.',
+    'Day-to-day workflows: scoping runs, excluding code, reports and the live GUI, CI, agents, cooperative hooks, and F#.',
+  'Deep dives':
+    'How the compile-time rewriter works, how Mutato verifies verdict isolation, and how run history and precompilation speed up runs.',
+  Reference:
+    'Lookup tables for C# mutation operators, test frameworks and hosts, .mutato/config.json, CLI commands and flags, and troubleshooting.',
 };
 
 export const GET: APIRoute = async ({ site }) => {
