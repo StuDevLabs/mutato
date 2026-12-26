@@ -99,7 +99,7 @@ public class WarmHostLoopTests
     private sealed class WatchdogClock(bool advanceGrace = false) : FakeTimeProvider
     {
         private static readonly TimeSpan Beat = TimeSpan.FromMilliseconds(100);
-        private static readonly TimeSpan Grace = TimeSpan.FromMilliseconds(500);
+        private static readonly TimeSpan Grace = TimeSpan.FromMilliseconds(WarmHostLoop.OverstayGraceMs);
         private readonly SemaphoreSlim waiting = new(0);
         private TimeSpan nextStep = Beat;
 
