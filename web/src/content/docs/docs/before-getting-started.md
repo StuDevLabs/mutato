@@ -295,7 +295,7 @@ cost over and over. We recommend a lean set of fast tests for mutation testing:
   "exclude-test-classes": ["*EndToEnd*", "MyLib.Tests.Integration.*"]
   ```
 
-  See [Choosing the tests](/docs/configuration/#choosing-the-tests) for the
+  See [Selecting and excluding tests](/docs/scoping/#selecting-and-excluding-tests---test-class----exclude-test-class) for the
   patterns.
 
 Mutato selects tests by **class**, not by trait or category: `[Trait("Category",

@@ -3,9 +3,9 @@ title: Overview
 description: What Mutato is, and why mutation testing beats line coverage for measuring test quality.
 ---
 
-**Mutato** is a mutation-testing engine for .NET. It breeds thousands of tiny,
-deliberate bugs — *mutants* — into your code, reruns your test suite against each
-one, and reports which mutants slipped past unnoticed.
+**Mutato** is a mutation-testing engine for .NET (C# and F#). It breeds
+thousands of tiny, deliberate bugs — *mutants* — into your code, reruns your
+test suite against each one, and reports which mutants slipped past unnoticed.
 
 A mutant that your tests still pass with is a **survivor**: a real gap in your
 suite, hiding behind a green checkmark. Line coverage tells you a line *ran*;
@@ -13,30 +13,53 @@ Mutato tells you whether a test would actually *notice* if that line were wrong.
 
 ## What makes it different
 
-- **Type-aware mutants.** Operators are chosen against Roslyn's semantic model,
-  so every mutant is a compilable, plausible bug — not type-invalid noise.
-- **One compile, not one per mutant.** A transparent `csc` wrapper weaves every
-  mutant into a single instrumented assembly; the active mutant is selected by
-  writing one static field.
-- **Coverage-filtered, warm execution.** A single coverage pass maps tests to
+- **Type-aware, low-noise mutants.** Operators run against Roslyn's semantic
+  model (and FSharp.Compiler.Service for F#), so every mutant is a compilable,
+  plausible bug rather than type-invalid noise. Declarative invariants and
+  diagnostic-only code are carved out automatically.
+- **One compile, not one per mutant.** Transparent compiler wrappers
+  (`csc-mutato` and `fsc-mutato`) weave every mutant into a single instrumented
+  assembly; switching the active mutant is one static field write (~0 µs).
+- **Coverage-filtered, warm execution.** One coverage pass maps tests to
   mutants, then a pool of long-lived in-process hosts reruns only the covering
-  tests — in parallel, with adaptive timeouts and crash respawn.
-- **Actionable reports.** A straight mutation score plus an HTML report that
-  points at every survivor as an exact source diff, via the standard Stryker
-  schema viewer.
+  tests in parallel — with adaptive timeouts, await and loop guards, crash
+  respawn, and cold subprocesses for static-initialiser mutants.
+- **Honest about its own verdicts.** Built-in isolation checks measure whether
+  warm verdicts are genuinely reproducible instead of assuming worker state
+  never leaks, and exclude unverified or unconfirmed verdicts from the score.
+- **Built for PRs, CI, and coding agents.** Diff-scoped runs (`--since auto`),
+  self-contained HTML and Stryker-schema JSON reports, GitHub Actions summaries
+  and PR artifacts, a live desktop GUI (`--gui`), and a built-in MCP server
+  (`mutato mcp`).
 
-Mutato is **MTP-first** and works with **xUnit v3**, **TUnit**, and the
-**Microsoft Testing Platform**.
+Mutato runs **xUnit v3**, **TUnit**, **NUnit** (3.14+), **MSTest** (native MTP
+and classic), **Microsoft.Testing.Platform**, and **xUnit v2** in-process,
+picking the cheapest host for each suite automatically.
 
-## Next steps
+## Where to go next
 
-- [Before getting started](/docs/before-getting-started/) — get your test suite ready, and check it with `mutato doctor`.
-- [Getting started](/docs/getting-started/) — install, point it at your tests, run.
-- [How it works](/docs/how-it-works/) — the compile-time rewrite and warm host pool.
-- [Configuration](/docs/configuration/) — `.mutato/config.json` and CLI flags.
-- [Cooperative hooks](/docs/hooks/) — help Mutato kill time-based mutants faster.
+### Start here
 
-:::note[Prototype]
-Mutato is an active prototype. Interfaces and packaging may still change between
-prereleases.
+- [Before getting started](/docs/before-getting-started/) — prepare your test suite and check it with `mutato doctor`.
+- [Getting started](/docs/getting-started/) — install Mutato, initialise a repo, and get your first score.
+- [Migrating from Stryker.NET](/docs/migrating-from-stryker/) — import `stryker-config.json` and keep `// Stryker disable` comments working.
+
+### Day-to-day guides
+
+- [Scoping runs and selecting tests](/docs/scoping/) — `--filter`, `--files` line ranges, `--since`, multi-project runs, and `--exclude-test-class`.
+- [Excluding and disabling mutants](/docs/excluding-code/) — automatic carve-outs, `exclude-files`, `ignore-methods`, and `// mutation disable` comments.
+- [Reports and live GUI](/docs/reports-and-gui/) — terminal summaries, the interactive HTML report, Stryker JSON, and `mutato --gui`.
+- [Running in CI](/docs/ci/) — GitHub Actions job summaries, PR artifacts, annotations, and score gates.
+- [Agents and background runs](/docs/agents/) — the built-in MCP server and detached CLI workflow.
+- [Cooperative hooks](/docs/hooks/) — turn fake-clock and stalled-wait hangs into fast in-process kills.
+- [F# support](/docs/fsharp/) — `fsc-mutato`, F# operators, and current differences from C#.
+
+### Deep dives & reference
+
+- [How it works](/docs/how-it-works/) · [Trusting the score](/docs/trusting-the-score/) · [Performance and run history](/docs/performance-and-history/)
+- [Mutation operators](/docs/operators/) · [Test frameworks and hosts](/docs/test-frameworks/) · [Configuration](/docs/configuration/) · [CLI reference](/docs/cli-reference/) · [Troubleshooting](/docs/troubleshooting/)
+
+:::note[Preview]
+Mutato 0.9 is a preview. It runs end-to-end on real repositories, but CLI
+flags, config keys, and report formats may still evolve before 1.0.
 :::
