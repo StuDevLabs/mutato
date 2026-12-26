@@ -853,6 +853,19 @@ keeps NUnit-host verdicts apart from VSTest-host ones, so the first run after th
 Older NUnit, and a test project that also carries another framework's VSTest adapter, run on the VSTest host.
 `--host vstest` asks for the adapter on any NUnit suite that deploys `NUnit3TestAdapter`.
 
+## xUnit v2 host
+
+For **xUnit v2**, mutato drives the suite's own `xunit.execution.dotnet.dll` in-process (`--host xunit2`, the
+default). It discovers test cases once per worker and executes filtered fail-fast runs in priority-ordered stages,
+without instantiating `xunit.runner.visualstudio` per run. The suite needs no `xunit.runner.visualstudio` package
+for it, only `xunit.execution.dotnet.dll` and `xunit.abstractions.dll` beside the tests.
+
+It honours `xunit.runner.json` (and `<assembly>.xunit.runner.json`) for `preEnumerateTheories`, `methodDisplay`,
+`methodDisplayOptions`, `failSkips`, and `culture`, running tests serially within each worker for exact coverage
+attribution. Suites that declare a custom `[assembly: Xunit.TestFramework(...)]` or also deploy another
+framework's VSTest adapter fall back to `--host vstest`, which also remains selectable explicitly when
+`xunit.runner.visualstudio` is deployed.
+
 ## MSTest host
 
 MSTest executables on Microsoft.Testing.Platform 2.3.1 or later in the 2.x series default to the

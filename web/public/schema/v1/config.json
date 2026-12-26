@@ -74,7 +74,7 @@
     "host": {
       "type": "string",
       "default": "auto",
-      "description": "Test host runner used by warm workers (default: \"auto\", which auto-detects the test framework). Options: xunit (xUnit v3), mtp (Microsoft.Testing.Platform), tunit (TUnit; tunit-runner is an older spelling of it), nunit (NUnit 3.14 and later, in-process without the VSTest adapter), mstest (an MSTest app on Microsoft.Testing.Platform 2.3.1 or later in 2.x, run natively with its own settings), or vstest (xUnit v2, older NUnit, classic MSTest, or MSTest on another MTP version).",
+      "description": "Test host runner used by warm workers (default: \"auto\", which auto-detects the test framework). Options: xunit (xUnit v3), xunit2 (xUnit v2 in-process without the VSTest adapter), mtp (Microsoft.Testing.Platform), tunit (TUnit; tunit-runner is an older spelling of it), nunit (NUnit 3.14 and later, in-process without the VSTest adapter), mstest (an MSTest app on Microsoft.Testing.Platform 2.3.1 or later in 2.x, run natively with its own settings), or vstest (custom xUnit v2 frameworks, older NUnit, classic MSTest, or MSTest on another MTP version).",
       "enum": [
         "auto",
         "xunit",
