@@ -70,6 +70,8 @@ internal sealed class SweepEta
     internal const double PriorFinishes = 10;
     /// <summary>The predicted time a survivor is taken to have cost exactly, before any has finished.</summary>
     internal const double PriorSurvivorMs = 2_000;
+    /// <summary>The prediction at or under which a mutant costs a run, whatever was predicted.</summary>
+    internal const double LightMs = 1;
     /// <summary>How many times a kill's cost a mutant in flight has taken once it is priced as a survivor.</summary>
     internal const double OutlastsKill = 2;
 
@@ -103,6 +105,9 @@ internal sealed class SweepEta
     private readonly List<(double AtMs, int Lane, double LaneMs, double Weight, bool Survived)> finishes = new();
     private int timed, timedKills;
     private double survivorLaneMs, survivorWeight, killRates;
+    // Survivors predicted at next to nothing, and their lane time: no multiple of their prediction prices them.
+    private int lightSurvivors;
+    private double lightSurvivorMs;
     // Cold runs in flight, by mutant id, and when each started.
     private readonly Dictionary<int, double> coldInFlight = new();
     // The runs in flight when the lanes drained: they started under contention, so they say nothing of the
@@ -147,6 +152,8 @@ internal sealed class SweepEta
         }
     }
 
+    /// <summary>The lane is done with a mutant. One it never started (<see cref="WarmStarted"/>) it skipped, since a cold
+    /// run had claimed it: that leaves the queue but says nothing of what a mutant costs.</summary>
     /// <param name="lane">The lane that ran it.</param>
     /// <param name="survived">Whether its covering tests all passed, so it paid for every one of them.</param>
     /// <param name="nowMs">Time since the sweep started.</param>
@@ -162,6 +169,17 @@ internal sealed class SweepEta
 
             // Reports arrive from several lanes; keep the record in time order for the window's binary search.
             var at = finishes.Count > 0 ? Math.Max(nowMs, finishes[^1].AtMs) : nowMs;
+            var ran = laneMutant.Remove(lane, out var on) && on.Id == id;
+            if (!ran)
+            {
+                if (laneLastMs.ContainsKey(lane))
+                {
+                    laneLastMs[lane] = at;
+                }
+
+                return;
+            }
+
             var laneMs = double.NaN;
             if (laneLastMs.TryGetValue(lane, out var last))
             {
@@ -171,6 +189,11 @@ internal sealed class SweepEta
                 {
                     survivorLaneMs += laneMs;
                     survivorWeight += weight;
+                    if (weight <= LightMs)
+                    {
+                        lightSurvivors++;
+                        lightSurvivorMs += laneMs;
+                    }
                 }
                 else
                 {
@@ -180,7 +203,6 @@ internal sealed class SweepEta
             }
 
             laneLastMs[lane] = at;
-            laneMutant.Remove(lane);
             finishes.Add((at, lane, laneMs, weight, survived));
         }
     }
@@ -383,10 +405,20 @@ internal sealed class SweepEta
         var survivorRate = survivorWeight + prior > 0 ? (survivorLaneMs + prior) / (survivorWeight + prior) : 0;
         var survival = (recentSurvivors + PriorSurvival * PriorFinishes) / (finishes.Count - from + PriorFinishes);
 
+        var lightRunMs = lightSurvivors > 0 ? lightSurvivorMs / lightSurvivors : 0;
+
         double Priced(double weight)
         {
             var kill = killRate * KillWidth(weight);
-            return survival * Math.Max(survivorRate * weight, kill) + (1 - survival) * kill;
+            var survivor = Math.Max(survivorRate * weight, kill);
+            if (weight <= LightMs)
+            {
+                survivor = Math.Max(survivor, lightRunMs);
+                // It costs about a run either way, so with no kill timed yet the survivors price both.
+                kill = timedKills > 0 ? kill : lightRunMs;
+            }
+
+            return survival * survivor + (1 - survival) * kill;
         }
 
         var left = queue.Values.Sum(Priced);
@@ -407,7 +439,7 @@ internal sealed class SweepEta
     }
 
     /// <summary>What a kill's cost goes by. A mutant predicted at next to nothing still costs a run.</summary>
-    private static double KillWidth(double weight) => Math.Cbrt(Math.Max(1, weight));
+    private static double KillWidth(double weight) => Math.Cbrt(Math.Max(LightMs, weight));
 
     private int FirstAtOrAfter(double ms)
     {
