@@ -1,17 +1,23 @@
 name: scripts-tests
 
 # The Python unit tests beside the measurement scripts (scripts/<tool>/test_*.py: corpus-ab's
-# analyser and batch driver, the real-world Stryker comparison). They answer in seconds and
+# analyser and batch driver, the real-world Stryker comparison, the engine-tests workflow's own scripts). They answer in seconds and
 # need nothing but Python, so they run on their own instead of inside engine-tests.
 on:
   push:
     branches: [main]
     paths:
       - 'scripts/**/*.py'
+      - 'scripts/ci/**'
+      - 'tests/Engine.Tests/*.cs'
+      - '.github/workflows/engine-tests.yml'
       - '.github/workflows/scripts-tests.yml'
   pull_request:
     paths:
       - 'scripts/**/*.py'
+      - 'scripts/ci/**'
+      - 'tests/Engine.Tests/*.cs'
+      - '.github/workflows/engine-tests.yml'
       - '.github/workflows/scripts-tests.yml'
   workflow_dispatch:
 
