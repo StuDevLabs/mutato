@@ -399,9 +399,44 @@ public class UnstableTestTests
             worker 3: no mutant → Calls_service failed
             worker 4: Next → Calls_service passed, Uses_the_type passed
             worker 5, started with One: One → Uses_the_type failed
-            worker 6, started with Guard: Guard → Calls_service failed
-            worker 7: no mutant → Calls_service failed
+            worker 6: no mutant → Uses_the_type passed
+            worker 7, started with Guard: Guard → Calls_service failed
+            worker 8: no mutant → Calls_service failed
             One: killed by Uses_the_type (fresh worker, re-decided without a test that also fails with no mutant active)
+            Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task Nor_does_it_kill_a_type_initializers_mutant()
+    {
+        var s = new SweepScenario();
+        var one = s.Mutant("One");
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        one.TypeInitFirst = true;
+        s.Test("Calls_service", ms: 1).Covers(one, guard, next)
+            .Fails(when: run => run.Is(one) && run.Attempt <= 2, "service unavailable")
+            .Fails(when: run => run.Is(guard), "service unavailable")
+            .Fails(when: run => run.Unmutated && run.Attempt is not (1 or 4), "service unavailable");
+        s.Test("Needs_service", ms: 2).Covers(next).Fails(when: run => !run.After("Calls_service"));
+
+        await s.ReadsToTheEnd("""
+            worker 1: One → Calls_service failed
+            worker 1: no mutant → Calls_service passed
+            worker 1: Guard → Calls_service failed
+            worker 1: no mutant → Calls_service failed
+            worker 2: Guard → Calls_service failed
+            worker 2: no mutant → Calls_service failed
+            worker 3: no mutant → Calls_service passed
+            worker 3: no mutant → Calls_service failed
+            worker 4: Next → Calls_service passed, Needs_service passed
+            worker 5, started with One: One → Needs_service failed
+            worker 6: no mutant → Needs_service failed
+            worker 7, started with Guard: Guard → Calls_service failed
+            worker 8: no mutant → Calls_service failed
+            One: killed by Calls_service (warm lane), unconfirmed
             Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
             Next: survived (warm lane)
             """);

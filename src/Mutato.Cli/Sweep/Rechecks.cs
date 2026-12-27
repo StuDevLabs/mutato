@@ -371,27 +371,6 @@ internal static class Rechecks
                     sweep.Doubts.CollisionKills[id] = kill;
                 }
                 sweep.TakeTimeouts(recheck);
-
-                // One of a file's tests can need what the ones left out set up, and fail without them whatever the
-                // mutant does. Such a kill counts only if the same tests pass with no mutant active.
-                var fileKills = warm
-                    .Where(m => sweep.Doubts.FileReads.ContainsKey(m.Id) && !Doubtful(others[m.Id])
-                        && others.StatusOf(m.Id) is MutantStatus.Killed or MutantStatus.Timeout)
-                    .ToList();
-                var clean = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
-                await InFreshWorkersAsync(fileKills.DistinctBy(TestList).ToList(), async m =>
-                {
-                    if (await RunAsync(0, rest.Map[m.Id], SweepTags.UnstableTestControl) is { Failed: 0 })
-                    {
-                        clean.TryAdd(TestList(m), 0);
-                    }
-                });
-                foreach (var m in fileKills.Where(m => !clean.ContainsKey(TestList(m))))
-                {
-                    others.Record(m.Id, MutantStatus.Pending);
-                }
-
-                string TestList(Mutant m) => string.Join('\n', rest.Map[m.Id]);
             }
 
             await InFreshWorkersAsync(cold, async pair =>
@@ -402,6 +381,29 @@ internal static class Rechecks
                         killedBy: r.KilledBy, reason: VerdictReason.Warm(VerdictReason.WithoutUnstableTest, r, 0));
                 }
             });
+
+            // A test can need what the ones left out set up, and fail without them whatever the mutant does. A kill by
+            // tests that may not cover the mutant counts only if the same ones pass with no mutant active.
+            var kills = warm.Where(m => sweep.Doubts.FileReads.ContainsKey(m.Id)).Select(
+                    m => (Mutant: m, Tests: rest.Map[m.Id]))
+                .Concat(cold)
+                .Where(k => others.StatusOf(k.Mutant.Id) is MutantStatus.Killed or MutantStatus.Timeout
+                    && !Doubtful(others[k.Mutant.Id]))
+                .Select(k => (k.Mutant, k.Tests, List: string.Join('\n', k.Tests)))
+                .ToList();
+            var clean = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+            await InFreshWorkersAsync(kills.DistinctBy(k => k.List).ToList(), async k =>
+            {
+                if (await RunAsync(0, k.Tests, SweepTags.UnstableTestControl) is { Failed: 0 })
+                {
+                    clean.TryAdd(k.List, 0);
+                }
+            });
+            foreach (var k in kills.Where(k => !clean.ContainsKey(k.List)))
+            {
+                others.Record(k.Mutant.Id, MutantStatus.Pending);
+            }
+
             return others;
         }
 
