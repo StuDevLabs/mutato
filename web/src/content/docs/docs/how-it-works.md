@@ -66,7 +66,7 @@ Each worker is your test project's own app (`dotnet exec tests.dll`), started on
 
 - **Cold one-shot subprocesses** run static-constructor and first-touch mutants in a fresh process with `MUTANT_ACTIVE_ID` seeded before any target type initialises.
 - **Adaptive budgets** size each mutant's time limit from its covering tests' measured baseline durations (capped by `--timeout`), rather than waiting for a fixed worst-case ceiling on fast tests.
-- **Crash respawn and alone re-score** automatically replace any worker that crashes or overstays its budget, and re-run timeout kills alone after the sweep to distinguish real hangs from machine contention.
+- **Crash respawn and alone re-score** automatically replace any worker that crashes or overstays its budget, re-run a mutant whose worker died before any of its tests started, and re-run timeout kills alone after the sweep to distinguish real hangs from machine contention.
 
 For ReadyToRun precompilation, run history, and incremental verdict reuse, see [Performance and history](/docs/performance-and-history/).
 

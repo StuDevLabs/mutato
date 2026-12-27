@@ -65,6 +65,13 @@ internal sealed record ReadingPath(SweepKind Kind)
         get; init;
     }
 
+    /// <summary>The worker it was to be read in ended before any of its tests started, and it was read in a fresh
+    /// one.</summary>
+    public bool AfterWorkerDied
+    {
+        get; init;
+    }
+
     /// <summary>A kill the history saw last run by the same test, so it was read once.</summary>
     public bool TrustedKill
     {
@@ -140,6 +147,8 @@ internal sealed record ReadingPath(SweepKind Kind)
                     SweepKind.SnapshotRecheck => "warm lane, re-decided alone after failing on a snapshot file",
                     SweepKind.AloneRescore =>
                         "warm lane, re-scored alone after a timeout kill beside other lanes or before any test started",
+                    _ when AfterWorkerDied =>
+                        "fresh worker, read again after its worker died before any of its tests ran",
                     _ => "warm lane",
                 },
             },
