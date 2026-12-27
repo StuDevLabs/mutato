@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Mutato.Cli.Coverage;
 using Mutato.Cli.Model;
 
 namespace Mutato.Cli.Sweep;
@@ -27,11 +28,34 @@ internal sealed class SweepDoubts
     /// so a later run reads them rather than reusing a verdict that tested nothing.</summary>
     public readonly ConcurrentDictionary<int, byte> Unread = new();
 
+    /// <summary>The tests, in order, of each mutant whose last reading ran its file's tests rather than its own: the
+    /// test that failed may not cover it, and may need what an earlier one left behind.</summary>
+    public readonly ConcurrentDictionary<int, string[]> FileReads = new();
+
+    /// <summary><paramref name="coverage"/> with each of <see cref="FileReads"/> covered by the tests it was read with,
+    /// for a pass that decides it again.</summary>
+    public CoverageData AsRead(CoverageData coverage)
+    {
+        if (FileReads.IsEmpty)
+        {
+            return coverage;
+        }
+
+        var map = coverage.Map.ToDictionary(kv => kv.Key, kv => kv.Value);
+        foreach (var (id, tests) in FileReads)
+        {
+            map[id] = tests;
+        }
+
+        return coverage with { Map = map };
+    }
+
     /// <summary>Drops what a warm reading left in doubt about <paramref name="mutantId"/>: a cold run decides it.</summary>
     public void Withdraw(int mutantId)
     {
         HeldForAlone.TryRemove(mutantId, out _);
         CollisionKills.TryRemove(mutantId, out _);
         Unread.TryRemove(mutantId, out _);
+        FileReads.TryRemove(mutantId, out _);
     }
 }

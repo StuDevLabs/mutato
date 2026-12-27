@@ -107,7 +107,7 @@ internal static class Rechecks
 
         using var phase = RunTrace.Phase(run, "shared-failure");
         sweep.TracePhase = phase;
-        var recheck = new WarmSweep(suite, suspects, SweepKind.SharedFailureRecheck,
+        var recheck = new WarmSweep(suite with { Coverage = sweep.Doubts.AsRead(suite.Coverage) }, suspects, SweepKind.SharedFailureRecheck,
             new SweepPriors { WarmFirst = after.Priors.WarmFirst })
         { TracePhase = phase };
         await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, suspects.Count));
@@ -212,14 +212,17 @@ internal static class Rechecks
         ui.Note($"  unstable  : {doubtful.Count} kill(s) failed as a test did with no mutant active — re-deciding "
             + "them …");
 
-        // As for the snapshot survivors: a mutant that runs outside any test, or that a cold run decided, needs the
-        // rest of the suite in a worker started with it active.
+        // As for the snapshot survivors: a mutant that runs outside any test or under a type initializer, or that a
+        // cold run decided, needs the rest of the suite in a worker started with it active.
         var warmIds = after.Warm.Select(m => m.Id).ToHashSet();
 
+        var asRead = sweep.Doubts.AsRead(coverage);
+
         bool DecidedWarm(Mutant m) => warmIds.Contains(m.Id) && !coverage.Map[m.Id].Contains(CoverageMap.Sentinel)
+            && !after.Priors.WarmFirst.Contains(m.Id)
             && !sweep.Cold.WholeSuiteDecides(m.Id) && !sweep.Cold.IsRerouted(m.Id);
 
-        IEnumerable<string> TestsOf(Mutant m) => DecidedWarm(m) ? coverage.Map[m.Id] : coverage.CaseMs.Keys;
+        IEnumerable<string> TestsOf(Mutant m) => DecidedWarm(m) ? asRead.Map[m.Id] : coverage.CaseMs.Keys;
 
         // The verdicts reached so far. A mutant this doesn't reach keeps the reading it had, until it is weighed below.
         var decided = new Dictionary<int, Verdict>();
@@ -247,8 +250,9 @@ internal static class Rechecks
                 }
                 else if (v.Status == MutantStatus.Survived)
                 {
-                    // Its killer too, which doesn't cover it when a first-touch read ran its file's tests.
-                    alone.Add((m, [.. TestsOf(m).Where(leftOut.Contains).Union([ledger[m.Id].KilledBy!])]));
+                    // A file read's in full: the test in doubt may only fail after another of them.
+                    var fileRead = DecidedWarm(m) && sweep.Doubts.FileReads.ContainsKey(m.Id);
+                    alone.Add((m, [.. TestsOf(m).Where(u => fileRead || leftOut.Contains(u))]));
                 }
             }
             undecided = again;
@@ -333,7 +337,7 @@ internal static class Rechecks
             var others = new VerdictLedger();
             var rest = coverage with
             {
-                Map = coverage.Map.ToDictionary(
+                Map = asRead.Map.ToDictionary(
                     kv => kv.Key,
                     kv => kv.Value.Where(u => !without.Contains(u)).ToArray()),
             };
@@ -471,10 +475,11 @@ internal static class Rechecks
         var kinds = new AloneRescoreTally(held.Count, noTest, 0, 0, 0, 0, 0, TimedOut: timedOut, Spun: spun).Kinds;
         ui.Note($"  alone     : re-scoring {held.Count} kill(s) on one lane with nothing else running — {kinds}, "
             + "beside other lanes …");
-        var asRead = held.ToDictionary(h => h.M.Id, h => h.Tests.ToArray());
-        var rescore = new WarmSweep(suite with { Coverage = suite.Coverage with { Map = asRead } }, held.Select(
+        // A file read keeps its order, since the test that hung may need what an earlier one left behind.
+        var ownTests = held.Where(h => !sweep.Doubts.FileReads.ContainsKey(h.M.Id));
+        var rescore = new WarmSweep(suite with { Coverage = sweep.Doubts.AsRead(suite.Coverage) }, held.Select(
             h => h.M).ToList(), SweepKind.AloneRescore,
-            new SweepPriors { KnownKillers = AloneTestOrder(held) })
+            new SweepPriors { KnownKillers = AloneTestOrder(ownTests) })
         {
             TracePhase = phase,
             StreakExempt = held.Where(h => h.Spun).Select(h => h.M.Id).ToHashSet(),
@@ -584,10 +589,12 @@ internal static class Rechecks
         {
             // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
             var priors = new SweepPriors { WarmFirst = after.Priors.WarmFirst, OffFlow = after.Priors.OffFlow };
-            var recheck = new WarmSweep(suite, warmLeft, SweepKind.CollisionRecheck, priors)
+            var recheck = new WarmSweep(suite with { Coverage = sweep.Doubts.AsRead(suite.Coverage) }, warmLeft,
+                SweepKind.CollisionRecheck, priors)
             {
                 TracePhase = phase,
-                FreshWorkers = onPort,
+                // A file read needs one too: an earlier mutant would have filled the cache it is read for.
+                FreshWorkers = onPort || warmLeft.Any(m => sweep.Doubts.FileReads.ContainsKey(m.Id)),
             };
             await recheck.RunAsync(1);
             sweep.TakeTimeouts(recheck);

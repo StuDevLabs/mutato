@@ -35,7 +35,7 @@ public class UnconfirmedKillTests : IDisposable
 
     private static HeldKill Held(Mutant m) => new(m, Envelope: 0, NoTest: false, Margin: m.Id,
         new Verdict(MutantStatus.Killed, 40, "cooperative timeout", Reason: "warm lane: cooperative timeout"),
-        Hard: false, Tests: []);
+        Hard: false);
 
     /// <summary>The alone pass over <paramref name="held"/>, each read confirming its kill, up to the streak
     /// stop.</summary>
