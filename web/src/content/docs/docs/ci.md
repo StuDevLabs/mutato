@@ -184,16 +184,15 @@ Set `MUTATO_NO_GITHUB_SUMMARY=1` to leave the summary alone.
 
 ### Survivors on their lines
 
-A run in GitHub Actions also annotates each line that has surviving mutants,
-with the changes no test noticed. A pull request's **Files changed** tab shows
+Set `MUTATO_GITHUB_ANNOTATIONS=1` in the `env` of mutato's step, and a run in
+GitHub Actions also annotates each line that has surviving mutants, with the
+changes no test noticed. It is off by default. A pull request's **Files changed** tab shows
 the annotation beside the line, and the run's page lists them all. With
 `--since`, every survivor is on a line the pull request changed.
 
 GitHub shows ten warnings a step, so a run with survivors on more lines
 annotates the first ten, by file and line, and adds a notice that the rest are
 in the job summary and the HTML report.
-
-Set `MUTATO_NO_GITHUB_ANNOTATIONS=1` to leave the lines alone.
 
 ### The report as an artifact
 

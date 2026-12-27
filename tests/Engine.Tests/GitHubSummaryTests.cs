@@ -4,13 +4,15 @@ namespace Engine.Tests;
 
 /// <summary>
 /// A run in GitHub Actions appends its section to the job summary without being asked: the score, the survivors
-/// linked to their lines, and, with no runtime token to upload the report, the tip that says how.
+/// linked to their lines, and, with no runtime token to upload the report, the tip that says how. It annotates the survivors' lines only when asked to.
 /// </summary>
 [NotInParallel("fixture-copy:GitHubSummary")]
 public class GitHubSummaryTests
 {
     [Test]
-    public async Task A_run_in_GitHub_Actions_appends_its_section_to_the_job_summary()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_run_in_GitHub_Actions_appends_its_section_to_the_job_summary(bool annotations)
     {
         var fx = Harness.CopyFixture("KnownVerdicts", "github-summary-fixture");
         var summary = Path.Combine(Harness.ScratchDir("github-summary"), "summary.md");
@@ -24,6 +26,7 @@ public class GitHubSummaryTests
             ["GITHUB_REPOSITORY"] = "acme/fixture",
             ["GITHUB_SHA"] = "abc123",
             ["GITHUB_WORKSPACE"] = fx,
+            ["MUTATO_GITHUB_ANNOTATIONS"] = annotations ? "1" : "",
         },
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
@@ -31,6 +34,8 @@ public class GitHubSummaryTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Merged);
+        await Assert.That(r.StdOut.Contains("::warning file=KnownVerdicts/Verdicts.cs,")).IsEqualTo(annotations)
+            .Because(r.Merged);
         var md = File.ReadAllText(summary);
         await Assert.That(md).StartsWith("An earlier step's section.");
         await Assert.That(

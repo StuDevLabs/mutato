@@ -31,7 +31,7 @@ internal sealed record GitHubActionsRun(
     string? ApiUrl = null,
     PullRequestRef? PullRequest = null,
     bool PullRequestOff = false,
-    bool AnnotationsOff = false,
+    bool Annotates = false,
     string? EventName = null,
     MergeGroupRef? MergeGroup = null)
 {
@@ -60,7 +60,7 @@ internal sealed record GitHubActionsRun(
             ApiUrl: Var("GITHUB_API_URL"),
             PullRequest: Var("GITHUB_EVENT_PATH") is { } eventPath ? PullRequestOf(eventPath) : null,
             PullRequestOff: EnvKnobs.NoPullRequestArtifacts.Value is { Length: > 0 },
-            AnnotationsOff: EnvKnobs.NoGitHubAnnotations.Value is { Length: > 0 },
+            Annotates: EnvKnobs.GitHubAnnotations.Value == "1",
             EventName: Var("GITHUB_EVENT_NAME"),
             MergeGroup: Var("GITHUB_EVENT_PATH") is { } groupPath ? MergeGroupOf(groupPath) : null);
 

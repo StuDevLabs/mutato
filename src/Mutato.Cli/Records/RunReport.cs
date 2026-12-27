@@ -357,13 +357,13 @@ internal static class RunReport
                 outcome.LeftOut, onDiff) ? ExitCodes.BelowBreak
                 : ExitCodes.Completed;
 
-    /// <summary>The survivors as annotations on their lines; the HTML report as an artifact of the workflow run, when
+    /// <summary>The survivors as annotations on their lines, when the workflow asks for them; the HTML report as an artifact of the workflow run, when
     /// the workflow lets the step upload one; the reports on the pull request's Artifacts tab, when the job is on one
     /// and has the token to publish; and the run's section of the job summary, linking the report.</summary>
     private static void WriteGitHub(RunUi ui, GitHubActionsRun gh, RunOutcome outcome, RunSummary summary,
         ReportContext ctx, string? htmlPath)
     {
-        if (!gh.AnnotationsOff)
+        if (gh.Annotates)
         {
             foreach (var command in SurvivorAnnotations.Commands(outcome, gh))
             {
