@@ -43,6 +43,8 @@ internal static partial class VerdictSource
         "src/Mutato.VsTestDriver/",
         "src/Mutato.MtpDriver/",
         "src/Mutato.Cli/Sweep/WorkerPool.cs",
+        "src/Mutato.Cli/Sweep/IWorkerPool.cs",
+        "src/Mutato.Cli/Sweep/IWorker.cs",
         // The folder each test process starts in, and whether the suite writes into it.
         "src/Mutato.Cli/Build/OutputFolder.cs",
         "src/Mutato.Cli/Build/OutputFolderPrint.cs",
@@ -62,6 +64,11 @@ internal static partial class VerdictSource
         // verdict comes out of, and the history rules that send a mutant to a fresh read.
         "src/Mutato.Cli/Run/Orchestrator.cs",
         "src/Mutato.Cli/Sweep/SuiteRun.cs",
+        "src/Mutato.Cli/Sweep/SweptSuite.cs",
+        "src/Mutato.Cli/Sweep/SweepPriors.cs",
+        "src/Mutato.Cli/Sweep/AfterSweep.cs",
+        "src/Mutato.Cli/Sweep/SweepDoubts.cs",
+        "src/Mutato.Cli/Sweep/ColdHandover.cs",
         "src/Mutato.Cli/History/RunObservations.cs",
         "src/Mutato.Cli/Build/SuiteBuilds.cs",
         "src/Mutato.Cli/Scope/RunScope.cs",
@@ -75,6 +82,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Coverage/SuiteBaseline.cs",
         "src/Mutato.Cli/Coverage/SuiteRoutes.cs",
         "src/Mutato.Cli/Sweep/SweepBudget.cs",
+        "src/Mutato.Cli/Sweep/BudgetedTests.cs",
         "src/Mutato.Cli/Sweep/WarmSweep.cs",
         "src/Mutato.Cli/Sweep/WarmSweep.MutantRead.cs",
         "src/Mutato.Cli/Sweep/LaneQueue.cs",
@@ -101,6 +109,9 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Verdicts/VerdictLedger.cs",
         "src/Mutato.Cli/Verdicts/MutantDecision.cs",
         "src/Mutato.Cli/Verdicts/RecheckPlan.cs",
+        "src/Mutato.Cli/Verdicts/Readings.cs",
+        "src/Mutato.Cli/Verdicts/ReadingPath.cs",
+        "src/Mutato.Cli/Verdicts/KillTrust.cs",
         "src/Mutato.Cli/Verdicts/ColdDecision.cs",
     ];
 

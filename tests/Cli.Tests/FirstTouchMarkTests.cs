@@ -322,8 +322,9 @@ public class FirstTouchMarkTests
     [Test]
     public async Task Only_a_named_kill_of_a_fresh_read_can_stand_and_only_a_clean_pass_survives()
     {
-        static FreshReadEnd Read(bool answered = true, int failed = 0, bool cancelled = false, bool underRan = false,
-            bool named = false) => MutantDecision.FreshRead(answered, failed, cancelled, underRan, named);
+        static FreshReadEnd Read(int failed = 0, bool cancelled = false, bool underRan = false, bool named = false) =>
+            MutantDecision.FreshRead(
+                new RunResult(1, underRan ? 1 : 2, failed, cancelled, KilledBy: named ? "T.Kills" : null), tests: 2);
 
         await Assert.That(Read()).IsEqualTo(FreshReadEnd.Passed);
         // A named test failed: the clean replay, or its vet, decides whether the kill stands.
@@ -333,7 +334,7 @@ public class FirstTouchMarkTests
         await Assert.That(Read(cancelled: true)).IsEqualTo(FreshReadEnd.Unvouched);
         await Assert.That(Read(failed: 1, cancelled: true, named: true)).IsEqualTo(FreshReadEnd.Unvouched);
         await Assert.That(Read(underRan: true)).IsEqualTo(FreshReadEnd.Unvouched);
-        await Assert.That(Read(answered: false)).IsEqualTo(FreshReadEnd.Unvouched);
+        await Assert.That(MutantDecision.FreshRead(null, tests: 2)).IsEqualTo(FreshReadEnd.Unvouched);
     }
 
     [Test]

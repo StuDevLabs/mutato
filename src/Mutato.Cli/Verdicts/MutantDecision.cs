@@ -144,12 +144,6 @@ internal sealed record Settlement(Settled Kind, Verdict Verdict, string Trace)
         get; init;
     }
 
-    /// <summary>The cold run's verdict is recorded in the history as cold.</summary>
-    public bool ColdVerdict
-    {
-        get; init;
-    }
-
     /// <summary>The kill a <see cref="Settled.Held"/> reading would have scored, which the alone pass decides.</summary>
     public Verdict HeldKill
     {
@@ -219,15 +213,6 @@ internal enum FreshReadEnd : byte
 /// </summary>
 internal static class MutantDecision
 {
-    /// <summary>A kill a deadline guard ended rather than an assertion.</summary>
-    public static bool IsGuardKill(RunResult r) => r is { Failed: > 0, Cancelled: false, GuardKill: true };
-
-    /// <summary>A kill a deadline guard ended, or whose failure names <see cref="Mutato.MutationTimeoutException"/>:
-    /// a timeout by another name.</summary>
-    public static bool IsDeadlineKill(RunResult r) =>
-        IsGuardKill(r) || r is { Cancelled: false, Failed: > 0 }
-        && r.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) == true;
-
     /// <summary>Whether a kill in the fresh read of a survivor the history saw killed last run stands: its
     /// failing test passed a clean replay in that worker with no mutant active, or passes alone twice in a new worker with
     /// no mutant active. A replay in the same worker can fail because the mutant built a cache there; a test that also
@@ -247,11 +232,10 @@ internal static class MutantDecision
     /// (<see cref="KillRecheckStands"/>); or anything else, with no test to check (a failure no test is named for, a
     /// timeout, covering tests that under-ran, a worker that answered nothing), so a cold full-suite run decides.
     /// </summary>
-    public static FreshReadEnd FreshRead(bool answered, int failed, bool cancelled, bool underRan, bool killerNamed) =>
-        !answered ? FreshReadEnd.Unvouched
-            : failed == 0 && !cancelled ? (underRan ? FreshReadEnd.Unvouched : FreshReadEnd.Passed)
-                : failed > 0 && !cancelled && killerNamed ? FreshReadEnd.NamedKill
-                    : FreshReadEnd.Unvouched;
+    public static FreshReadEnd FreshRead(RunResult? run, int tests) =>
+        run.AllPassed(tests) ? FreshReadEnd.Passed
+            : run.Killer is not null ? FreshReadEnd.NamedKill
+                : FreshReadEnd.Unvouched;
 
     /// <summary>Whether a reading with only a survivor's new and changed covering tests decides it. A clean pass of
     /// them does: it survived the others already. So does a kill whose test then passed with no mutant active
@@ -262,7 +246,7 @@ internal static class MutantDecision
     /// <param name="toCold">The reading would go on to a cold run.</param>
     public static bool NarrowedStands(RunResult? res, int tests, bool toCold, bool vouched) =>
         !toCold && res is { Cancelled: false } r
-        && (r.Failed > 0 ? vouched && !IsDeadlineKill(r) : !r.UnderRan(tests));
+        && (r.Failed > 0 ? vouched && !r.IsDeadlineKill : !r.UnderRan(tests));
 
     /// <summary>Whether a warm timeout is withdrawn and re-run once later in the sweep: yes, the first time,
     /// unless a fresh read's timeout went on to a cold full-suite run, which decides it; a warm rerun as well would
@@ -284,8 +268,7 @@ internal static class MutantDecision
             return new Settlement(Settled.ToCold, pending, "kill-recheck-unvouched")
             {
                 Cold = w.Fresh.FirstTouch ? ColdReason.FirstTouchRead
-                    : w.Fresh.Unreached ? ColdReason.Unreached : ColdReason.KillRecheck,
-                ColdVerdict = true
+                    : w.Fresh.Unreached ? ColdReason.Unreached : ColdReason.KillRecheck
             };
         }
 
@@ -331,7 +314,7 @@ internal static class MutantDecision
     {
         var r = w.Result;
         bool alone = w.Kind == SweepKind.AloneRescore;
-        bool deadlineKill = IsDeadlineKill(r);
+        bool deadlineKill = r.IsDeadlineKill;
         // Alone, an answer with no test of the mutant's own run is no verdict, as a hard kill before one is:
         // left unscored, never the under-run's or the timeout's Killed.
         bool noTestAlone = alone && AloneRescore.AnsweredNoTest(r, w.Progress, w.Started);
@@ -371,8 +354,7 @@ internal static class MutantDecision
                 return new Settlement(Settled.ToCold, pending,
                     w.Fresh.UnreachedNever ? "unreached-fresh-never" : "kill-recheck-control")
                 {
-                    Cold = w.Fresh.Cold,
-                    ColdVerdict = true
+                    Cold = w.Fresh.Cold
                 };
             }
 
@@ -383,8 +365,7 @@ internal static class MutantDecision
                 // Recorded as a cold verdict, as a fresh read's unvouched kill is.
                 return new Settlement(Settled.ToCold, pending, "clean-replay-cold")
                 {
-                    Cold = ColdReason.CleanReplay,
-                    ColdVerdict = true
+                    Cold = ColdReason.CleanReplay
                 };
             }
 

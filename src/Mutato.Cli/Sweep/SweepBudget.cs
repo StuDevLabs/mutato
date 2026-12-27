@@ -179,6 +179,13 @@ internal sealed class SweepBudget
         return budgets.Length > 0;
     }
 
+    /// <summary><paramref name="uids"/> as one run, with every limit it gets.</summary>
+    public BudgetedTests For(IReadOnlyList<string> uids)
+    {
+        var timeoutMs = AdaptiveMs(uids);
+        return new BudgetedTests(PerTestBudgets(uids, timeoutMs), timeoutMs, InactivityMs(uids), EnvelopeCeiling(uids));
+    }
+
     /// <summary>The mutant's total budget: headroom × the prediction for its covering set,
     /// floored, and ceilinged at --timeout — but never below <see cref="MinHeadroom"/>× the
     /// prediction. --timeout exists to bound HANGS among cheap tests; it must not cut a budget

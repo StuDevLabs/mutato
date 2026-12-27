@@ -134,6 +134,23 @@ An image keeps its IL, so what runs is unchanged. Images are cached across runs 
 it off.
 _Avoid_: pre-JIT, warm-up (no process is started early: see the warm spare pool that wasn't)
 
+**Reading**:
+What one worker run of a mutant's tests says: which passed, which failed first and how, or no answer at all. Not a
+**verdict**. A warm worker can hold what an earlier mutant left, and a busy machine can slow a run past its budget, so
+some readings are taken again before one is believed. How a verdict's reading came about (which re-reads and
+re-decisions it went through) is its **path**, the start of the report's status reason.
+_Avoid_: result (says neither which), verdict (for a single run)
+
+**Prior**:
+What is known of a mutant before it is read, from coverage and the **run history**: its route, whether its hits are
+off-flow, how last run scored it and which tests killed it. A prior never scores a mutant. It says how much a reading
+of it needs to be believed.
+
+**Cold handover**:
+A sweep leaving a mutant for a **cold one-shot** to decide: from the start by its route, after a warm reading only the
+whole suite can settle, or because the second unmutated pass found it first-touch. A mutant is handed over once,
+whoever asks, and its warm verdict is withdrawn when it goes.
+
 **Off-flow hit**:
 A coverage hit where its test's async flow doesn't reach (a pool thread under
 `ExecutionContext.SuppressFlow`, a timer), on a host that runs one test at a time and so knows

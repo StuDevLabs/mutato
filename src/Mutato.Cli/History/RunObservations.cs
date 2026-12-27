@@ -91,8 +91,8 @@ internal static class RunObservations
                 catalog.Where(s.Suite.Considers).ToList(), s.Outcome(catalog),
                 s.Coverage.Data.Names, s.Coverage.RouteOf, s.History.CoveringOf, s.Sweep!.Warm.KnownKillerMissed,
                 s.Sweep.Reuse?.Reused ?? [],
-                s.History.FirstTouchMarkOf, s.Sweep.Warm.KillRecheckCold.Keys.ToHashSet(), SuiteHistory.ColdCoveringOf,
-                s.Sweep.Warm.Unread.Keys.ToHashSet(),
+                s.History.FirstTouchMarkOf, s.Sweep.Warm.Cold.DecidedByWholeSuite(), SuiteHistory.ColdCoveringOf,
+                s.Sweep.Warm.Doubts.Unread.Keys.ToHashSet(),
                 // A type-init warm-first kill isn't read twice, so with the clean replay off nothing vouches for it.
                 WarmSweep.CleanReplayOn
                     ? s.Sweep.Warm.UnnamedKills.Keys.ToHashSet()

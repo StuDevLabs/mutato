@@ -18,7 +18,7 @@ namespace Mutato.Cli.Sweep;
 // before the suite's Main, loads the instrumented target in-process and streams line-oriented commands/results over
 // stdio. SpawnAsync hands back a live Worker, or null (having surfaced the worker's stderr) if it dies before
 // signalling READY.
-internal sealed class WorkerPool : IDisposable
+internal sealed class WorkerPool : IWorkerPool, IDisposable
 {
     readonly string tests;
     readonly string self;
@@ -61,8 +61,8 @@ internal sealed class WorkerPool : IDisposable
         get;
     }
 
-    /// <summary>The run's clock.</summary>
-    internal TimeProvider Time
+    /// <inheritdoc/>
+    public TimeProvider Time
     {
         get;
     }
@@ -345,6 +345,13 @@ internal sealed class WorkerPool : IDisposable
         get; private set;
     }
 
+    /// <inheritdoc/>
+    public async Task<IWorker?> StartAsync(WorkerStart start) => await SpawnAsync(start.ActiveMutant, start.Why,
+        start.ReadyTimeoutMs, start.DeadlineMs, start.ColdTry, start.SharesLaneFolder);
+
+    /// <inheritdoc/>
+    public long LargestProcessBytes() => Cpu.LargestBytes();
+
     /// <param name="activeMutant">Active from the moment the process starts, as in a cold run, so that
     /// whatever the suite's startup and discovery build, they build under it.</param>
     /// <param name="why">Why this worker exists, for the run trace.</param>
@@ -359,7 +366,7 @@ internal sealed class WorkerPool : IDisposable
     /// (<see cref="OutputFolder.For"/>); anything else gets a fresh one.</param>
     /// <param name="folder">The folder to start in, which the caller keeps and removes; null takes one from
     /// <see cref="Folder"/> that goes when the worker exits.</param>
-    internal async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane", int readyTimeoutMs = 120000,
+    internal async Task<Worker?> SpawnAsync(int? activeMutant = null, string why = "lane", int readyTimeoutMs = WorkerStart.DefaultReadyTimeoutMs,
         int deadlineMs = 0, bool freshTry = false, bool lane = false, OutputFolderCopy? folder = null,
         CancellationToken abort = default)
     {
@@ -657,13 +664,14 @@ internal sealed class WorkerPool : IDisposable
 // when the worker streams throttled "PRG <completed>" heartbeats (so a hang shows up as
 // silence between lines, not a stalled total budget); TestCount is the up-front case count
 // (0 when the host can't count, e.g. MTP).
-internal sealed class Worker : ITracedWorker
+internal sealed class Worker : IWorker
 {
     readonly Process process;
     readonly Task<string> stderr;
     readonly TimeProvider time;
 
-    public bool Prg
+    /// <inheritdoc/>
+    public bool ReportsProgress
     {
         get;
     }
@@ -701,7 +709,7 @@ internal sealed class Worker : ITracedWorker
         this.process = process;
         this.time = time;
         this.stderr = stderr;
-        Prg = prg;
+        ReportsProgress = prg;
         TestCount = testCount;
         TraceId = traceId;
         this.span = span;
@@ -711,7 +719,7 @@ internal sealed class Worker : ITracedWorker
     /// exited. macOS keeps no peak for a running process (<see cref="Process.PeakWorkingSet64"/> is 0 there), so the
     /// most it has held is what it holds now: a floor on the peak, as the cold readings take it (<see
     /// cref="ProcessCpuMeter"/>). At 0 the warm lanes never grew and the memory plan had no sizes.</summary>
-    internal (TimeSpan Cpu, long PeakBytes, long Bytes)? Usage()
+    public (TimeSpan Cpu, long PeakBytes, long Bytes)? Usage()
     {
         try
         {
@@ -740,7 +748,7 @@ internal sealed class Worker : ITracedWorker
     /// is what it reached since: on Linux, through <c>/proc/&lt;pid&gt;/clear_refs</c>, which resets the
     /// high-water mark the peak is read from. False where it can't, and the peak stays the worker's over its life.
     /// </summary>
-    internal bool ResetPeak()
+    public bool ResetPeak()
     {
         if (!OperatingSystem.IsLinux())
         {
@@ -761,7 +769,7 @@ internal sealed class Worker : ITracedWorker
     /// <summary>The exit code, if the process exits within <paramref name="waitMs"/>; null while it still runs. The wait
     /// covers a worker whose closed pipe was read before its exit was. <see cref="int.MinValue"/> when it exited but
     /// its code can't be read.</summary>
-    internal int? ExitCodeWithin(int waitMs)
+    public int? ExitCodeWithin(int waitMs)
     {
         try
         {
@@ -816,8 +824,54 @@ internal sealed class Worker : ITracedWorker
         get; set;
     }
 
-    public Task<string?> ReadUntilAsync(string prefix, int timeoutMs) =>
-        ReadUntil(process, prefix, timeoutMs, time, OnBindNotice);
+    /// <inheritdoc/>
+    public async Task<WorkerRun> RunAsync(RunCommand command, int setUpMs)
+    {
+        var sent = false;
+        RunResult? answer = null;
+        try
+        {
+            await SendAsync(RunCommand.Format(command.MutantId, command.TimeoutMs, command.InactivityMs,
+                command.EnvelopeCeiling, command.Tests, command.SkippedInBaseline, command.CleanReplay));
+            sent = true;
+            var reply = $"RES {command.MutantId} ";
+            var budget = AnswerBudgetMs(command);
+            answer = RunResult.Parse(ReportsProgress
+                ? await ReadResRollingAsync(reply, Saturate(setUpMs + budget + WorkerRun.GraceMs),
+                    command.InactivityMs + WorkerRun.GraceMs)
+                : await ReadUntil(process, reply, Saturate(budget + WorkerRun.GraceMs), time, OnBindNotice));
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            // The worker died mid-flight (a broken pipe on the send, or its stdout closed): a mutant that crashed the
+            // host, or a host killed from outside. No answer, rather than a fault that ends the whole sweep.
+        }
+
+        // A failed send reads nothing, so what is handed on here is what the run before it left.
+        return new WorkerRun(answer, sent)
+        {
+            TestStarted = lastRunStarted,
+            EndedIdle = lastRunEndedIdle,
+            IdleMs = lastRunIdleMs,
+            Overstayed = lastRunOverstayed,
+        };
+    }
+
+    static int Saturate(long ms) => (int)Math.Min(ms, int.MaxValue);
+
+    /// <summary>The longest the worker may take over <paramref name="command"/> by its own budgets. An inline clean
+    /// replay adds up to three steps to the deciding run (the replay, a clean control on a fresh thread, and the kill
+    /// confirmed there), each bounded by the inactivity window and what an overstay takes to unwind.</summary>
+    static long AnswerBudgetMs(RunCommand command)
+    {
+        if (!command.CleanReplay)
+        {
+            return command.TimeoutMs;
+        }
+
+        var step = command.InactivityMs > 0 ? Math.Min(command.TimeoutMs, command.InactivityMs) : command.TimeoutMs;
+        return command.TimeoutMs + 3L * (step + 500L);
+    }
 
     /// <summary>Runs as a kill starts: a fresh try's worker stops standing for its try (<see
     /// cref="ProcessCpuMeter.Retire"/>).</summary>
@@ -994,59 +1048,32 @@ internal sealed class Worker : ITracedWorker
         }
     }
 
-    /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read started a test: sent a <c>PRG</c> that
-    /// isn't an idle one. A run hard-killed without one never got past its set-up, which says nothing about the
-    /// mutant.</summary>
-    public bool LastRunStarted
-    {
-        get; private set;
-    }
-
-    /// <summary>Whether the run <see cref="ReadResRollingAsync"/> last read had no test running when the read ended: its
-    /// last word an idle heartbeat, or no heartbeat at all. A run hard-killed so was stuck in the suite's set-up
-    /// or teardown, not in a test.</summary>
-    public bool LastRunEndedIdle
-    {
-        get; private set;
-    }
-
-    /// <summary>How long the run <see cref="ReadResRollingAsync"/> last read spent with no test running: the
-    /// set-up before its first test, every gap between tests after it (a class fixture's set-up or teardown), and the
-    /// whole read when no test ever started. The worker's budget counts none of it. Measured from heartbeats, so a gap
-    /// reads up to one idle-beat interval short.</summary>
-    public long LastRunIdleMs
-    {
-        get; private set;
-    }
-
-    /// <summary>The test the run <see cref="ReadResRollingAsync"/> last read was ended on for overstaying its own budget,
-    /// as the worker's watchdog named it (<see cref="WorkerProtocol.OverstayPrefix"/>); null when none was.</summary>
-    public string? LastRunOverstayed
-    {
-        get; private set;
-    }
+    // What the read of the current run has seen, which RunAsync hands on as its WorkerRun.
+    bool lastRunStarted, lastRunEndedIdle;
+    long lastRunIdleMs;
+    string? lastRunOverstayed;
 
     /// <summary>How fast the active mutant's code is running in this worker, from the run's
     /// <see cref="WorkerProtocol.TicksPrefix"/> lines, for the spin watch.</summary>
-    internal TickRate MutantRate
+    public TickRate MutantRate
     {
         get;
     } = new();
 
-    // Like ReadUntilAsync, but with a rolling deadline: the worker streams throttled "PRG"
+    // Like ReadUntil, but with a rolling deadline: the worker streams throttled "PRG"
     // heartbeats on test start and completion, so a HANG is silence — give up after inactivityMs
     // without a line instead of waiting out the (suite-size-scaled) total budget. totalMs
     // stays the ceiling. While no test runs (the class fixtures' set-up, teardown) the worker
     // sends idle heartbeats instead: a fixture can take seconds to start with no test to
     // report (a Testcontainers database), and that is no hang, so they re-arm the window too.
-    public async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
+    async Task<string?> ReadResRollingAsync(string prefix, int totalMs, int inactivityMs)
     {
         long start = Clock.NowMs(time), last = start, idleMs = 0;
         // When the current stretch with no test running began: the read starts in one.
         long? idleSince = start;
-        LastRunStarted = false;
-        LastRunEndedIdle = true;
-        LastRunOverstayed = null;
+        lastRunStarted = false;
+        lastRunEndedIdle = true;
+        lastRunOverstayed = null;
         MutantRate.Reset();
         try
         {
@@ -1080,7 +1107,7 @@ internal sealed class Worker : ITracedWorker
 
                 if (WorkerProtocol.ParseOverstay(l) is { } overstayed)
                 {
-                    LastRunOverstayed = overstayed;
+                    lastRunOverstayed = overstayed;
                     continue;
                 }
 
@@ -1094,8 +1121,8 @@ internal sealed class Worker : ITracedWorker
                 if (l.StartsWith("PRG ", StringComparison.Ordinal))
                 {
                     last = Clock.NowMs(time);
-                    LastRunEndedIdle = l.EndsWith(" " + WorkerProtocol.IdleBeat, StringComparison.Ordinal);
-                    if (LastRunEndedIdle)
+                    lastRunEndedIdle = l.EndsWith(" " + WorkerProtocol.IdleBeat, StringComparison.Ordinal);
+                    if (lastRunEndedIdle)
                     {
                         idleSince ??= last;
                     }
@@ -1107,14 +1134,14 @@ internal sealed class Worker : ITracedWorker
                             idleSince = null;
                         }
 
-                        LastRunStarted = true;
+                        lastRunStarted = true;
                     }
                 }
             }
         }
         finally
         {
-            LastRunIdleMs = idleMs + (idleSince is { } since ? Clock.NowMs(time) - since : 0);
+            lastRunIdleMs = idleMs + (idleSince is { } since ? Clock.NowMs(time) - since : 0);
         }
     }
 }
