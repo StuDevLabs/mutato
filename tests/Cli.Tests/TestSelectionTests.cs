@@ -412,7 +412,7 @@ public class TestSelectionTests
         await Assert.That(tests.Methods).Contains(new TestMethod(typeof(TestSelectionTests).FullName!,
             nameof(Candidate_methods_include_inherited_ones_under_the_class_that_runs_them)));
         await Assert.That(tests.Methods).Contains(new TestMethod(typeof(InheritingSample).FullName!, "Marked"));
-        await Assert.That(tests.Methods.Any(t => t.Method == "Unmarked")).IsFalse();
+        await Assert.That(tests.Methods.Any(t => t.Method is "Unmarked" or "Helper" or "AsyncHelper")).IsFalse();
 
         await Assert.That(Excluding("InheritingSample.Marked,InheritingSample.Unmarked,Marked,Nope*")
             .UnmatchedTests(tests.Methods)).IsEquivalentTo(new[] { "InheritingSample.Unmarked", "Nope*" });
@@ -426,12 +426,23 @@ public class TestSelectionTests
         await Assert.That(TestCandidates.Mentions(dll, TestCategory.Parse(Guid.NewGuid().ToString()))).IsFalse();
     }
 
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class MarkerAttribute(string name) : Attribute
+    {
+        public string Name => name;
+    }
+
     public abstract class GenericSampleBase<T>
     {
-        [System.ComponentModel.Category("Sample-Category")]
+        [Marker("Sample-Category")]
         public void Marked() => _ = typeof(T);
 
         public void Unmarked() => _ = typeof(T);
+
+        [Obsolete("A helper: .NET's own attributes mark no test.")]
+        public void Helper() => _ = typeof(T);
+
+        public async Task AsyncHelper() => await Task.Yield();
     }
 
     public class InheritingSample : GenericSampleBase<int>;

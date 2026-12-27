@@ -35,7 +35,8 @@ runs the suite:
 - **Tests inspecting the target assembly's types or IL**: reflection, AOT or
   trimming tests that scan the library's own assembly can encounter Mutato's
   injected `Mutato.MutantContext` type. Exclude the test with
-  `--exclude-test <Class.Method>`, which the failed run prints for you. (If the failure stack trace is *inside*
+  `--exclude-test <Class.Method>`. The failed run prints the flag when it can
+  name every failing test (up to ten). (If the failure stack trace is *inside*
   `Mutato.MutantContext` itself, please report it as a bug.)
 
 ## "Baseline ran NO tests" or host refused the suite

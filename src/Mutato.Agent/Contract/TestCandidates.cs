@@ -19,7 +19,7 @@ internal sealed class TestCandidates(IReadOnlyList<string> classes, Func<IReadOn
 
     public IReadOnlyList<string> Classes => classes;
 
-    /// <summary>Every method with an attribute, in each class that could hold tests, inherited ones included: a runner
+    /// <summary>Every method with an attribute that could mark a test, in each class that could hold tests, inherited ones included: a runner
     /// names an inherited test by the class that runs it. Read on first use: only <c>--exclude-test</c> needs it.
     /// </summary>
     public IReadOnlyList<TestMethod> Methods => methods.Value;
@@ -61,7 +61,8 @@ internal sealed class TestCandidates(IReadOnlyList<string> classes, Func<IReadOn
                     var methodName = reader.GetString(method.Name);
                     // Every framework marks its tests with an attribute. Constructors, operators and
                     // compiler-generated methods are never one.
-                    if (method.GetCustomAttributes().Count > 0 && methodName[0] is not ('.' or '<'))
+                    if (methodName[0] is not ('.' or '<')
+                        && method.GetCustomAttributes().Any(a => CouldMarkATest(reader, a)))
                     {
                         found.Add(new(name, methodName));
                     }
@@ -73,6 +74,27 @@ internal sealed class TestCandidates(IReadOnlyList<string> classes, Func<IReadOn
 
         return [.. found];
     }
+
+    /// <summary>Whether an attribute could be a test framework's: not one of .NET's or FSharp.Core's, which
+    /// <c>[Obsolete]</c> puts on a helper and the compiler puts on every async method.</summary>
+    private static bool CouldMarkATest(MetadataReader md, CustomAttributeHandle attribute)
+    {
+        var constructor = md.GetCustomAttribute(attribute).Constructor;
+        if (constructor.Kind != HandleKind.MemberReference)
+        {
+            // The assembly's own attribute, unless the compiler embedded one of .NET's there.
+            var own = md.GetTypeDefinition(
+                md.GetMethodDefinition((MethodDefinitionHandle)constructor).GetDeclaringType());
+            return !IsPlatform(md.GetString(own.Namespace));
+        }
+
+        var type = md.GetMemberReference((MemberReferenceHandle)constructor).Parent;
+        return type.Kind != HandleKind.TypeReference
+            || !IsPlatform(md.GetString(md.GetTypeReference((TypeReferenceHandle)type).Namespace));
+    }
+
+    private static bool IsPlatform(string ns) => ns is "System" or "Microsoft.FSharp.Core"
+        || ns.StartsWith("System.", StringComparison.Ordinal);
 
     /// <summary>The test assembly and those beside it that hold a base class of its tests.</summary>
     private sealed class Modules(string dir) : IDisposable

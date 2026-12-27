@@ -122,7 +122,8 @@ internal static partial class SuiteBaseline
     }
 
     /// <summary>The failed tests as <c>--exclude-test</c> takes them, each once; empty when one can't be told from its
-    /// display name, or holds a comma the flag would split at.</summary>
+    /// display name, or holds a
+    /// character the flag reads as its own (a comma, a *).</summary>
     private static List<string> MethodsOf(IReadOnlyList<BaselineFailures.FailedTest> failed,
         IReadOnlyCollection<TestMethod> methods)
     {
@@ -146,7 +147,7 @@ internal static partial class SuiteBaseline
                     n.StartsWith(prefix + ".", StringComparison.Ordinal) ? n[(prefix.Length + 1)..] : n))
                 .Select(method => $"{cls}.{method}")
                 .FirstOrDefault(known.Contains);
-            if (match is null || match.Contains(','))
+            if (match is null || match.AsSpan().ContainsAny(',', '*'))
             {
                 return [];
             }

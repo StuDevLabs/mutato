@@ -249,8 +249,9 @@ In config, use `"exclude-tests": ["ParserTests.Reads_a_huge_file"]`.
 - An inherited test is named by the class that runs it, not by the base class.
 - A pattern that matches no test is named in a warning at the start of the run.
 
-When the baseline fails, Mutato prints the `--exclude-test` flag for the failing
-tests, ready to paste. It never leaves a test out by itself.
+When the baseline fails and Mutato can name every failing test (up to ten), it
+prints the `--exclude-test` flag for them, ready to paste. It never leaves a test
+out by itself.
 
 ### Categories (`--exclude-test-category`)
 

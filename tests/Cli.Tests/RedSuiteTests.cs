@@ -66,11 +66,12 @@ public class RedSuiteTests
     [Test]
     [Arguments("Reads a date from the header", "Lib.Tests.ParserTests", 1)] // a display name, no method
     [Arguments("Reads", null, 1)]
+    [Arguments("a*b", "Lib.Tests.ParserTests", 1)] // the flag would read the * as a wildcard
     [Arguments("Reads", "Lib.Tests.ParserTests", 2)] // one failure named of two
     public async Task No_flag_is_offered_for_a_test_whose_name_is_not_certain(string name, string? cls, int count)
     {
         var lines = SuiteBaseline.RedChoices("Lib.Tests", count, [new(name, cls)], several: false,
-            methods: [new("Lib.Tests.ParserTests", "Reads")]);
+            methods: [new("Lib.Tests.ParserTests", "Reads"), new("Lib.Tests.ParserTests", "a*b")]);
 
         await Assert.That(lines.Any(l => l.Contains("--exclude-test "))).IsFalse();
     }

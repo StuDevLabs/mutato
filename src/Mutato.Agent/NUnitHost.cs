@@ -430,6 +430,7 @@ internal sealed class NUnitSuite
         var suites = new Stack<(bool Explicit, string? Fixture, List<KeyValuePair<string, string>> Traits)>();
         NUnitCase? open = null;
         string? openMethod = null;
+        var skipped = false;
         List<KeyValuePair<string, string>> openTraits = [];
 
         void Keep()
@@ -455,11 +456,12 @@ internal sealed class NUnitSuite
 
             if (r.NodeType == XmlNodeType.EndElement && r.LocalName == "test-case")
             {
+                skipped = false;
                 Keep();
                 continue;
             }
 
-            if (r.NodeType != XmlNodeType.Element)
+            if (skipped || r.NodeType != XmlNodeType.Element)
             {
                 continue;
             }
@@ -490,8 +492,15 @@ internal sealed class NUnitSuite
                 continue;
             }
 
-            if (r.LocalName != "test-case" || isExplicit)
+            if (r.LocalName != "test-case")
             {
+                continue;
+            }
+
+            if (isExplicit)
+            {
+                // With everything in it: its properties are its own, not its fixture's.
+                skipped = !r.IsEmptyElement;
                 continue;
             }
 
