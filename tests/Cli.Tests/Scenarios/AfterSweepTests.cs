@@ -1,0 +1,271 @@
+namespace Cli.Tests.Scenarios;
+
+/// <summary>What the sweep left in doubt is read again once no lane and no cold run is left to disturb it.</summary>
+public class AfterSweepTests
+{
+    [Test]
+    public async Task A_held_timeout_survives_if_it_passes_alone_and_is_killed_if_it_hangs_again()
+    {
+        var s = new SweepScenario { Lanes = 2 };
+        var squeezed = s.Mutant("Squeezed");
+        var loop = s.Mutant("Loop");
+        s.Test("Runs").Covers(squeezed, loop)
+            .TimesOut(when: run => run.Is(squeezed) && run.Attempt <= 2)
+            .TimesOut(when: run => run.Is(loop));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Squeezed → Runs timed out
+            worker 1: Loop → Runs timed out
+            worker 1: Squeezed → Runs timed out
+            worker 1: Loop → Runs timed out
+            worker 2: Squeezed → Runs passed
+            worker 3: Loop → Runs timed out
+            Squeezed: survived (warm lane, re-scored alone after a timeout kill beside other lanes or before any test started)
+            Loop: killed, cooperative timeout (warm lane, re-scored alone after a timeout kill beside other lanes or before any test started)
+            """);
+    }
+
+    [Test]
+    public async Task A_held_kill_runs_the_test_it_hung_in_first()
+    {
+        var s = new SweepScenario { Lanes = 2 };
+        var stuck = s.Mutant("Stuck");
+        s.Test("Quick", ms: 1).Covers(stuck);
+        s.Test("Waits").Covers(stuck).Overstays(when: run => run.Is(stuck));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Stuck → Quick passed, Waits overstayed
+            worker 2: Stuck → Waits overstayed
+            Stuck: killed, hard-killed past its budget (warm lane, re-scored alone after a timeout kill beside other lanes or before any test started)
+            """);
+    }
+
+    [Test]
+    public async Task Once_enough_held_kills_in_a_row_are_killed_again_the_rest_are_left_unconfirmed()
+    {
+        var s = new SweepScenario { Lanes = 2 };
+        var mutants = Enumerable.Range(1, AloneRescore.StreakToStop + 2).Select(i => s.Mutant($"M{i}")).ToArray();
+        s.Test("Waits").Covers(mutants).FailsAtDeadline(when: run => !run.Unmutated);
+
+        const string alone = "(warm lane, re-scored alone after a timeout kill beside other lanes or before any test started)";
+        await s.ReadsToTheEnd($"""
+            worker 1: M1 → Waits failed at a deadline
+            worker 1: M2 → Waits failed at a deadline
+            worker 1: M3 → Waits failed at a deadline
+            worker 1: M4 → Waits failed at a deadline
+            worker 1: M5 → Waits failed at a deadline
+            worker 1: M6 → Waits failed at a deadline
+            worker 1: M7 → Waits failed at a deadline
+            worker 2: M1 → Waits failed at a deadline
+            worker 3: M2 → Waits failed at a deadline
+            worker 4: M3 → Waits failed at a deadline
+            worker 5: M4 → Waits failed at a deadline
+            worker 6: M5 → Waits failed at a deadline
+            M1: killed by Waits {alone}
+            M2: killed by Waits {alone}
+            M3: killed by Waits {alone}
+            M4: killed by Waits {alone}
+            M5: killed by Waits {alone}
+            M6: killed by Waits (warm lane), unconfirmed
+            M7: killed by Waits (warm lane), unconfirmed
+            """);
+    }
+
+    [Test]
+    public async Task A_mutant_no_test_starts_for_alone_either_is_unscored()
+    {
+        var s = new SweepScenario();
+        var other = s.Mutant("Other");
+        var unlucky = s.Mutant("Unlucky");
+        s.Test("Never_starts").Covers(other, unlucky);
+        s.Suite.SetUpHangs = m => m == unlucky;
+
+        await s.ReadsToTheEnd("""
+            worker 1: Other → Never_starts passed
+            worker 1: Unlucky → hung in the suite's set-up
+            worker 2: Unlucky → hung in the suite's set-up
+            Other: survived (warm lane)
+            Unlucky: unscored (warm lane, re-scored alone after a timeout kill beside other lanes or before any test started)
+            """);
+    }
+
+    [Test]
+    public async Task When_a_repeated_failure_turns_out_to_be_a_leftover_the_kills_taken_on_it_are_read_again()
+    {
+        var s = new SweepScenario { ChecksRepeatedFailures = true };
+        var leaker = s.Mutant("Leaker");
+        var one = s.Mutant("One", file: "One.cs");
+        var two = s.Mutant("Two", file: "Two.cs");
+        s.Test("Leaks").Covers(leaker);
+        // The leftover reaches the console only while a mutant is active, so a clean replay can't see it.
+        s.Test("Reads_console").Covers(one, two).Fails(when: run => run.After(leaker) && !run.Unmutated);
+
+        await s.ReadsToTheEnd("""
+            worker 1: Leaker → Leaks passed
+            worker 1: One → Reads_console failed
+            worker 1: no mutant → Reads_console passed
+            worker 1: Two → Reads_console failed
+            worker 1: no mutant → Reads_console passed
+            worker 2: Two → Reads_console passed
+            worker 3: One → Reads_console passed
+            Leaker: survived (warm lane)
+            One: survived (fresh worker, re-decided after failing word for word as another mutant's kill did)
+            Two: survived (fresh worker, re-decided after failing word for word as another mutant's kill did)
+            """);
+    }
+
+    [Test]
+    public async Task What_a_warm_worker_could_not_settle_the_whole_suite_does()
+    {
+        var s = new SweepScenario();
+        var breaker = s.Mutant("Breaker");
+        var victim = s.Mutant("Victim");
+        var constant = s.Mutant("Constant");
+        constant.Cold = true;
+        s.Test("Fills_cache").Covers(breaker);
+        s.Test("Reads_cache").Covers(victim).Fails(when: run => run.After(breaker) || run.Is(constant));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Breaker → Fills_cache passed
+            worker 1: Victim → Reads_cache failed
+            worker 1: no mutant → Reads_cache failed
+            worker 2: Victim → Reads_cache passed
+            cold run: Constant → Fills_cache passed without running the mutant's code, Reads_cache failed
+            cold run: Victim → Fills_cache passed without running the mutant's code, Reads_cache passed
+            Breaker: survived (warm lane)
+            Victim: survived (cold run)
+            Constant: killed by Reads_cache (cold run)
+            """);
+    }
+}
+
+/// <summary>Kills by a test that also fails, the same way, with no mutant active.</summary>
+public class UnstableTestTests
+{
+    // Down, up, down with no mutant active: the clean replay, then the two runs that ask whether it can be believed.
+    private static SimulatedTest CallsAService(SweepScenario s) =>
+        s.Test("Calls_service").Fails(when: run => run.Unmutated && run.Attempt != 2, "service unavailable");
+
+    [Test]
+    public async Task Another_test_that_kills_the_mutant_decides_it()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        CallsAService(s).Covers(guard, next).Fails(when: run => run.Is(guard), "service unavailable");
+        s.Test("Rejects_null", ms: 50).Covers(guard).Fails(when: run => run.Is(guard));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Calls_service failed
+            worker 1: no mutant → Calls_service failed
+            worker 2: no mutant → Calls_service passed
+            worker 2: no mutant → Calls_service failed
+            worker 3: Next → Calls_service passed
+            worker 4: Guard → Rejects_null failed
+            Guard: killed by Rejects_null (fresh worker, re-decided without a test that also fails with no mutant active)
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task With_no_other_it_survives_if_the_test_ever_passes_with_it()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        CallsAService(s)
+            .Covers(guard, next)
+            .Fails(when: run => run.Is(guard) && run.Attempt == 1, "service unavailable");
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Calls_service failed
+            worker 1: no mutant → Calls_service failed
+            worker 2: no mutant → Calls_service passed
+            worker 2: no mutant → Calls_service failed
+            worker 3: Next → Calls_service passed
+            worker 4, started with Guard: Guard → Calls_service passed
+            Guard: survived (fresh worker, re-decided after the test that killed it also failed with no mutant active)
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task And_is_unconfirmed_if_the_test_fails_with_it_and_without_it()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        CallsAService(s).Covers(guard, next).Fails(when: run => run.Is(guard), "service unavailable");
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Calls_service failed
+            worker 1: no mutant → Calls_service failed
+            worker 2: no mutant → Calls_service passed
+            worker 2: no mutant → Calls_service failed
+            worker 3: Next → Calls_service passed
+            worker 4, started with Guard: Guard → Calls_service failed
+            worker 5: no mutant → Calls_service failed
+            Guard: killed by Calls_service (warm lane), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
+}
+
+/// <summary>Kills on a snapshot file, which another process running the same test can cause, and survivors one could
+/// have hidden.</summary>
+public class SnapshotKillTests
+{
+    [Test]
+    public async Task A_kill_on_a_snapshot_file_stands_if_its_test_fails_alone()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        s.Test("Matches_snapshot").Covers(guard).FailsOnSnapshot("Out.received.txt", when: run => run.Is(guard));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Matches_snapshot failed on Out.received.txt
+            worker 1: no mutant → Matches_snapshot passed
+            worker 2: Guard → Matches_snapshot failed on Out.received.txt
+            Guard: killed by Matches_snapshot (warm lane), to be read again alone
+            """);
+    }
+
+    [Test]
+    public async Task A_kill_on_a_file_another_process_wrote_does_not()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        s.Test("Matches_snapshot").Covers(guard)
+            .FailsOnSnapshot("Out.received.txt", when: run => run.Is(guard) && run.Attempt == 1);
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Matches_snapshot failed on Out.received.txt
+            worker 1: no mutant → Matches_snapshot passed
+            worker 2: Guard → Matches_snapshot passed
+            worker 3: Guard → Matches_snapshot passed
+            Guard: survived (warm lane, re-decided alone after failing on a snapshot file), to be read again alone
+            """);
+    }
+
+    [Test]
+    public async Task A_survivor_of_a_test_that_writes_one_runs_it_again_alone()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        var hidden = s.Mutant("Hidden");
+        s.Test("Matches_snapshot").Covers(guard, hidden)
+            .FailsOnSnapshot("Out.received.txt", when: run => run.Is(guard) || (run.Is(hidden) && run.Attempt == 2));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Matches_snapshot failed on Out.received.txt
+            worker 1: no mutant → Matches_snapshot passed
+            worker 1: Hidden → Matches_snapshot passed
+            worker 2: Guard → Matches_snapshot failed on Out.received.txt
+            worker 3: no mutant → Matches_snapshot passed
+            worker 4: no mutant → Matches_snapshot passed
+            worker 5: Hidden → Matches_snapshot failed on Out.received.txt
+            Guard: killed by Matches_snapshot (warm lane), to be read again alone
+            Hidden: killed by Matches_snapshot (cold run, run again alone after passing a test that writes a snapshot file)
+            """);
+    }
+}

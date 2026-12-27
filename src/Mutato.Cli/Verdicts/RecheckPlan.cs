@@ -6,11 +6,14 @@ namespace Mutato.Cli.Verdicts;
 /// <param name="WarmFirst">Routed warm-first: a cold run answers for it if its warm kill doesn't repeat.</param>
 /// <param name="RereadKill">A kill of it is read again in a fresh worker (hit off its test's flow last run).</param>
 /// <param name="TypeInitFirst">Its type-initialization code is what the warm-first route reads.</param>
-/// <param name="TrustedKill">The history trusts its kill, by the tests in <paramref name="KnownKillers"/>.</param>
+/// <param name="TrustedKill">Its routing reads a kill twice, but one by a test in <paramref name="KnownKillers"/> was
+/// seen before and stands as read.</param>
 /// <param name="KnownKillers">The tests that killed it before, or null.</param>
 /// <param name="SurvivedLastRun">Last run saw it survive, under the same code and tests.</param>
 /// <param name="KilledLastRun">Last run saw it killed, under the same code and tests.</param>
 /// <param name="FirstTouchLeftWarm">A first-touch mutant the scan left warm over its reroute budget.</param>
+/// <param name="KillSeenBefore">Last run saw it killed by a test in <paramref name="KnownKillers"/>, under the same code,
+/// tests and engine: a repeat needs no clean replay.</param>
 internal readonly record struct MutantPriors(
     bool WarmFirst = false,
     bool RereadKill = false,
@@ -19,10 +22,16 @@ internal readonly record struct MutantPriors(
     string[]? KnownKillers = null,
     bool SurvivedLastRun = false,
     bool KilledLastRun = false,
-    bool FirstTouchLeftWarm = false)
+    bool FirstTouchLeftWarm = false,
+    bool KillSeenBefore = false)
 {
-    /// <summary>Whether <paramref name="test"/> killed it before, in a kill the history trusts.</summary>
-    public bool TrustsKillBy(string test) => TrustedKill && KnownKillers is { } known && Array.IndexOf(known, test) >= 0;
+    /// <summary>Whether <paramref name="test"/> killed it before, in a kill that needs no second read.</summary>
+    public bool TrustsKillBy(string test) => TrustedKill && IsKnownKiller(test);
+
+    /// <summary>Whether last run saw this very kill, so <paramref name="test"/> needs no clean replay.</summary>
+    public bool SawKillBy(string test) => KillSeenBefore && IsKnownKiller(test);
+
+    private bool IsKnownKiller(string test) => KnownKillers is { } known && Array.IndexOf(known, test) >= 0;
 }
 
 /// <summary>The fresh-worker read a first reading's kill gets, if any. At most one applies.</summary>

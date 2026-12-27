@@ -118,7 +118,7 @@ internal sealed partial class WarmSweep
             covering = sweep.CoveringOf(m);
             leftOut = sweep.RunsNarrowed(m) ? sweep.allCovering(m).Length - covering.Length : 0;
             ranUids = covering;
-            priors = sweep.PriorsOf(m);
+            priors = sweep.priors.Of(m.Id, sweep.FirstTouchLeftWarm, sweep.baseline.OffFlow);
             tmo = sweep.budget.AdaptiveMs(covering);
             inact = sweep.budget.InactivityMs(covering);
             envelope = sweep.budget.EnvelopeCeiling(covering);
@@ -279,7 +279,7 @@ internal sealed partial class WarmSweep
             CleanReplayOn && sweep.sweepKind == SweepKind.Scoring
             && (ranFresh || (!priors.RereadKill && !priors.SurvivedLastRun))
             && ((ranFresh && priors.SurvivedLastRun)
-                || (!priors.TrustedKill && !sweep.replayTrusted.Contains(m.Id)))
+                || !priors.KillSeenBefore)
             && AllReplayable();
 
         // Request an inline clean-replay on a fresh re-read whenever clean-replay is on and all covering tests are
@@ -613,8 +613,7 @@ internal sealed partial class WarmSweep
             }
 
             var decidedFresh = DecidedFresh || FreshRead;
-            if (!decidedFresh && (seenBefore || (sweep.replayTrusted.Contains(m.Id)
-                    && sweep.knownKillers.TryGetValue(m.Id, out var knownBy) && Array.IndexOf(knownBy, killer) >= 0)))
+            if (!decidedFresh && (seenBefore || priors.SawKillBy(killer)))
             {
                 // The history saw this kill by this test last run, under the same code, tests and engine. A
                 // seenBefore kill is counted in KillsTrusted already.

@@ -71,37 +71,6 @@ public class OverlappedRecheckTests
     }
 
     [Test]
-    public async Task A_cold_run_the_warm_read_and_the_second_pass_both_asked_for_is_counted_once()
-    {
-        var dir = Directory.CreateTempSubdirectory("mutato-overlap-count-");
-        try
-        {
-            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
-            File.WriteAllBytes(fakeTests, []);
-            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
-                selection: null, new FakeTimeProvider());
-            var coverage = new CoverageData(
-                new Dictionary<int, string[]> { [1] = ["T1"], [2] = ["T1"] },
-                new Dictionary<string, double> { ["T1"] = 10 },
-                new Dictionary<string, double>());
-            var sweep = new WarmSweep(pool, new CapturingUi(), coverage, [Mut(1), Mut(2)], timeoutSec: 10,
-                suiteWallMs: 100, CancellationToken.None, new VerdictLedger(),
-                confirmCold: (new HashSet<int> { 1, 2 }, Channel.CreateUnbounded<Mutant>().Writer));
-            sweep.DeferToCold(Mut(1), 5, ColdReason.WarmFirst, coldVerdict: false);
-            sweep.DeferToCold(Mut(2), 5, ColdReason.Unreached, coldVerdict: false);
-
-            sweep.UncountSentToCold(2);
-
-            await Assert.That(sweep.Runs.ColdConfirmations).IsEqualTo(1);
-            await Assert.That(sweep.Reads.ToCold).IsEqualTo(0);
-        }
-        finally
-        {
-            dir.Delete(recursive: true);
-        }
-    }
-
-    [Test]
     public async Task PendingRecheck_cancel_and_dispose_signal_worker_and_track_completion()
     {
         var tcs = new TaskCompletionSource<RecheckOutcome>();
@@ -378,95 +347,6 @@ public class OverlappedRecheckTests
             await Assert.That(phases).Contains(("recheck", "done"));
             await Assert.That(phases.IndexOf(("coverage", "done"))).IsLessThan(phases.IndexOf(("recheck", "start")));
             await Assert.That(phases.IndexOf(("sweep", "start"))).IsLessThan(phases.IndexOf(("recheck", "done")));
-        }
-        finally
-        {
-            dir.Delete(recursive: true);
-        }
-    }
-
-    [Test]
-    public async Task ReadLateFirstTouchAsync_prepopulates_covTests_for_reused_mutants_before_starting_lanes()
-    {
-        var dir = Directory.CreateTempSubdirectory("mutato-overlap-late-ft-");
-        try
-        {
-            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
-            File.WriteAllBytes(fakeTests, []);
-            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
-                selection: null, new FakeTimeProvider());
-
-            var m1 = Mut(1);
-            var reusedA = Mut(2);
-            var reusedB = Mut(3);
-            var reusedC = Mut(4);
-            var coverage = new CoverageData(
-                new Dictionary<int, string[]>
-                {
-                    [1] = ["T1"],
-                    [2] = ["T1", "T2"],
-                    [3] = ["T2"],
-                    [4] = ["T1"],
-                },
-                new Dictionary<string, double> { ["T1"] = 10, ["T2"] = 10 },
-                new Dictionary<string, double>());
-            var sweep = new WarmSweep(pool, new CapturingUi(), coverage, [m1], timeoutSec: 10, suiteWallMs: 100,
-                CancellationToken.None, new VerdictLedger());
-
-            await sweep.ReadLateFirstTouchAsync([reusedA, reusedB, reusedC], workers: 2);
-
-            await Assert.That(sweep.CoveringOf(reusedA)).IsEquivalentTo(new[] { "T1", "T2" });
-            await Assert.That(sweep.CoveringOf(reusedB)).IsEquivalentTo(new[] { "T2" });
-            await Assert.That(sweep.CoveringOf(reusedC)).IsEquivalentTo(new[] { "T1" });
-        }
-        finally
-        {
-            dir.Delete(recursive: true);
-        }
-    }
-
-    [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task RerunWidenedAsync_clears_narrowed_survivors_to_Pending_when_aborted_or_worker_cannot_start(
-        bool aborted)
-    {
-        var dir = Directory.CreateTempSubdirectory("mutato-overlap-widened-pending-");
-        try
-        {
-            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
-            File.WriteAllBytes(fakeTests, []);
-            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
-                selection: null, new FakeTimeProvider());
-
-            var m1 = Mut(1);
-            var m2 = Mut(2);
-            var coverage = new CoverageData(
-                new Dictionary<int, string[]>
-                {
-                    [1] = ["T1", "T2"],
-                    [2] = ["T1", "T2"],
-                },
-                new Dictionary<string, double> { ["T1"] = 10, ["T2"] = 10 },
-                new Dictionary<string, double>());
-            var ledger = new VerdictLedger();
-            ledger.Record(1, MutantStatus.Survived, 10);
-            ledger.Record(2, MutantStatus.Survived, 10);
-
-            using var cts = new CancellationTokenSource();
-            if (aborted)
-            {
-                cts.Cancel();
-            }
-
-            var sweep = new WarmSweep(pool, new CapturingUi(), coverage, [m1, m2], timeoutSec: 10, suiteWallMs: 100,
-                cts.Token, ledger,
-                narrowed: new Dictionary<int, string[]> { [1] = ["T1"], [2] = ["T1"] });
-
-            await sweep.RerunWidenedAsync([m1, m2], workers: 2);
-
-            await Assert.That(ledger.StatusOf(1)).IsEqualTo(MutantStatus.Pending);
-            await Assert.That(ledger.StatusOf(2)).IsEqualTo(MutantStatus.Pending);
         }
         finally
         {

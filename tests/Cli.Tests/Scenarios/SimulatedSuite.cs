@@ -65,12 +65,19 @@ internal sealed class SimulatedSuite : IWorkerPool
         }
 
         started++;
-        return Task.FromResult<IWorker?>(new Worker(this, started, start.ActiveMutant is { } id ? mutants[id] : null));
+        var with = start.ActiveMutant is { } id ? $", started with {mutants[id].Name}" : "";
+        return Task.FromResult<IWorker?>(new Worker(this, started, $"worker {started}{with}"));
     }
+
+    /// <summary>Every test in a process of its own with <paramref name="mutant"/> active, in the order they were made,
+    /// as a cold run does. Null when it gave no answer.</summary>
+    public async Task<RunResult?> RunColdAsync(SimulatedMutant mutant) =>
+        (await new Worker(this, 0, "cold run").RunAsync(
+            new RunCommand(mutant.Id, 10_000, 10_000, 0, [.. tests.Keys.Select(t => (t, 10_000))]), 0)).Answer;
 
     long IWorkerPool.LargestProcessBytes() => WorkerMb << 20;
 
-    private sealed class Worker(SimulatedSuite suite, int number, SimulatedMutant? startedWith) : IWorker
+    private sealed class Worker(SimulatedSuite suite, int number, string name) : IWorker
     {
         private readonly List<(SimulatedMutant? Mutant, string Test)> ran = [];
         private int runs, sequence;
@@ -210,8 +217,7 @@ internal sealed class SimulatedSuite : IWorkerPool
             suite.Clock.Advance(TimeSpan.FromMilliseconds(ms));
         }
 
-        private void Say(string what) =>
-            suite.Transcript.Add($"worker {number}{(startedWith is { } m ? $", started with {m.Name}" : "")}: {what}");
+        private void Say(string what) => suite.Transcript.Add($"{name}: {what}");
 
         private string NameOf(int mutant) => mutant == 0 ? "no mutant" : suite.mutants[mutant].Name;
 

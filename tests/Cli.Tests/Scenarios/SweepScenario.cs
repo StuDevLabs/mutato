@@ -27,6 +27,8 @@ internal sealed class SweepScenario
     private readonly Channel<Mutant> cold = Channel.CreateUnbounded<Mutant>();
     private readonly VerdictLedger ledger = new();
     private WarmSweep? sweep;
+    private SweptSuite swept = null!;
+    private SweepPriors priors = SweepPriors.None;
 
     /// <summary>How many lanes the sweep has. With more than one, a hang may be a neighbour's doing.</summary>
     public int Lanes = 1;
@@ -68,12 +70,66 @@ internal sealed class SweepScenario
     /// <summary>The run is stopped (Ctrl-C) as soon as a run in which <paramref name="when"/> held is over.</summary>
     public void IsStoppedAfter(Func<Situation, bool> when) => suite.AfterRun(when, stop.Cancel);
 
+    public void Stop() => stop.Cancel();
+
+    public MutantStatus StatusOf(SimulatedMutant m) => ledger.StatusOf(m.Id);
+
     /// <summary>Runs the warm sweep and asserts what it did.</summary>
     /// <param name="secondPass">The second unmutated pass, when it is still running as the sweep starts.</param>
     public async Task Reads(string expected, Task? secondPass = null)
     {
         await Sweep.RunAsync(Lanes, recheckPending: secondPass);
         await Says(expected);
+    }
+
+    /// <summary>Runs the warm sweep, the cold runs it left and those routed there from the start, and the passes after
+    /// them, and asserts what they did.</summary>
+    public async Task ReadsToTheEnd(string expected)
+    {
+        await Sweep.RunAsync(Lanes);
+        var toCold = suite.Mutants.Where(m => m.Cold).Select(m => m.Mutant).ToList();
+        while (cold.Reader.TryRead(out var m))
+        {
+            toCold.Add(m);
+        }
+
+        await Rechecks.AfterSweepAsync(Sweep, swept, new AfterSweep
+        {
+            Warm = [.. suite.Mutants.Where(m => !m.Cold).Select(m => m.Mutant)],
+            Cold = [.. suite.Mutants.Where(m => m.Cold).Select(m => m.Mutant)],
+            Priors = priors,
+            ColdOutcome = await RunColdAsync(toCold, 1, _ => "cold run"),
+            ColdBudget = ColdBudget.For(swept.WallMs),
+            RunCold = RunColdAsync,
+            Lanes = Lanes,
+            ColdSlots = 1,
+            FreshSlots = 1,
+            Route = _ => "cold run",
+            Eta = new SweepEta(Sweep.PredictedCosts(), toCold.Count, 0, 1, suite.Clock),
+            RunSoFar = () => TimeSpan.Zero,
+        }, run: null);
+        await Says(expected);
+    }
+
+    private async Task<ColdPhaseOutcome> RunColdAsync(
+        IReadOnlyList<Mutant> mutants,
+        int slots,
+        Func<Mutant, string> route)
+    {
+        var outcome = new ColdPhaseOutcome();
+        foreach (var m in mutants)
+        {
+            var r = await suite.RunColdAsync(suite.Mutants.Single(x => x.Id == m.Id));
+            outcome.Ran[m.Id] = true;
+            ledger.Record(m.Id, r is { Failed: 0 } ? MutantStatus.Survived : MutantStatus.Killed, killedBy: r?.KilledBy,
+                reason: $"{route(m)}: {r?.Detail}");
+            if (r is { SnapshotFile: { } file, KilledBy: { } by })
+            {
+                outcome.SnapshotKills.Add(new SnapshotKill(m, [(by, file)], SuiteFinished: false));
+            }
+        }
+
+        return outcome;
     }
 
     /// <summary>Asserts what has been done so far, and how each mutant stands.</summary>
@@ -102,8 +158,9 @@ internal sealed class SweepScenario
             MutantStatus.Survived => $"survived{path}",
             _ when Sweep.SentToCold.TryGetValue(m.Id, out var why) => $"left to a cold run ({why})",
             _ when sentToCold > 0 => "left to a cold run",
+            _ when verdict.Reason is not null => $"unscored{path}",
             _ when Sweep.HeldForAlone.ContainsKey(m.Id) => "held, to be read alone",
-            _ => $"unscored{path}",
+            _ => "unscored",
         };
         return ending
             + (sentToCold > 1 ? $", queued {sentToCold} times" : "")
@@ -120,19 +177,26 @@ internal sealed class SweepScenario
             .Select(m => m.Id)
             .ToHashSet();
 
-        var killedBefore = suite.Mutants.Where(m => m.KilledLastRunBy is not null).ToList();
-        return new WarmSweep(suite, new CapturingUi(), Coverage(), [.. suite.Mutants.Select(m => m.Mutant)],
-            timeoutSec: 10, suiteWallMs: suite.Tests.Sum(t => t.Ms), stop.Token, ledger,
-            confirmCold: (Those(m => m.WarmFirst || m.TypeInitFirst), cold.Writer),
-            rereadKills: Those(m => m.OffFlow),
-            knownKillers: killedBefore.ToDictionary(m => m.Id, m => new[] { m.KilledLastRunBy! }),
-            trustedKills: Those(m => m.KilledLastRunBy is not null && (m.WarmFirst || m.OffFlow)),
-            survivedLastRun: Those(m => m.SurvivedLastRun),
-            replayTrusted: Those(m => m.KilledLastRunBy is not null),
-            killedLastRun: Those(m => m.KilledLastRunBy is not null && !m.WarmFirst && !m.TypeInitFirst),
-            typeInitFirst: Those(m => m.TypeInitFirst),
-            narrowed: suite.Mutants.Where(m => m.OnlyNewTests is not null).ToDictionary(m => m.Id, m => m.OnlyNewTests!),
-            awaitRecheck: Those(m => m.WaitsForSecondPass))
+        var history = suite.Mutants.Where(m => m.KilledLastRunBy is not null).ToList();
+        priors = new SweepPriors
+        {
+            WarmFirst = Those(m => m.WarmFirst || m.TypeInitFirst),
+            TypeInitFirst = Those(m => m.TypeInitFirst),
+            OffFlow = Those(m => m.OffFlow),
+            KnownKillers = history.ToDictionary(m => m.Id, m => new[] { m.KilledLastRunBy! }),
+            KillsSeenBefore = Those(m => m.KilledLastRunBy is not null),
+            SurvivedLastRun = Those(m => m.SurvivedLastRun),
+            KilledLastRun = Those(m => m.KilledLastRunBy is not null && !m.WarmFirst && !m.TypeInitFirst),
+            Narrowed = suite
+                .Mutants
+                .Where(m => m.OnlyNewTests is not null)
+                .ToDictionary(m => m.Id, m => m.OnlyNewTests!),
+            AwaitSecondPass = Those(m => m.WaitsForSecondPass),
+        };
+        swept = new SweptSuite(suite, new CapturingUi(), Coverage(), TimeoutSec: 10, WallMs: suite.Tests.Sum(t => t.Ms),
+            ledger, stop.Token);
+        return new WarmSweep(swept, [.. suite.Mutants.Where(m => !m.Reused && !m.Cold).Select(m => m.Mutant)],
+            SweepKind.Scoring, priors, cold.Writer)
         {
             SharedFailuresOn = ChecksRepeatedFailures,
             FirstTouchLeftWarm = Those(m => m.FirstTouchLeftWarm),

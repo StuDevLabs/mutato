@@ -166,62 +166,6 @@ public class LaneQueueTests
     }
 
     [Test]
-    public async Task Scoring_sweep_marks_mutants_whose_kill_needs_a_fresh_worker_as_fresh_preferring()
-    {
-        var dir = Directory.CreateTempSubdirectory("mutato-prefer-fresh-");
-        try
-        {
-            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
-            File.WriteAllBytes(fakeTests, []);
-            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
-                selection: null, new FakeTimeProvider());
-
-            var mutants = Enumerable.Range(1, 7).Select(id => new Mutant
-            {
-                Id = id,
-                DeclaringType = "T",
-                MethodName = "M",
-                Operator = "Arithmetic",
-                Symbol = "+ -> -",
-                Source = new SourceInfo("A.cs", id, 1, id, 2, "x + 1"),
-            }).ToList();
-
-            var coverage = new CoverageData(
-                mutants.ToDictionary(m => m.Id, _ => new[] { "T1" }),
-                new Dictionary<string, double> { ["T1"] = 10 },
-                new Dictionary<string, double>());
-
-            var coldChannel = Channel.CreateUnbounded<Mutant>();
-            var sweep = new WarmSweep(pool, new PlainRunUi(new FakeTimeProvider()), coverage, mutants,
-                timeoutSec: 10, suiteWallMs: 100, CancellationToken.None, new VerdictLedger(),
-                confirmCold: (new HashSet<int> { 2, 3, 4 }, coldChannel.Writer),
-                typeInitFirst: new HashSet<int> { 3 },
-                rereadKills: new HashSet<int> { 5, 6 },
-                trustedKills: new HashSet<int> { 4, 6 },
-                survivedLastRun: new HashSet<int> { 7 });
-
-            // 1: ordinary warm mutant.
-            await Assert.That(sweep.PrefersFreshWorker(1)).IsFalse();
-            // 2: warm-first mutant — inline clean replay vouches for clean kills without a fresh-worker respawn.
-            await Assert.That(sweep.PrefersFreshWorker(2)).IsFalse();
-            // 3: type-initializer warm-first mutant — its kill is not re-read.
-            await Assert.That(sweep.PrefersFreshWorker(3)).IsFalse();
-            // 4: warm-first with a trusted known kill — its kill is not re-read.
-            await Assert.That(sweep.PrefersFreshWorker(4)).IsFalse();
-            // 5: off-flow mutant whose kill would re-read in a fresh worker.
-            await Assert.That(sweep.PrefersFreshWorker(5)).IsTrue();
-            // 6: off-flow with a trusted known kill — its kill is not re-read.
-            await Assert.That(sweep.PrefersFreshWorker(6)).IsFalse();
-            // 7: last-run survivor whose kill is re-read in a fresh worker.
-            await Assert.That(sweep.PrefersFreshWorker(7)).IsTrue();
-        }
-        finally
-        {
-            dir.Delete(recursive: true);
-        }
-    }
-
-    [Test]
     public async Task EnqueueFresh_hands_promoted_items_to_fresh_workers_first()
     {
         var q = new LaneQueue<int>([1, 2]);

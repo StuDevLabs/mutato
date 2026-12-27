@@ -54,7 +54,7 @@ internal sealed partial class WarmSweep
     // the full covering tests scheduled for subsequent readings, while decidedFull tracks mutants actually settled by
     // a full-covering-test reading (kept separate so widening mid-sweep does not hide an already-settled or in-flight
     // narrowed survivor from reconciliation).
-    private readonly IReadOnlyDictionary<int, string[]> narrowed;
+    private IReadOnlyDictionary<int, string[]> NarrowedTests => priors.Narrowed;
     private readonly ConcurrentDictionary<int, string[]> widened = new();
     private readonly ConcurrentDictionary<int, byte> decidedFull = new();
     private readonly Func<Mutant, string[]> allCovering;
@@ -77,16 +77,9 @@ internal sealed partial class WarmSweep
     private bool NothingLeft => routesKnown.IsCompleted && queue.IsEmpty;
 
     private readonly CancellationToken abort;
-    // Mutants also hit outside any test, and where the ones that get through their named
-    // tests go next. Empty for a sweep with nothing to confirm, and for the audit.
-    private readonly IReadOnlySet<int> confirmCold;
+    private readonly SweepPriors priors;
+    // Where the mutants a cold run must decide go. Null for a sweep with none to send there.
     private readonly ChannelWriter<Mutant>? coldQueue;
-    // Mutants hit off their test's flow, attributed to the running test: decided warm, but a kill
-    // repeats in a fresh worker as a warm-first one does.
-    private readonly IReadOnlySet<int> rereadKills;
-    // The warm-first mutants there for a hit under a type initializer alone. Only their survivors owe the cold
-    // run: a kill is the mutant's own code failing a test in it, as any warm kill is, so it isn't read twice.
-    private readonly IReadOnlySet<int> typeInitFirst;
     // Where this sweep's verdicts land. The run's ledger for the scoring pass; the audit
     // pass records into its own, so re-deciding a mutant never disturbs a reported verdict.
     private readonly VerdictLedger ledger;
@@ -105,15 +98,6 @@ internal sealed partial class WarmSweep
     // The coverage pass's tests that skip themselves at run time: each RUN marks them, and a run's skips
     // count as having run for those alone.
     private readonly CoverageData baseline;
-    private readonly IReadOnlyDictionary<int, string[]> knownKillers;
-    // Kills the history saw before on the same known test: no second reading when this run's repeats it.
-    private readonly IReadOnlySet<int> trustedKills;
-    // Warm mutants the history saw survive last run: a kill now is read again in a fresh worker.
-    private readonly IReadOnlySet<int> survivedLastRun;
-    // Warm mutants the history saw killed under the same code and tests: a survivor now is read again in a
-    // fresh worker, where no earlier mutant has filled a cache the mutant would build.
-    private readonly IReadOnlySet<int> killedLastRun;
-
     /// <summary>The unreached recheck is on unless MUTATO_UNREACHED_RECHECK=0.</summary>
     public static readonly bool UnreachedRecheckOn = EnvKnobs.UnreachedRecheck.Value != "0";
 
@@ -177,9 +161,6 @@ internal sealed partial class WarmSweep
     /// active. A test that fails there (it needs a sibling's setup, or fails on a second run in one process) would
     /// otherwise cost every kill it scores two fresh workers, so its kills are not replayed.</summary>
     private readonly ConcurrentDictionary<string, bool> replayable = new(StringComparer.Ordinal);
-    // Kills the history saw before on the same known test, under the same rules as trustedKills but for every warm
-    // mutant: a repeat of one needs no replay.
-    private readonly IReadOnlySet<int> replayTrusted;
     /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying.</summary>
     public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
     /// <summary>Survivors the unreached recheck or the first-touch read would have read again but didn't
@@ -283,9 +264,9 @@ internal sealed partial class WarmSweep
                 return;
             }
             firstTouchLeftWarm = leftWarm;
-            if (failedIdempotence && narrowed.Count > 0)
+            if (failedIdempotence && NarrowedTests.Count > 0)
             {
-                foreach (var id in narrowed.Keys)
+                foreach (var id in NarrowedTests.Keys)
                 {
                     if (warmById.TryGetValue(id, out var m))
                     {
@@ -476,47 +457,35 @@ internal sealed partial class WarmSweep
     public IReadOnlyList<WarmTimeShare.Group> TimeShareByClass(CoverageData coverage) =>
         WarmTimeShare.Top(covTests.Values, caseMs, budget.PerTestMs, u => WarmTimeShare.ClassOf(u, coverage));
 
-    public WarmSweep(IWorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
-        double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
-        (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null,
-        IReadOnlySet<int>? rereadKills = null,
-        IReadOnlyDictionary<int, string[]>? knownKillers = null,
-        IReadOnlySet<int>? trustedKills = null,
-        IReadOnlySet<int>? survivedLastRun = null,
-        IReadOnlySet<int>? replayTrusted = null,
-        IReadOnlySet<int>? killedLastRun = null,
-        IReadOnlyList<Mutant>? fileSiblings = null,
-        IReadOnlySet<int>? typeInitFirst = null,
-        IReadOnlyDictionary<int, string[]>? narrowed = null,
-        IReadOnlySet<int>? awaitRecheck = null)
+    /// <param name="mutants">The mutants it reads.</param>
+    /// <param name="coldQueue">Where a mutant goes that only a cold run can decide; null for a sweep that sends
+    /// none.</param>
+    /// <param name="fileSiblings">The mutants whose tests a first-touch read borrows for its file, where that is more
+    /// than <paramref name="mutants"/>.</param>
+    public WarmSweep(SweptSuite suite, IReadOnlyList<Mutant> mutants, SweepKind kind = SweepKind.Scoring,
+        SweepPriors? priors = null, ChannelWriter<Mutant>? coldQueue = null, IReadOnlyList<Mutant>? fileSiblings = null)
     {
-        this.narrowed = narrowed ?? new Dictionary<int, string[]>();
-        this.killedLastRun = killedLastRun ?? new HashSet<int>();
-        this.typeInitFirst = typeInitFirst ?? new HashSet<int>();
-        this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
-        this.replayTrusted = replayTrusted ?? new HashSet<int>();
-        this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
-        this.trustedKills = trustedKills ?? new HashSet<int>();
-        this.pool = pool;
+        this.priors = priors ??= SweepPriors.None;
+        this.coldQueue = coldQueue;
+        pool = suite.Pool;
+        ui = suite.Ui;
+        abort = suite.Abort;
+        ledger = suite.Ledger;
         sweepBegan = pool.Time.GetTimestamp();
-        this.ui = ui;
-        this.abort = abort;
-        this.ledger = ledger;
         sweepKind = kind;
         auditPass = kind != SweepKind.Scoring;
-        this.confirmCold = confirmCold?.Ids ?? new HashSet<int>();
-        coldQueue = confirmCold?.Queue;
-        this.rereadKills = rereadKills ?? new HashSet<int>();
-        budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs, coverage.SetUp);
+        var coverage = suite.Coverage;
+        budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, suite.TimeoutSec, suite.WallMs,
+            coverage.SetUp);
         caseMs = coverage.CaseMs;
         baseline = coverage;
         allCovering = m => Ordered(m, coverage.Map[m.Id]);
-        warmById = warmCovered.ToDictionary(m => m.Id);
-        covTests = warmCovered.ToDictionary(m => m.Id,
-            m => this.narrowed.TryGetValue(m.Id, out var left) ? Ordered(m, left) : allCovering(m));
+        warmById = mutants.ToDictionary(m => m.Id);
+        covTests = mutants.ToDictionary(m => m.Id,
+            m => priors.Narrowed.TryGetValue(m.Id, out var left) ? Ordered(m, left) : allCovering(m));
         classesOf = m => CoveringOf(m).Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
             .Distinct(StringComparer.Ordinal);
-        warmByFile = (fileSiblings ?? warmCovered).ToLookup(FileOf, StringComparer.Ordinal);
+        warmByFile = (fileSiblings ?? mutants).ToLookup(FileOf, StringComparer.Ordinal);
         // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
         // overlap the fast body across the pool instead of trailing into an idle drain.
         // In the scoring sweep, mutants whose kill would otherwise require a fresh-worker re-read
@@ -531,11 +500,11 @@ internal sealed partial class WarmSweep
         // The alone re-score keeps its caller's order, most doubtful first, since it may stop part way.
         IEnumerable<Mutant> ordered = kind switch
         {
-            SweepKind.AloneRescore => warmCovered,
-            SweepKind.Audit => warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id])),
-            _ => warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])),
+            SweepKind.AloneRescore => mutants,
+            SweepKind.Audit => mutants.OrderBy(m => budget.AdaptiveMs(covTests[m.Id])),
+            _ => mutants.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])),
         };
-        var held = ordered.ToLookup(m => awaitRecheck?.Contains(m.Id) == true);
+        var held = ordered.ToLookup(m => priors.AwaitSecondPass.Contains(m.Id));
         waiting = [.. held[true]];
         foreach (var w in waiting)
         {
@@ -543,7 +512,7 @@ internal sealed partial class WarmSweep
         }
         if (kind == SweepKind.Scoring)
         {
-            var byFresh = held[false].ToLookup(m => PrefersFreshWorker(m.Id));
+            var byFresh = held[false].ToLookup(m => priors.WantsFreshWorker(m.Id, CleanReplayOn));
             queue = new LaneQueue<QueuedMutant>(
                 byFresh[false].Select(m => new QueuedMutant(m, 0)),
                 byFresh[true].Select(m => new QueuedMutant(m, 0)));
@@ -558,7 +527,7 @@ internal sealed partial class WarmSweep
         // pay for every cheaper test ahead of it.
         string[] Ordered(Mutant m, string[] uids)
         {
-            var first = knownKillers?.GetValueOrDefault(m.Id) ?? [];
+            var first = priors.KnownKillers.GetValueOrDefault(m.Id) ?? [];
             return uids
                 .Where(u => u != CoverageMap.Sentinel)
                 .OrderBy(u => Array.IndexOf(first, u) is var i && i >= 0 ? i : int.MaxValue)
@@ -572,7 +541,7 @@ internal sealed partial class WarmSweep
     internal string[] CoveringOf(Mutant m) => widened.GetValueOrDefault(m.Id) ?? covTests[m.Id];
 
     /// <summary>Whether a lane runs only some of the tests covering <paramref name="m"/>.</summary>
-    internal bool RunsNarrowed(Mutant m) => narrowed.ContainsKey(m.Id) && !widened.ContainsKey(m.Id);
+    internal bool RunsNarrowed(Mutant m) => NarrowedTests.ContainsKey(m.Id) && !widened.ContainsKey(m.Id);
 
     private void Widen(Mutant m) => widened.TryAdd(m.Id, allCovering(m));
 
@@ -583,7 +552,7 @@ internal sealed partial class WarmSweep
     /// <summary>The narrowed mutants that have not yet been decided by a full-covering-test reading: retained until a
     /// full reading settles them, even if <see cref="Widen"/> already scheduled full tests for later readings.
     /// </summary>
-    public HashSet<int> DecidedNarrowed() => narrowed.Keys.Where(id => !decidedFull.ContainsKey(id)).ToHashSet();
+    public HashSet<int> DecidedNarrowed() => NarrowedTests.Keys.Where(id => !decidedFull.ContainsKey(id)).ToHashSet();
 
     /// <summary>Runs each named test by itself under its mutant. Tests that share a snapshot file run
     /// one after another, so nothing here can collide. <paramref name="freshWorkers"/> makes the mutant
@@ -1820,29 +1789,6 @@ internal sealed partial class WarmSweep
             queue.EnqueueFresh(new QueuedMutant(other, 0));
         }
     }
-
-    /// <summary>Whether a kill of <paramref name="mutantId"/> would trigger a fresh-worker re-read unless its first
-    /// reading already runs in a fresh worker.</summary>
-    internal bool PrefersFreshWorker(int mutantId) =>
-        ((!CleanReplayOn && confirmCold.Contains(mutantId) && !typeInitFirst.Contains(mutantId))
-            || rereadKills.Contains(mutantId))
-            && !trustedKills.Contains(mutantId)
-        || survivedLastRun.Contains(mutantId);
-
-    /// <summary>What the history and the routing say about <paramref name="m"/>, for <see cref="RecheckPlan"/>.</summary>
-    private MutantPriors PriorsOf(Mutant m) =>
-        IsLeftToFirstTouch(m)
-            ? Priors(m) with { WarmFirst = false, TypeInitFirst = false, RereadKill = baseline.OffFlow.Contains(m.Id) }
-            : Priors(m);
-
-    private MutantPriors Priors(Mutant m) =>
-        new(confirmCold.Contains(m.Id), rereadKills.Contains(m.Id), typeInitFirst.Contains(m.Id),
-            trustedKills.Contains(m.Id), knownKillers.GetValueOrDefault(m.Id), survivedLastRun.Contains(m.Id),
-            killedLastRun.Contains(m.Id), FirstTouchLeftWarm.Contains(m.Id));
-
-    // Warm-first for a type initializer when it was routed, and first-touch once the overlapped recheck landed: the
-    // first-touch read decides it, as SuiteRoutes.Settle routes it.
-    private bool IsLeftToFirstTouch(Mutant m) => typeInitFirst.Contains(m.Id) && FirstTouchLeftWarm.Contains(m.Id);
 
     private async Task DriveLaneAsync(int number, LaneGap gap)
     {

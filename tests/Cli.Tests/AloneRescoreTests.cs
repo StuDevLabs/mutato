@@ -338,36 +338,5 @@ public class AloneRescoreTests
         var order = Rechecks.AloneTestOrder(held);
         await Assert.That(order.Keys).IsEquivalentTo([1]);
         await Assert.That(order[1]).IsEquivalentTo(["SlowTrigger"]);
-
-        var dir = Directory.CreateTempSubdirectory("mutato-alone-order-");
-        try
-        {
-            var fakeTests = Path.Combine(dir.FullName, "Fake.Tests.dll");
-            File.WriteAllBytes(fakeTests, []);
-            using var pool = new WorkerPool(fakeTests, typeof(WorkerPool).Assembly.Location, host: null,
-                selection: null, new FakeTimeProvider());
-
-            var coverage = new CoverageData(
-                new Dictionary<int, string[]>
-                {
-                    [1] = ["Fast", "Medium", "SlowTrigger"],
-                    [2] = ["Fast", "Medium", "SlowTrigger"],
-                },
-                new Dictionary<string, double> { ["Fast"] = 5, ["Medium"] = 20, ["SlowTrigger"] = 500 },
-                new Dictionary<string, double>());
-
-            var sweep = new WarmSweep(pool, new PlainRunUi(new FakeTimeProvider()), coverage, [m1, m2],
-                timeoutSec: 10, suiteWallMs: 525, CancellationToken.None, new VerdictLedger(),
-                SweepKind.AloneRescore, knownKillers: order);
-
-            await Assert.That(sweep.CoveringOf(m1))
-                .IsEquivalentTo(["SlowTrigger", "Fast", "Medium"], CollectionOrdering.Matching);
-            await Assert.That(sweep.CoveringOf(m2))
-                .IsEquivalentTo(["Fast", "Medium", "SlowTrigger"], CollectionOrdering.Matching);
-        }
-        finally
-        {
-            dir.Delete(recursive: true);
-        }
     }
 }

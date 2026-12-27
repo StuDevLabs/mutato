@@ -99,6 +99,12 @@ internal sealed class SimulatedMutant(string name, Mutant mutant)
     /// unchanged.</summary>
     public string[]? OnlyNewTests;
 
+    /// <summary>Its verdict comes from the history, so the sweep doesn't read it.</summary>
+    public bool Reused;
+
+    /// <summary>It is routed to a cold run from the start.</summary>
+    public bool Cold;
+
     /// <summary>Only the second unmutated pass can say how it is read, so it waits for that.</summary>
     public bool WaitsForSecondPass;
 

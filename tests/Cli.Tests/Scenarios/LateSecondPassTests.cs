@@ -167,4 +167,65 @@ public class LateSecondPassTests
             Waiting: survived (warm lane)
             """);
     }
+
+    [Test]
+    public async Task A_first_touch_mutant_whose_verdict_was_reused_gets_its_files_read_too()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var other = s.Mutant("Other");
+        table.Reused = true;
+        s.Test("Fills_table").Covers(table);
+        s.Test("Unrelated").Covers(other);
+        await s.Sweep.RunAsync(1);
+
+        s.Sweep.SetFirstTouchLeftWarm(new HashSet<int> { table.Id });
+        await s.Sweep.ReadLateFirstTouchAsync([table.Mutant], workers: 2);
+
+        await s.Says("""
+            worker 1: Other → Unrelated passed
+            worker 2: Table → Unrelated passed without running the mutant's code
+            Table: survived (fresh worker, a first-touch survivor left warm read a second time with its file's tests)
+            Other: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_survivor_it_leaves_nothing_to_read_again_in_is_unscored(bool stopped)
+    {
+        var s = new SweepScenario();
+        s.Suite.WorkersThatStart = 1;
+        var guard = s.Mutant("Guard");
+        guard.OnlyNewTests = ["New"];
+        s.Test("Old", ms: 1).Covers(guard);
+        s.Test("New").Covers(guard);
+        await s.Sweep.RunAsync(1);
+        if (stopped)
+        {
+            s.Stop();
+        }
+
+        await s.Sweep.RerunWidenedAsync([guard.Mutant], workers: 1);
+
+        await Assert.That(s.StatusOf(guard)).IsEqualTo(MutantStatus.Pending);
+    }
+
+    [Test]
+    public async Task A_cold_run_it_and_the_warm_read_both_asked_for_is_counted_once()
+    {
+        var s = new SweepScenario();
+        var before = s.Mutant("Before");
+        var global = s.Mutant("Global");
+        var unreached = s.Mutant("Unreached");
+        global.WarmFirst = true;
+        s.Test("Checks").Covers(before, global, unreached).MissesTheMutant(when: run => run.Is(unreached));
+        await s.Sweep.RunAsync(1);
+        await Assert.That((s.Sweep.Runs.ColdConfirmations, s.Sweep.Reads.ToCold)).IsEqualTo((1, 1));
+
+        s.Sweep.UncountSentToCold(unreached.Id);
+
+        await Assert.That((s.Sweep.Runs.ColdConfirmations, s.Sweep.Reads.ToCold)).IsEqualTo((1, 0));
+    }
 }
