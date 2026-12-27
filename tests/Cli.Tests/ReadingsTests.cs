@@ -25,7 +25,7 @@ public class ReadingsTests
         {
             CarriedFrom = 7
         }, "killer asserting replayable", false, false),
-        ("a snapshot file's", Failed with { SnapshotFile = "a.txt" }, "killer asserting replayable", true, false),
+        ("a snapshot file's", Failed with { Collision = "a.txt" }, "killer asserting replayable", true, false),
         ("one no test is named for", Failed with { KilledBy = null }, "", true, true),
         ("a timeout", Failed with { Cancelled = true }, "", false, false),
         ("a pass", new RunResult(1, 1, 0, Cancelled: false), "", false, false),

@@ -49,6 +49,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Build/OutputFolder.cs",
         "src/Mutato.Cli/Build/OutputFolderPrint.cs",
         "src/Mutato.Cli/Sweep/TestHostEnv.cs",
+        "src/Mutato.Cli/Infra/TestSlot.cs",
         // How the instrumented build is made and loaded: a stale cache, a wrong id base or another code generator all
         // run a different mutant under the same key.
         "src/Mutato.Cli/Build/BuildTooling.cs",
@@ -91,7 +92,7 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Sweep/ColdPhaseOutcome.cs",
         "src/Mutato.Cli/Sweep/Rechecks.cs",
         "src/Mutato.Cli/Sweep/HeldKill.cs",
-        "src/Mutato.Cli/Sweep/SnapshotKill.cs",
+        "src/Mutato.Cli/Sweep/CollisionKill.cs",
         "src/Mutato.Cli/Sweep/DriftDetector.cs",
         "src/Mutato.Cli/Sweep/ColdOutput.cs",
         "src/Mutato.Cli/Sweep/ColdProbePlan.cs",

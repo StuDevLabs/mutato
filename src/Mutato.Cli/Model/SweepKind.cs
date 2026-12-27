@@ -7,8 +7,8 @@ internal enum SweepKind
     Scoring,
     /// <summary>The isolation audit: its own ledger, in the opposite order.</summary>
     Audit,
-    /// <summary>Kills that named a snapshot file, decided again with nothing else running.</summary>
-    SnapshotRecheck,
+    /// <summary>Kills that named a snapshot file or a port in use, decided again with nothing else running.</summary>
+    CollisionRecheck,
     /// <summary>Kills taken as read whose failure a fresh worker later failed to repeat for another mutant
     /// (<see cref="Coverage.SharedFailures{T}"/>), each decided again in a fresh worker.</summary>
     SharedFailureRecheck,

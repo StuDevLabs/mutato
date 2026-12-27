@@ -121,8 +121,8 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// <see cref="Detail"/> name the first failing test and its message when a test failed:
 /// the report's <c>killedBy</c>/<c>statusReason</c>, so a disputed kill can be traced to the test
 /// that scored it. They ride after a tab because a uid may contain spaces.
-/// <see cref="SnapshotFile"/> is the snapshot file the full message named, which the capped detail
-/// may no longer show (see <see cref="SnapshotFiles"/>). <see cref="RunMs"/> is the worker's own time on
+/// <see cref="Collision"/> is what the full message says the test may have collided on with another process, which the
+/// capped detail may no longer show (see <see cref="Collisions"/>). <see cref="RunMs"/> is the worker's own time on
 /// this command and <see cref="TestMs"/> the time its tests reported, which is what splits a mutant's cost
 /// into dispatch, host and test time. <see cref="MessageHash"/> tells apart two kills whose full messages
 /// differ past the capped detail. All three are for the run trace and never decide a verdict.
@@ -136,7 +136,7 @@ internal sealed record RunCommand(int MutantId, int TimeoutMs, int InactivityMs,
 /// because a sibling test failed to unwind after bail: the orchestrator must replace the worker rather than
 /// reusing it for clean replay or the next mutant.</summary>
 internal readonly record struct RunResult(int MutantId, int Passed, int Failed, bool Cancelled,
-    string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? SnapshotFile = null,
+    string? KilledBy = null, string? Detail = null, int CarriedFrom = 0, string? Collision = null,
     double? RunMs = null, double? TestMs = null, string? MessageHash = null, bool GuardKill = false,
     int Skipped = 0, int? PassedTests = null, Reach Reach = default, CleanReplayOutcome? CleanReplay = null,
     bool WorkerExiting = false)
@@ -158,7 +158,7 @@ internal readonly record struct RunResult(int MutantId, int Passed, int Failed, 
                 KilledBy: parts.Length > 1 && parts[1].Length > 0 ? parts[1] : null,
                 Detail: parts.Length > 2 && parts[2].Length > 0 ? parts[2] : null,
                 CarriedFrom: f.Length > 5 && int.TryParse(f[5], out var from) ? from : 0,
-                SnapshotFile: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null,
+                Collision: parts.Length > 3 && parts[3].Length > 0 ? parts[3] : null,
                 RunMs: f.Length > 6 ? Millis(f[6]) : null,
                 TestMs: f.Length > 7 ? Millis(f[7]) : null,
                 MessageHash: f.Length > 8 && f[8].Length > 0 && f[8] != "-" ? f[8] : null,
@@ -430,7 +430,7 @@ internal static class WorkerProtocol
         $"RES {mutantId} {passed} {failed} {(cancelled ? 1 : guardKill ? 2 : 0)} {carriedFrom}"
         + ResTail(runMs, testMs, messageHash, skipped, passedTests, reach, cleanReplay, workerExiting)
         + (killedBy is null && detail is null ? "" : $"\t{OneField(killedBy)}\t{OneField(detail, MaxDetailChars)}")
-        + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
+        + (Collisions.NameIn(detail) is { } collision ? "\t" + collision : "");
 
     // The optional positional fields after carriedFrom: each "-" when absent but a later one is present, and
     // the absent ones at the end left off.

@@ -26,10 +26,22 @@ internal sealed partial class WarmSweep
     public static bool FreshWorkerEach(SweepKind kind) =>
         kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore or SweepKind.UnstableTestRecheck;
 
+    /// <summary>Set, this sweep reads each mutant in a fresh worker whatever its kind: what an earlier one left
+    /// behind, such as an open port, would decide the next.</summary>
+    public bool FreshWorkers
+    {
+        get; init;
+    }
+
+    private bool FreshEach => FreshWorkers || FreshWorkerEach(sweepKind);
+
+    // How long a killed worker gets to exit before the next one starts, where it has to run alone.
+    private const int AloneExitWaitMs = 10_000;
+
     private string SweepTag => sweepKind switch
     {
         SweepKind.Audit => SweepTags.Audit,
-        SweepKind.SnapshotRecheck => SweepTags.Snapshot,
+        SweepKind.CollisionRecheck => SweepTags.Snapshot,
         SweepKind.SharedFailureRecheck => SweepTags.SharedFailure,
         SweepKind.AloneRescore => SweepTags.Alone,
         SweepKind.UnstableTestRecheck => SweepTags.UnstableTest,
@@ -37,7 +49,7 @@ internal sealed partial class WarmSweep
     };
 
     /// <summary>The phase this sweep's work is traced under. Set before each run of it, because a
-    /// sweep's snapshot recheck happens in a later phase than its scoring.</summary>
+    /// sweep's collision recheck happens in a later phase than its scoring.</summary>
     public Activity? TracePhase
     {
         get; set;
@@ -367,7 +379,7 @@ internal sealed partial class WarmSweep
         sweepBegan = pool.Time.GetTimestamp();
         sweepKind = kind;
         auditPass = kind != SweepKind.Scoring;
-        sendsCold = kind is SweepKind.Scoring or SweepKind.SnapshotRecheck;
+        sendsCold = kind is SweepKind.Scoring or SweepKind.CollisionRecheck;
         Cold = new ColdHandover(ledger, Doubts, auditPass ? null : ui, (why, n) => Interlocked.Add(
             ref ColdCounter(why),
             n),
@@ -452,18 +464,20 @@ internal sealed partial class WarmSweep
     /// </summary>
     public HashSet<int> DecidedNarrowed() => NarrowedTests.Keys.Where(id => !decidedFull.ContainsKey(id)).ToHashSet();
 
-    /// <summary>Runs each named test by itself under its mutant. Tests that share a snapshot file run
+    /// <summary>Runs each named test by itself under its mutant. Tests that collide on one thing run
     /// one after another, so nothing here can collide. <paramref name="freshWorkers"/> makes the mutant
     /// the first thing to touch its code, from before the suite is discovered. Each lane holds one worker at most, so this never has more
     /// test processes alive than the sweep did.</summary>
-    public async Task<AloneResults> RunAloneAsync(IReadOnlyList<SnapshotKill> kills, int lanes, bool freshWorkers,
+    public async Task<AloneResults> RunAloneAsync(IReadOnlyList<CollisionKill> kills, int lanes, bool freshWorkers,
         CancellationToken abort)
     {
         var results = new AloneResults();
-        var groups = new ConcurrentQueue<List<(Mutant M, string Uid)>>(GroupBySharedFile(kills));
+        var groups = new ConcurrentQueue<List<(Mutant M, string Uid)>>(GroupByCollision(kills));
         await Task.WhenAll(Enumerable.Range(0, lanes).Select(async lane =>
         {
             IWorker? worker = null;
+            // Set once a worker outlived its kill: it may still have a port, so no later failure here is certain.
+            var lingering = false;
             while (groups.TryDequeue(out var group))
             {
                 foreach (var (m, uid) in group)
@@ -491,14 +505,15 @@ internal sealed partial class WarmSweep
                     }
 
                     var r = run.Answer;
-                    if (r is { } failed && r.FailedByItself)
+                    if (r is { } failed && r.FailedByItself && !lingering)
                     {
                         results.Killers[m.Id] = (failed.KilledBy ?? uid, failed.Detail);
                         results.Failed[m.Id] = 0;
                     }
                     else if (!r.AllPassed(1))
                     {
-                        // Out of budget proves nothing: a first run has all its JIT to do.
+                        // Out of budget proves nothing: a first run has all its JIT to do. Nor does a failure beside
+                        // a worker that hasn't exited.
                         results.NoAnswer[m.Id] = 0;
                     }
 
@@ -506,11 +521,14 @@ internal sealed partial class WarmSweep
                     if (freshWorkers || r is null or { CarriedFrom: > 0 } or { WorkerExiting: true })
                     {
                         worker.Kill("alone-done");
+                        // The kill is a signal: until the worker exits, it still has the ports its tests opened.
+                        lingering |= worker.ExitCodeWithin(AloneExitWaitMs) is null;
                         worker = null;
                     }
                 }
             }
             worker?.Kill("alone-done");
+            worker?.ExitCodeWithin(AloneExitWaitMs);
 
             async Task<WorkerRun?> RunAsync(IWorker? on, Mutant m, string uid) => on is null
                 ? null
@@ -525,7 +543,7 @@ internal sealed partial class WarmSweep
 
     /// <summary>One group per set of tests and files that overlap. A mutant can change the name a test
     /// writes to, so one test can turn up under two names and still mustn't run twice at once.</summary>
-    private static IEnumerable<List<(Mutant M, string Uid)>> GroupBySharedFile(IReadOnlyList<SnapshotKill> kills)
+    private static IEnumerable<List<(Mutant M, string Uid)>> GroupByCollision(IReadOnlyList<CollisionKill> kills)
     {
         var parent = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -541,12 +559,12 @@ internal sealed partial class WarmSweep
             return x;
         }
 
-        var runs = kills.SelectMany(k => k.Failures.Select(f => (k.M, f.Uid, f.File))).ToList();
+        var runs = kills.SelectMany(k => k.Failures.Select(f => (k.M, f.Uid, f.On))).ToList();
         foreach (var (_, uid, file) in runs)
         {
             parent[Root("test:" + uid)] = Root("file:" + file);
         }
-        return runs.GroupBy(r => Root("file:" + r.File), StringComparer.OrdinalIgnoreCase)
+        return runs.GroupBy(r => Root("file:" + r.On), StringComparer.OrdinalIgnoreCase)
             .Select(g => g.Select(r => (r.M, r.Uid)).ToList());
     }
 
@@ -725,7 +743,7 @@ internal sealed partial class WarmSweep
     /// <summary>
     /// The known-killer rule: <paramref name="uids"/> alone, in a fresh worker started with the mutant active, so
     /// static initialization runs mutated as it does in a cold one-shot. Only a clean failure counts (not a
-    /// timeout, a carried exception or a snapshot), and only from tests that pass alone with no mutant active,
+    /// timeout, a carried exception or a collision), and only from tests that pass alone with no mutant active,
     /// checked once per run: a test that depends on what ran before it fails alone whatever the mutant does. The
     /// worker gets <see cref="ColdProbePlan.ReadyTimeoutMs"/> to start, not <paramref name="cold"/>'s hard kill:
     /// the mutant is active through discovery, where a cold mutant's static initialization runs, and a hang there
@@ -768,7 +786,7 @@ internal sealed partial class WarmSweep
     public async Task<(bool Passed, string? FailedBy)> PassesUnmutatedAsync(string[] uids)
     {
         var (_, result) = await RunFreshAsync(0, uids, SweepTags.UnstableTestControl, TracePhase);
-        if (result is not { Cancelled: false, SnapshotFile: null } r || r.UnderRan(uids.Length))
+        if (result is not { Cancelled: false, Collision: null } r || r.UnderRan(uids.Length))
         {
             return (false, null);
         }
@@ -996,7 +1014,7 @@ internal sealed partial class WarmSweep
             worker.Kill(why);
             // The kill is a signal: wait for the exit, so the next holder's tests start alone. A worker that
             // outlives it (stuck in the kernel, or the kill failed) could still write, so nothing runs after it.
-            if (worker.ExitCodeWithin(10_000) is null)
+            if (worker.ExitCodeWithin(AloneExitWaitMs) is null)
             {
                 oneRun.Break();
             }
@@ -1567,6 +1585,11 @@ internal sealed partial class WarmSweep
     {
         gap.Open();
         worker?.Kill(why);
+        if (FreshEach)
+        {
+            // The kill is a signal: until the worker exits, it still has the ports its tests opened.
+            worker?.ExitCodeWithin(AloneExitWaitMs);
+        }
         if (abort.IsCancellationRequested || (!midMutant && (laneQueue?.IsEmpty ?? NothingLeft)))
         {
             return null;
@@ -1582,7 +1605,7 @@ internal sealed partial class WarmSweep
         {
             var next = await pool.StartAsync(new WorkerStart(why)
             {
-                SharesLaneFolder = !midMutant && !ownFolder && !FreshWorkerEach(sweepKind),
+                SharesLaneFolder = !midMutant && !ownFolder && !FreshEach,
             });
             if (next is not null && worker is not null)
             {
@@ -1669,7 +1692,7 @@ internal sealed partial class WarmSweep
         // A sweep that reads each mutant where nothing ran before it starts its lanes in copies of their own too.
         var first = await pool.StartAsync(new WorkerStart(sweepKind == SweepKind.Scoring ? "lane" : SweepTag)
         {
-            SharesLaneFolder = !FreshWorkerEach(sweepKind),
+            SharesLaneFolder = !FreshEach,
         });
         if (first is null)
         {

@@ -28,7 +28,7 @@ internal static class ColdVerdict
     private const string KilledByMarker = "mutato-killed-by\t";
 
     /// <summary>Written after the killed-by lines when the worker ran every test, because all it saw
-    /// were failures on snapshot files: the rest of the suite has already been answered for.</summary>
+    /// were failures another process could have caused (<see cref="Collisions"/>): the rest of the suite has already been answered for.</summary>
     public const string SuiteFinishedLine = "mutato-suite-finished";
 
     /// <summary>How many tests a cold worker got through, for the run trace. A verdict never reads it.</summary>
@@ -57,10 +57,10 @@ internal static class ColdVerdict
         KilledByMarker + WorkerProtocol.OneField(uid) + "\t" + WorkerProtocol.OneField(
             detail,
             WorkerProtocol.MaxDetailChars)
-        + (SnapshotFiles.NameIn(detail) is { } snapshot ? "\t" + snapshot : "");
+        + (Collisions.NameIn(detail) is { } collision ? "\t" + collision : "");
 
     /// <summary>The first killed-by line in a one-shot's stderr, or null when it wrote none.</summary>
-    public static (string Uid, string? Detail, string? SnapshotFile)? ParseKilledBy(string? stderr)
+    public static (string Uid, string? Detail, string? Collision)? ParseKilledBy(string? stderr)
     {
         if (stderr is null)
         {

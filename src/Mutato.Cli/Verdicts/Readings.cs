@@ -26,9 +26,9 @@ internal static class Readings
         /// worker, and not on a deadline.</summary>
         public bool FailedByItself => run is { Failed: > 0, Cancelled: false, CarriedFrom: 0 } r && !r.IsDeadlineKill;
 
-        /// <summary>A failure that is evidence wherever it was read: <c>FailedByItself</c>, and not on a snapshot file,
-        /// which another process may have written.</summary>
-        public bool IsCleanKill => run is { SnapshotFile: null } && run.FailedByItself;
+        /// <summary>A failure that is evidence wherever it was read: <c>FailedByItself</c>, and not on something
+        /// another process may have caused (<see cref="Collisions"/>).</summary>
+        public bool IsCleanKill => run is { Collision: null } && run.FailedByItself;
     }
 
     extension(RunResult run)

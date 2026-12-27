@@ -203,6 +203,124 @@ public class WarmHostLoopTests
         await Assert.That(host.ActiveIdWhenRun).IsEqualTo(7);
     }
 
+    private const string PortTaken = "SocketException: Address already in use";
+
+    // Port-collision runs wait between tries, so they go by the real clock.
+    private static Task<string[]> ServeRetrying(FakeHost host, params string[] tests) =>
+        Serve(host, TimeProvider.System,
+            RunCommand.Format(3, 30_000, 5_000, 0, tests.Select(t => (t, 5_000)).ToArray()), "BYE");
+
+    private static RunResult ResultIn(string[] lines) =>
+        RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+
+    [Test]
+    public async Task A_test_that_found_its_port_taken_is_run_again_and_its_pass_counts()
+    {
+        var run = 0;
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, ct) =>
+            {
+                run++;
+                foreach (var uid in uids)
+                {
+                    sink.Result(uid, passed: run > 1 || uid != "A", 1.0, run == 1 && uid == "A" ? PortTaken : null);
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var r = ResultIn(await ServeRetrying(host, "A", "B"));
+
+        await Assert.That(host.Calls[1].Uids).IsEquivalentTo(["A"]);
+        await Assert.That(host.Calls.Count).IsEqualTo(2);
+        await Assert.That(host.ActiveIdWhenRun).IsEqualTo(3).Because("the mutant is still what is being tested");
+        await Assert.That((r.Failed, r.Cancelled, r.PassedTests)).IsEqualTo((0, false, 2));
+        await Assert.That(r.UnderRan(2)).IsFalse();
+    }
+
+    // A framework that stops at a failure by itself (MTP's exit code says it saw one) leaves the rest unrun.
+    [Test]
+    public async Task A_collision_that_stopped_the_framework_runs_the_tests_it_left_out()
+    {
+        var run = 0;
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, ct) =>
+            {
+                if (++run == 1)
+                {
+                    sink.Result(uids[0], passed: false, 1.0, PortTaken);
+                    return Task.FromResult(new HostRunOutcome(FrameworkSawFailure: true));
+                }
+                foreach (var uid in uids)
+                {
+                    sink.Result(uid, passed: true, 1.0, null);
+                }
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var r = ResultIn(await ServeRetrying(host, "A", "B"));
+
+        await Assert.That(host.Calls[1].Uids).IsEquivalentTo(["A", "B"]);
+        await Assert.That((r.Failed, r.PassedTests)).IsEqualTo((0, 2));
+    }
+
+    [Test]
+    public async Task A_port_still_taken_after_every_try_is_a_kill_that_says_so()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: false, 1.0, PortTaken);
+                return Task.FromResult(new HostRunOutcome(FrameworkSawFailure: true));
+            },
+        };
+        var r = ResultIn(await ServeRetrying(host, "A"));
+
+        await Assert.That(host.Calls.Count).IsEqualTo(1 + WarmHostLoop.CollisionRetries);
+        await Assert.That((r.Failed, r.Cancelled, r.KilledBy, r.Collision)).IsEqualTo((1, false, "A", Collisions.Port));
+    }
+
+    [Test]
+    public async Task A_real_failure_beside_a_collision_is_the_kill()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = (_, _, _, sink, ct) =>
+            {
+                sink.Result("A", passed: false, 1.0, PortTaken);
+                var goesOn = !ct.IsCancellationRequested;
+                sink.Result("B", passed: false, 1.0, goesOn ? "Expected 1 but was 2" : "cancelled");
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var r = ResultIn(await ServeRetrying(host, "A", "B"));
+
+        await Assert.That(host.Calls.Count).IsEqualTo(1);
+        await Assert.That((r.Failed, r.KilledBy, r.Detail, r.Collision))
+            .IsEqualTo((1, "B", "Expected 1 but was 2", null));
+    }
+
+    // Such a host may have dropped another failure on the way, so its first one always ends the run.
+    [Test]
+    public async Task A_host_that_can_drop_a_failure_does_not_retry_a_collision()
+    {
+        var host = new FakeHost
+        {
+            FailFastMayDropFailure = true,
+            OnRunTests = (uids, _, _, sink, _) =>
+            {
+                sink.Result(uids[0], passed: false, 1.0, PortTaken);
+                return Task.FromResult(default(HostRunOutcome));
+            },
+        };
+        var r = ResultIn(await ServeRetrying(host, "A", "B"));
+
+        await Assert.That(host.Calls.Count).IsEqualTo(1);
+        await Assert.That((r.Failed, r.Collision)).IsEqualTo((1, Collisions.Port));
+    }
+
     [Test]
     public async Task First_failure_bails_by_cancelling_the_token_and_scores_a_normal_kill()
     {

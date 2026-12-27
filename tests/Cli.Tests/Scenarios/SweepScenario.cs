@@ -121,9 +121,9 @@ internal sealed class SweepScenario
             outcome.Ran[m.Id] = true;
             ledger.Record(m.Id, r is { Failed: 0 } ? MutantStatus.Survived : MutantStatus.Killed, killedBy: r?.KilledBy,
                 reason: $"{route(m)}: {r?.Detail}");
-            if (r is { SnapshotFile: { } file, KilledBy: { } by })
+            if (r is { Collision: { } file, KilledBy: { } by })
             {
-                outcome.SnapshotKills.Add(new SnapshotKill(m, [(by, file)], SuiteFinished: false));
+                outcome.CollisionKills.Add(new CollisionKill(m, [(by, file)], SuiteFinished: false));
             }
         }
 
@@ -163,7 +163,7 @@ internal sealed class SweepScenario
         return ending
             + (sentToCold > 1 ? $", queued {sentToCold} times" : "")
             + (verdict.Unconfirmed ? ", unconfirmed" : "")
-            + (Sweep.Doubts.SnapshotKills.ContainsKey(m.Id) ? ", to be read again alone" : "")
+            + (Sweep.Doubts.CollisionKills.ContainsKey(m.Id) ? ", to be read again alone" : "")
             + (Sweep.Doubts.Unread.ContainsKey(m.Id) ? ", to be read again next run" : "");
     }
 

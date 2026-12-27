@@ -118,6 +118,11 @@ internal static class EnvKnobs
         KnobKind.Protocol,
         "The run's own temp directory, deleted when the run ends: where a test host puts per-run files (#806)");
 
+    public static readonly Knob WorkerId = new(
+        "MUTATO_WORKER_ID",
+        KnobKind.Protocol,
+        "A test process's number, from 1, which no other live one has: for a suite to keep its ports apart");
+
     // Test seams.
     public static readonly Knob InjectDriftMs = new(
         "MUTATO_INJECT_DRIFT_MS",
@@ -198,7 +203,7 @@ internal static class EnvKnobs
     public static readonly Knob NoQuirks = new(
         "MUTATO_NO_QUIRKS",
         KnobKind.KillSwitch,
-        "=1 turns off the suite quirks, Verify's assert-only and fail-fast modes, and the snapshot recheck (#442)",
+        "=1 turns off the suite quirks, Verify's assert-only and fail-fast modes, and the collision retries and recheck (#442)",
         new(2027, 3, 31));
     public static readonly Knob NoBackstop = new(
         "MUTATO_NO_BACKSTOP",
@@ -283,6 +288,10 @@ internal static class EnvKnobs
         "MUTATO_CACHE_DIR",
         KnobKind.UserOption,
         "Moves mutato's cache, the run history's default home");
+    public static readonly Knob SharedTemp = new(
+        "MUTATO_SHARED_TEMP",
+        KnobKind.UserOption,
+        "=1 leaves every test process the system's temp directory, in place of one of its own");
     public static readonly Knob Gui = new(
         "MUTATO_GUI",
         KnobKind.UserOption,

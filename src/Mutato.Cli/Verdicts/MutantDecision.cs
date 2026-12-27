@@ -168,8 +168,8 @@ internal sealed record Settlement(Settled Kind, Verdict Verdict, string Trace)
         get; init;
     }
 
-    /// <summary>A scored kill that named a snapshot file, which the snapshot recheck decides again.</summary>
-    public bool SnapshotKill
+    /// <summary>A scored kill that named a snapshot file or a port in use, which the collision recheck decides again.</summary>
+    public bool CollisionKill
     {
         get; init;
     }
@@ -416,10 +416,10 @@ internal static class MutantDecision
                 killed with { Status = status, DeadlineEnded = status == MutantStatus.Killed && deadlineKill },
                 r.Cancelled ? "coop-timeout" : "res")
             {
-                // A shared-failure recheck runs lanes side by side too, so its snapshot kills go to the same recheck.
-                SnapshotKill = w.Kind is SweepKind.Scoring or SweepKind.SharedFailureRecheck
+                // A shared-failure recheck runs lanes side by side too, so its collision kills go to the same recheck.
+                CollisionKill = w.Kind is SweepKind.Scoring or SweepKind.SharedFailureRecheck
                         or SweepKind.UnstableTestRecheck
-                    && status == MutantStatus.Killed && r.SnapshotFile is not null
+                    && status == MutantStatus.Killed && r.Collision is not null
             };
         }
     }

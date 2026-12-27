@@ -233,7 +233,7 @@ internal sealed partial class WarmSweep
         // before it: a lane's first worker is, any later one is replaced first.
         private async Task<bool> StartInFreshWorkerIfDueAsync()
         {
-            if (!FreshWorkerEach(sweep.sweepKind) || lane.IsFresh
+            if (!sweep.FreshEach || lane.IsFresh
                 || await MoveToFreshWorkerAsync(sweep.SweepTag))
             {
                 return true;
@@ -1109,6 +1109,14 @@ internal sealed partial class WarmSweep
             throw ExitException.Refused(WorkerExit.HostErrorRefusal(reason));
         }
 
+        // Whether a server found its port taken on a thread of its own, which took the worker down with no test to
+        // name, while other processes ran that could have had the port.
+        private async Task<bool> CrashedOnPortAsync() =>
+            Collisions.Enabled
+            && sweep.sweepKind is SweepKind.Scoring or SweepKind.SharedFailureRecheck or SweepKind.UnstableTestRecheck
+            && lane.Worker.ExitCodeWithin(WarmKills.CrashExitWaitMs) is { } code && code != WorkerExit.Overstay
+            && Collisions.IsPort(await lane.Worker.StderrTailAsync());
+
         private async Task<AfterRead> SettleUnansweredAsync()
         {
             if (sweep.abort.IsCancellationRequested)
@@ -1149,6 +1157,12 @@ internal sealed partial class WarmSweep
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
                     sweep.ReadAlone(m, confirmed: false);
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
+                    break;
+                case Settled.HardKilled when await CrashedOnPortAsync():
+                    // Its timeout counts are the recheck's, which decides it.
+                    sweep.ledger.Record(m.Id, unanswered.Verdict);
+                    sweep.Doubts.CollisionKills[m.Id] = new CollisionKill(m, [], SuiteFinished: false, PortCrash: true);
+                    TraceVerdict(MutantStatus.Killed, unanswered.Trace, 0, 0);
                     break;
                 default:
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
@@ -1233,10 +1247,10 @@ internal sealed partial class WarmSweep
                     TraceVerdict(status, settlement.Trace, r.Passed, r.Failed,
                         requeued: settlement.Kind == Settled.Scored && span is not null && r.Cancelled
                         && !sweep.requeuedOnce.ContainsKey(m.Id));
-                    if (settlement.SnapshotKill)
+                    if (settlement.CollisionKill)
                     {
-                        sweep.Doubts.SnapshotKills[m.Id] = new SnapshotKill(m,
-                            r.KilledBy is { } uid ? [(uid, r.SnapshotFile!)] : [], SuiteFinished: false);
+                        sweep.Doubts.CollisionKills[m.Id] = new CollisionKill(m,
+                            r.KilledBy is { } uid ? [(uid, r.Collision!)] : [], SuiteFinished: false);
                     }
 
                     break;

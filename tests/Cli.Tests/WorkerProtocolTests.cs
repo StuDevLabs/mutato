@@ -189,9 +189,9 @@ public class WorkerProtocolTests
         var r = RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", message))!.Value;
 
         await Assert.That(r.Detail).DoesNotContain(".received.");
-        await Assert.That(r.SnapshotFile).IsEqualTo("T.Run.received.txt");
+        await Assert.That(r.Collision).IsEqualTo("T.Run.received.txt");
         await Assert.That(
-                RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", "boom"))!.Value.SnapshotFile)
+                RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", "boom"))!.Value.Collision)
             .IsNull();
     }
 
@@ -203,6 +203,29 @@ public class WorkerProtocolTests
     [Arguments("cleanup failure — IOException: /src/T.Run.received.txt is locked", null)] // charged to an unrelated test
     public async Task A_snapshot_file_is_found_by_its_name_alone(string message, string? expected) =>
         await Assert.That(SnapshotFiles.NameIn(message)).IsEqualTo(expected);
+
+    [Test]
+    [Arguments("IOException: Failed to bind to address http://127.0.0.1:5000: address already in use.", true)] // Kestrel
+    [Arguments("SocketException (98): Address already in use", true)] // Linux, macOS
+    [Arguments("Only one usage of each socket address (protocol/network address/port) is normally permitted.", true)] // Windows
+    [Arguments("Failed to listen on prefix 'http://+:80/' because it conflicts with an existing registration on the machine.", true)]
+    [Arguments("Unhandled exception. System.InvalidOperationException: bind failed", true)] // a server's own bind(2)
+    [Arguments("cleanup failure — IOException: address already in use", false)] // charged to an unrelated test
+    [Arguments("Assert.Equal() Failure: the address is already taken", false)]
+    [Arguments(null, false)]
+    public async Task A_port_in_use_is_a_collision(string? message, bool collision) =>
+        await Assert.That(Collisions.NameIn(message)).IsEqualTo(collision ? Collisions.Port : null);
+
+    [Test]
+    public async Task A_port_in_use_named_past_the_detail_cap_still_marks_the_kill()
+    {
+        var detail = new string('x', WorkerProtocol.MaxDetailChars) + " address already in use";
+        var warm = RunResult.Parse(WorkerProtocol.FormatRes(1, 0, 1, cancelled: false, "T", detail))!.Value;
+
+        await Assert.That(warm.Collision).IsEqualTo(Collisions.Port);
+        await Assert.That(ColdVerdict.ParseKilledBy(ColdVerdict.FormatKilledBy("T", detail))!.Value.Collision)
+            .IsEqualTo(Collisions.Port);
+    }
 
     [Test]
     public async Task Leftovers_are_only_the_snapshot_files_a_run_added_outside_build_output()

@@ -12,13 +12,13 @@ using Mutato.Cli.Verdicts;
 namespace Mutato.Cli.Sweep;
 
 /// <summary>The passes after the scoring sweep that read some of its mutants again: the isolation audit, the shared-failure
-/// and snapshot rechecks, and the alone re-score of held kills.</summary>
+/// and collision rechecks, and the alone re-score of held kills.</summary>
 internal static class Rechecks
 {
     /// <summary>
     /// The passes that decide again what the sweep left in doubt, once nothing else runs. The order matters. Held kills
-    /// have no verdict yet, and reading them can name more kills by a snapshot file. A repeated failure is settled
-    /// before the unstable tests are looked for, since those start from the kills that stand. Snapshot kills go last:
+    /// have no verdict yet, and reading them can name more kills by a collision. A repeated failure is settled
+    /// before the unstable tests are looked for, since those start from the kills that stand. Collision kills go last:
     /// each pass before can add one, or withdraw one.
     /// </summary>
     public static async Task AfterSweepAsync(WarmSweep sweep, SweptSuite suite, AfterSweep after, Activity? run)
@@ -26,7 +26,7 @@ internal static class Rechecks
         await HeldAloneAsync(sweep, suite, run);
         await SharedFailuresAsync(sweep, suite, after, run);
         await UnstableTestsAsync(sweep, suite, after, run);
-        await SnapshotKillsAsync(sweep, suite, after, run);
+        await CollisionKillsAsync(sweep, suite, after, run);
     }
 
     /// <summary>
@@ -99,7 +99,7 @@ internal static class Rechecks
             return;
         }
 
-        if (!SharedFailureRecheck.Withdraw(suspects.Select(m => m.Id), ledger, sweep.Doubts.SnapshotKills, sweep.Doubts.SnapshotWithdrawn,
+        if (!SharedFailureRecheck.Withdraw(suspects.Select(m => m.Id), ledger, sweep.Doubts.CollisionKills, sweep.Doubts.CollisionWithdrawn,
                 suite.Abort))
         {
             return;
@@ -111,10 +111,10 @@ internal static class Rechecks
             new SweepPriors { WarmFirst = after.Priors.WarmFirst })
         { TracePhase = phase };
         await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, suspects.Count));
-        // Its kills that named a snapshot file are decided again with the sweep's, after this.
-        foreach (var (id, kill) in recheck.Doubts.SnapshotKills)
+        // Its kills that could be a collision are decided again with the sweep's, after this.
+        foreach (var (id, kill) in recheck.Doubts.CollisionKills)
         {
-            sweep.Doubts.SnapshotKills[id] = kill;
+            sweep.Doubts.CollisionKills[id] = kill;
         }
         // And its timeouts are the run's, for the summary's timeout totals and hard-kill breakdown.
         sweep.TakeTimeouts(recheck);
@@ -127,7 +127,7 @@ internal static class Rechecks
     }
 
     // The cold runs a recheck's warm-first survivors owe, one at a time: a kill there gets no further recheck, so it
-    // mustn't be able to collide on a .received. file.
+    // mustn't be able to collide with another process.
     private static async Task RunOwedColdAsync(WarmSweep recheck, AfterSweep after)
     {
         var owed = new List<Mutant>();
@@ -179,7 +179,7 @@ internal static class Rechecks
             FirstTouchScan.ReadFailures(after.SecondPassFile), coverage.CaseMs.Keys, coverage.Names.NameOf);
         var kills = after.Warm.Concat(after.Cold).DistinctBy(m => m.Id)
             .Where(m => ledger[m.Id] is { Status: MutantStatus.Killed, Unconfirmed: false, KilledBy: not null }
-                && !sweep.Doubts.SnapshotKills.ContainsKey(m.Id))
+                && !sweep.Doubts.CollisionKills.ContainsKey(m.Id))
             .OrderBy(m => m.Id).ToList();
         string[] onlyFailed =
         [
@@ -287,8 +287,8 @@ internal static class Rechecks
             SharedFailureRecheck.Withdraw(
                 doubtful.Select(m => m.Id),
                 ledger,
-                sweep.Doubts.SnapshotKills,
-                sweep.Doubts.SnapshotWithdrawn,
+                sweep.Doubts.CollisionKills,
+                sweep.Doubts.CollisionWithdrawn,
                 abort);
             return;
         }
@@ -307,14 +307,14 @@ internal static class Rechecks
             else if (survived.TryGetValue(m.Id, out var passed))
             {
                 ledger.Record(m.Id, passed);
-                sweep.Doubts.SnapshotKills.TryRemove(m.Id, out _);
+                sweep.Doubts.CollisionKills.TryRemove(m.Id, out _);
                 survivors++;
             }
             // Failed without the mutant too, or left unread when a limit stopped the passes.
             else if (!kept.ContainsKey(m.Id))
             {
                 ledger.Record(m.Id, first with { Unconfirmed = true, Unstable = true });
-                sweep.Doubts.SnapshotKills.TryRemove(m.Id, out _);
+                sweep.Doubts.CollisionKills.TryRemove(m.Id, out _);
                 unconfirmed++;
             }
         }
@@ -362,9 +362,9 @@ internal static class Rechecks
                     SweepKind.UnstableTestRecheck)
                 { TracePhase = phase };
                 await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, warm.Count));
-                foreach (var (id, kill) in recheck.Doubts.SnapshotKills)
+                foreach (var (id, kill) in recheck.Doubts.CollisionKills)
                 {
-                    sweep.Doubts.SnapshotKills[id] = kill;
+                    sweep.Doubts.CollisionKills[id] = kill;
                 }
                 sweep.TakeTimeouts(recheck);
             }
@@ -528,8 +528,8 @@ internal static class Rechecks
     }
 
     /// <summary>
-    /// Decides again, once the sweep is over, every kill whose failure named a snapshot file — see
-    /// <see cref="SnapshotFiles"/>. Unlike the audit this records into the run's own ledger: the first
+    /// Decides again, once the sweep is over, every kill whose failure named a snapshot file or a port in use — see
+    /// <see cref="Collisions"/>. Unlike the audit this records into the run's own ledger: the first
     /// reading had no claim to be right, and the second has little or nothing to collide with.
     /// <para>
     /// A cold kill can cost a whole suite, so the ones that have to run alone stop once they have taken as long as the
@@ -537,17 +537,17 @@ internal static class Rechecks
     /// have and are counted.
     /// </para>
     /// </summary>
-    private static async Task SnapshotKillsAsync(WarmSweep sweep, SweptSuite suite, AfterSweep after, Activity? run)
+    private static async Task CollisionKillsAsync(WarmSweep sweep, SweptSuite suite, AfterSweep after, Activity? run)
     {
         var (ui, ledger, abort) = (suite.Ui, suite.Ledger, suite.Abort);
         var runSoFar = after.RunSoFar();
         var verifyInMemoryOnly = after.SnapshotsComparedInMemory();
-        var warm = sweep.Doubts.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
-        var cold = after.ColdOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
+        var warm = sweep.Doubts.CollisionKills.Values.OrderBy(k => k.M.Id).ToList();
+        var cold = after.ColdOutcome.CollisionKills.OrderBy(k => k.M.Id).ToList();
         // What withdrawn kills saw still says which tests write which files, so a survivor a collision passed is
         // still looked for, though they are no kills to re-decide.
-        var withdrawn = sweep.Doubts.SnapshotWithdrawn.ToList();
-        if (!SnapshotFiles.RecheckEnabled || abort.IsCancellationRequested || warm.Count + cold.Count + withdrawn.Count == 0)
+        var withdrawn = sweep.Doubts.CollisionWithdrawn.ToList();
+        if (!Collisions.Enabled || abort.IsCancellationRequested || warm.Count + cold.Count + withdrawn.Count == 0)
         {
             return;
         }
@@ -562,16 +562,20 @@ internal static class Rechecks
             return;
         }
 
+        List<CollisionKill> all = [.. warm, .. cold];
         var began = suite.Time.GetTimestamp();
         using var phase = RunTrace.Phase(run, "snapshot");
         sweep.TracePhase = phase;
         ui.Note(
-            $"  snapshots : {warm.Count + cold.Count} kill(s) failed on a .received. file, which lanes share — re-deciding them after the sweep …");
+            $"  collisions: {warm.Count + cold.Count} kill(s) failed on {CollidedOn(all)}, which test processes share — re-deciding them after the sweep …");
 
-        // Each failing test alone first, in as many lanes as there are different files, so that nothing
-        // can collide. A failure settles the kill, and most are real. What's left of the warm kills may
-        // still fail another covering test, on one lane.
-        var warmAlone = await sweep.RunAloneAsync(warm, after.Lanes, freshWorkers: false, abort);
+        var onPort = all.Any(k => k.OnPort);
+        var lanes = onPort ? 1 : after.Lanes;
+        // Each failing test alone first, in as many lanes as there are different files, so that nothing can collide.
+        // When a port was taken, on one lane, since any test may ask for one, and each in a worker of its own: a
+        // mutant that leaves its port open would fail the next one there. A failure settles the kill, and most are
+        // real. What's left of the warm kills may still fail another covering test, on one lane.
+        var warmAlone = await sweep.RunAloneAsync(warm, lanes, freshWorkers: onPort, abort);
         var warmTime = suite.Time.GetElapsedTime(began);
         var warmLeft = warm.Where(k => !warmAlone.Failed.ContainsKey(k.M.Id)).Select(k => k.M).ToList();
         // A warm-first mutant is only through its named tests here. The recheck treats it as the
@@ -580,8 +584,13 @@ internal static class Rechecks
         {
             // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
             var priors = new SweepPriors { WarmFirst = after.Priors.WarmFirst, OffFlow = after.Priors.OffFlow };
-            var recheck = new WarmSweep(suite, warmLeft, SweepKind.SnapshotRecheck, priors) { TracePhase = phase };
+            var recheck = new WarmSweep(suite, warmLeft, SweepKind.CollisionRecheck, priors)
+            {
+                TracePhase = phase,
+                FreshWorkers = onPort,
+            };
             await recheck.RunAsync(1);
+            sweep.TakeTimeouts(recheck);
             warmTime = suite.Time.GetElapsedTime(began);
             await RunOwedColdAsync(recheck, after);
         }
@@ -591,12 +600,12 @@ internal static class Rechecks
         // it the other way. A run that stopped early has unanswered tests: it needs a whole suite, a few
         // at a time, where a failure could be another collision and so could a pass, which the survivors'
         // recheck below catches. Whatever is still failing then, or never named a test, runs alone.
-        var coldAlone = await sweep.RunAloneAsync(cold, after.Lanes, freshWorkers: true, abort);
-        Func<Mutant, string> recheckRoute = x => after.Route(x) + ", re-decided after failing on a snapshot file";
+        var coldAlone = await sweep.RunAloneAsync(cold, lanes, freshWorkers: true, abort);
+        Func<Mutant, string> recheckRoute = x => $"{after.Route(x)}, re-decided after failing on {CollidedOn(all)}";
         var unnamed = cold.Where(k => k.Failures.Count == 0).Select(k => k.M).ToList();
         var unsettled = cold.Where(k => k.Failures.Count > 0 && !coldAlone.Failed.ContainsKey(k.M.Id)).ToList();
 
-        bool Answered(SnapshotKill k) => k.SuiteFinished && !coldAlone.NoAnswer.ContainsKey(k.M.Id);
+        bool Answered(CollisionKill k) => k.SuiteFinished && !coldAlone.NoAnswer.ContainsKey(k.M.Id);
 
         foreach (var k in unsettled.Where(k => Answered(k) && !abort.IsCancellationRequested))
         {
@@ -625,10 +634,16 @@ internal static class Rechecks
         }
 
         var overturned = warm.Concat(cold).Count(k => ledger.StatusOf(k.M.Id) == MutantStatus.Survived);
-        ui.Note($"  snapshots : {overturned} of {warm.Count + cold.Count} survived, so another process caused those kills ({warmTime.TotalSeconds:F1}s warm, {(suite.Time.GetElapsedTime(began) - warmTime).TotalSeconds:F1}s cold)"
+        ui.Note($"  collisions: {overturned} of {warm.Count + cold.Count} survived, so another process caused those kills ({warmTime.TotalSeconds:F1}s warm, {(suite.Time.GetElapsedTime(began) - warmTime).TotalSeconds:F1}s cold)"
             + (left > 0
                 ? $"; {left} cold kill(s) kept their reading, past the {coldLimit.TotalSeconds:F0}s limit"
                 : ""));
+
+        // Finding a port taken only ever fails a test, so nothing survives by it: the rest is for snapshot files.
+        if (!all.Concat(withdrawn).Any(k => k.OnFile))
+        {
+            return;
+        }
 
         if (verifyInMemoryOnly)
         {
@@ -642,12 +657,22 @@ internal static class Rechecks
         // and a collision there could have passed the test that should kill it. Nor was a pass among the cold
         // suites run side by side.
         var settledAlone = warm.Select(k => k.M.Id).Concat(unclear.Select(m => m.Id)).ToHashSet();
-        await SnapshotSurvivorsAsync(sweep, suite, after, [.. warm, .. cold, .. withdrawn], settledAlone, coldLimit);
+        await SnapshotSurvivorsAsync(sweep, suite, after, [.. all, .. withdrawn], settledAlone, coldLimit);
     }
 
+    /// <summary>What <paramref name="kills"/> failed on, for the console.</summary>
+    private static string CollidedOn(IReadOnlyList<CollisionKill> kills) =>
+        (kills.Any(k => k.OnFile), kills.Any(k => k.OnPort)) switch
+        {
+            (true, false) => "a .received. file",
+            (false, true) => Collisions.Port,
+            _ => $"a .received. file or {Collisions.Port}",
+        };
+
     /// <summary>
-    /// A collision passes tests as well as failing them. A run under a mutant that changes what a test writes can
-    /// read back what another process wrote over it, and when that is the approved text the test passes. Nothing in
+    /// A collision on a snapshot file passes tests as well as failing them. A run under a mutant that changes what a
+    /// test writes can read back what another process wrote over it, and when that is the approved text the test
+    /// passes. Nothing in
     /// that pass names a snapshot file, so the survivor looks settled. Once the kills are re-decided, each survivor
     /// covered by a snapshot test (one that failed on a <c>.received.</c> file this run) runs those tests again
     /// alone: a warm one in a lane worker, a cold one in a fresh worker started with the mutant active. A failure
@@ -662,7 +687,7 @@ internal static class Rechecks
     /// </para>
     /// </summary>
     private static async Task SnapshotSurvivorsAsync(WarmSweep sweep, SweptSuite suite, AfterSweep after,
-        IReadOnlyList<SnapshotKill> kills, IReadOnlySet<int> settledAlone, TimeSpan limit)
+        IReadOnlyList<CollisionKill> kills, IReadOnlySet<int> settledAlone, TimeSpan limit)
     {
         var (ui, coverage, ledger, abort) = (suite.Ui, suite.Coverage, suite.Ledger, suite.Abort);
         // One file per test, standing for every file it or any test sharing one with it was seen to write: a mutant
@@ -678,7 +703,7 @@ internal static class Rechecks
             return x;
         }
 
-        var seen = kills.SelectMany(k => k.Failures).ToList();
+        var seen = kills.SelectMany(k => k.Failures).Where(f => f.On != Collisions.Port).ToList();
         foreach (var (uid, file) in seen)
         {
             if (Root("test:" + uid) is var a && Root("file:" + file) is var b
@@ -731,7 +756,7 @@ internal static class Rechecks
                 m) + ", run again alone after passing a test that writes a snapshot file";
         var killed = 0;
         var warmRuns = warm
-            .Select(m => new SnapshotKill(
+            .Select(m => new CollisionKill(
                 m,
                 coverage.Map[m.Id].Where(trusted.Contains).Select(u => (u, files[u])).ToList(),
                 SuiteFinished: false))

@@ -29,9 +29,6 @@ internal static partial class SnapshotFiles
     private const string Marker = ".received.";
     private const string VerifiedMarker = ".verified.";
 
-    /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
-    public static bool RecheckEnabled => QuirkSwitches.Enabled;
-
     /// <summary>Size and write timestamp of every <c>.verified.</c> file under <paramref name="root"/>, to detect
     /// whether a test modified approved snapshots during the sweep (for example via AutoVerify).</summary>
     public static Dictionary<string, (long Length, long WriteTicks)> VerifiedStamps(string? root)
