@@ -633,9 +633,40 @@ public class SnapshotKillTests
             worker 2: Breaker → Matches_snapshot passed
             worker 2: Victim → Matches_snapshot passed
             worker 3: Breaker → Matches_snapshot passed, Reads_cache failed
+            worker 3: no mutant → Reads_cache failed
+            worker 4: no mutant → Reads_cache passed
+            worker 4: no mutant → Reads_cache passed
             worker 4: Victim → Matches_snapshot passed, Reads_cache passed
             Breaker: killed by Reads_cache (warm lane, re-decided alone after failing on something test processes share), to be read again alone
             Victim: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            """);
+    }
+
+    [Test]
+    public async Task One_left_that_fails_a_test_an_earlier_survivor_broke_is_decided_by_the_whole_suite()
+    {
+        var s = new SweepScenario();
+        var breaker = s.Mutant("Breaker");
+        var victim = s.Mutant("Victim");
+        s.Test("Matches_snapshot", ms: 1).Covers(breaker, victim)
+            .FailsOnSnapshot("Out.received.txt", when: run => !run.Unmutated && run.Attempt == 1);
+        s.Test("Reads_cache", ms: 2).Covers(breaker, victim)
+            .Fails(when: run => run.After(breaker) && !run.Is(breaker));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Breaker → Matches_snapshot failed on Out.received.txt
+            worker 1: no mutant → Matches_snapshot passed
+            worker 1: Victim → Matches_snapshot failed on Out.received.txt
+            worker 1: no mutant → Matches_snapshot passed
+            worker 2: Breaker → Matches_snapshot passed
+            worker 2: Victim → Matches_snapshot passed
+            worker 3: Breaker → Matches_snapshot passed, Reads_cache passed
+            worker 3: Victim → Matches_snapshot passed, Reads_cache failed
+            worker 3: no mutant → Reads_cache failed
+            worker 4: Victim → Matches_snapshot passed, Reads_cache passed
+            cold run: Victim → Matches_snapshot passed, Reads_cache passed
+            Breaker: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Victim: survived (cold run), to be read again alone
             """);
     }
 
@@ -659,9 +690,11 @@ public class SnapshotKillTests
             worker 2: Filler → Matches_snapshot passed
             worker 2: Hidden → Matches_snapshot passed
             worker 3: Filler → Matches_snapshot passed, Reads_cache passed
+            worker 3: Hidden → Matches_snapshot passed, Reads_cache passed without running the mutant's code
             worker 4: Hidden → Matches_snapshot passed, Reads_cache failed
+            worker 4: no mutant → Reads_cache passed
             Filler: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
-            Hidden: killed by Reads_cache (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Hidden: killed by Reads_cache (fresh worker, a survivor whose own code didn't run in its warm run read a second time), to be read again alone
             """);
     }
 
@@ -724,7 +757,7 @@ public class SnapshotKillTests
     }
 
     [Test]
-    public async Task Each_one_left_takes_a_fresh_worker()
+    public async Task Only_the_first_touch_one_left_takes_a_fresh_worker()
     {
         var s = new SweepScenario();
         var table = s.Mutant("Table");
@@ -753,8 +786,8 @@ public class SnapshotKillTests
             worker 4: Three → Shared passed
             worker 5: Table → Fills_table passed, Shared passed without running the mutant's code
             worker 6: One → Shared passed
-            worker 7: Two → Shared passed
-            worker 8: Three → Shared passed
+            worker 6: Two → Shared passed
+            worker 6: Three → Shared passed
             Table: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
             One: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
             Two: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone

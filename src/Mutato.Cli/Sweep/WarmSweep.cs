@@ -24,10 +24,22 @@ internal sealed partial class WarmSweep
     /// reading, and have no clean replay or unreached re-read of their own to catch what an earlier mutant left
     /// cached.</summary>
     public static bool FreshWorkerEach(SweepKind kind) =>
-        kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore or SweepKind.UnstableTestRecheck
-            or SweepKind.CollisionRecheck;
+        kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore or SweepKind.UnstableTestRecheck;
 
-    private bool FreshEach => FreshWorkerEach(sweepKind);
+    /// <summary>Set, this sweep reads each mutant in a fresh worker whatever its kind: what an earlier one left
+    /// behind, such as an open port, would decide the next.</summary>
+    public bool FreshWorkers
+    {
+        get; init;
+    }
+
+    private bool FreshEach => FreshWorkers || FreshWorkerEach(sweepKind);
+
+    /// <summary>Whether this sweep checks what an earlier mutant left in the worker before it takes a reading: a kill by
+    /// a clean replay, a survivor by whether its own code ran. The collision recheck does where its mutants share a
+    /// worker: a fresh one for each costs a suite with many of them far more than the few checks.</summary>
+    private bool ChecksReadings =>
+        sweepKind == SweepKind.Scoring || (sweepKind == SweepKind.CollisionRecheck && !FreshEach);
 
     // How long a killed worker gets to exit before the next one starts, where it has to run alone.
     private const int AloneExitWaitMs = 10_000;

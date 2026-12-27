@@ -58,7 +58,7 @@ internal static class KillTrust
         MutantPriors priors,
         Func<string, bool> replayable)
     {
-        if (path.Kind != SweepKind.Scoring || run.AssertingKiller is not { } killer || !replayable(killer))
+        if (run.AssertingKiller is not { } killer || !replayable(killer))
         {
             return ReplayStep.None;
         }

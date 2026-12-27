@@ -21,7 +21,6 @@ public class KillTrustRulesTests
         await Assert.That(Replay(Kill)).IsEqualTo(ReplayStep.Replay);
         await Assert.That(Replay(Kill, Fresh)).IsEqualTo(ReplayStep.Replay);
 
-        await Assert.That(Replay(Kill, new ReadingPath(SweepKind.Audit))).IsEqualTo(ReplayStep.None);
         await Assert.That(Replay(Kill, replayable: false)).IsEqualTo(ReplayStep.None);
         await Assert.That(Replay(Kill with { GuardKill = true })).IsEqualTo(ReplayStep.None);
         await Assert.That(Replay(Kill with { KilledBy = null })).IsEqualTo(ReplayStep.None);

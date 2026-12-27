@@ -619,7 +619,7 @@ internal static class Rechecks
         // Each failing test alone first, in as many lanes as there are different files, so that nothing can collide.
         // When a port was taken, on one lane, since any test may ask for one, and each in a worker of its own: a
         // mutant that leaves its port open would fail the next one there. A failure settles the kill, and most are
-        // real. What's left of the warm kills may still fail another covering test, on one lane, each in a fresh worker.
+        // real. What's left of the warm kills may still fail another covering test, on one lane.
         var warmAlone = await sweep.RunAloneAsync(warm, lanes, freshWorkers: onPort, abort);
         var warmTime = suite.Time.GetElapsedTime(began);
         var warmLeft = warm.Where(k => !warmAlone.Failed.ContainsKey(k.M.Id)).Select(k => k.M).ToList();
@@ -630,11 +630,24 @@ internal static class Rechecks
             // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
             var priors = new SweepPriors { WarmFirst = after.Priors.WarmFirst, OffFlow = after.Priors.OffFlow };
             var asRead = suite with { Coverage = sweep.Doubts.AsRead(suite.Coverage) };
-            var recheck = new WarmSweep(asRead, warmLeft, SweepKind.CollisionRecheck, priors) { TracePhase = phase };
-            await recheck.RunAsync(1);
-            sweep.TakeTimeouts(recheck);
+            // A file read needs a fresh worker too: an earlier mutant would have filled the cache it is read for.
+            var rechecks = warmLeft.GroupBy(m => onPort || sweep.Doubts.FileReads.ContainsKey(m.Id))
+                .Select(g => new WarmSweep(asRead, [.. g], SweepKind.CollisionRecheck, priors)
+                {
+                    TracePhase = phase,
+                    FreshWorkers = g.Key,
+                }).ToList();
+            foreach (var recheck in rechecks)
+            {
+                await recheck.RunAsync(1);
+                sweep.TakeTimeouts(recheck);
+            }
+
             warmTime = suite.Time.GetElapsedTime(began);
-            await RunOwedColdAsync(recheck, after);
+            foreach (var recheck in rechecks)
+            {
+                await RunOwedColdAsync(recheck, after);
+            }
         }
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a
