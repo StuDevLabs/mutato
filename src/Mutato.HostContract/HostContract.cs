@@ -82,10 +82,10 @@ public interface IMutatoXunitDriver
         get;
     }
 
-    /// <summary>Discover the suite once, for every later run to select from: the cases whose class (its full
-    /// name, null when xUnit names none) <paramref name="classFilter"/> accepts, or all of them when it is null.
+    /// <summary>Discover the suite once, for every later run to select from: the cases <paramref name="filter"/> keeps, or
+    /// all of them when it is null.
     /// Full passes keep to the same cases.</summary>
-    Task DiscoverAsync(Func<string?, bool>? classFilter);
+    Task DiscoverAsync(TestFilter? filter);
 
     /// <summary>A delegate answering "the currently executing test id" for coverage attribution, or a
     /// <see cref="FixtureScope"/> id while a fixture is built.</summary>
@@ -128,10 +128,10 @@ public interface IMutatoTUnitDriver
         get;
     }
 
-    /// <summary>Discover the suite once, for every later run to select from: the tests whose class (its full
-    /// name, null when TUnit names none) <paramref name="classFilter"/> accepts, or all of them when it is
+    /// <summary>Discover the suite once, for every later run to select from: the tests <paramref name="filter"/> keeps,
+    /// or all of them when it is
     /// null.</summary>
-    Task DiscoverAsync(Func<string?, bool>? classFilter);
+    Task DiscoverAsync(TestFilter? filter);
 
     /// <summary>A delegate answering "the currently executing test id" on the test's own execution
     /// context, for coverage attribution.</summary>
@@ -170,11 +170,12 @@ public interface IMutatoVsTestDriver
         get;
     }
 
-    /// <summary>Load <paramref name="adapterFiles"/> and discover once: the cases whose class
-    /// <paramref name="classFilter"/> accepts, or all of them when it is null. A case's class is the type its adapter
-    /// names, else <paramref name="classOfQualifiedName"/> of its fully qualified name.</summary>
-    void Discover(IReadOnlyList<string> adapterFiles, Func<string?, bool>? classFilter,
-        Func<string, string?> classOfQualifiedName);
+    /// <summary>Load <paramref name="adapterFiles"/> and discover once: the cases
+    /// <paramref name="filter"/> keeps, or all of them when it is null. A case's class and method are those its adapter
+    /// names, else <paramref name="classOfQualifiedName"/> and <paramref name="methodOfQualifiedName"/> of its fully
+    /// qualified name.</summary>
+    void Discover(IReadOnlyList<string> adapterFiles, TestFilter? filter,
+        Func<string, string?> classOfQualifiedName, Func<string, string> methodOfQualifiedName);
 
     /// <summary>A discovered case's display name; null for a uid discovery did not see.</summary>
     string? DisplayName(string uid);
@@ -196,9 +197,8 @@ public interface IMutatoXunit2Driver
         get;
     }
 
-    /// <summary>Discover once: the cases whose class (full name) <paramref name="classFilter"/> accepts, or all of
-    /// them when null.</summary>
-    void Discover(Func<string?, bool>? classFilter);
+    /// <summary>Discover once: the cases <paramref name="filter"/> keeps, or all of them when null.</summary>
+    void Discover(TestFilter? filter);
 
     /// <summary>A discovered case's display name; null for a uid discovery did not see.</summary>
     string? DisplayName(string uid);

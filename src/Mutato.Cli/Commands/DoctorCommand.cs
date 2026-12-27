@@ -195,6 +195,8 @@ internal static class DoctorCommand
             Since: null,
             TestClass: null,
             ExcludeTestClass: null,
+            ExcludeTest: null,
+            ExcludeTestCategory: null,
             Host: null,
             Workers: null,
             Timeout: null,

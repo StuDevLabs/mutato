@@ -358,7 +358,8 @@ dynamically:
 - Run `mutato doctor --run` to find slow tests, sleep/delay calls, and memory
   hogs before tuning flags (see
   [Before getting started](/docs/before-getting-started/)).
-- Exclude slow integration or end-to-end classes with `--exclude-test-class`
+- Exclude slow integration or end-to-end tests with `--exclude-test-category`,
+  `--exclude-test-class` or `--exclude-test`
   (see [Selecting and excluding tests](/docs/scoping/#selecting-and-excluding-tests---test-class----exclude-test-class)).
 - Add [Cooperative hooks](/docs/hooks/) (`Mutato.Testing`) to turn fake-clock
   and delay hangs into instant in-process kills instead of waiting out timeouts.

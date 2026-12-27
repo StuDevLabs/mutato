@@ -10,8 +10,8 @@ namespace Mutato.Cli;
 /// COVER/RUN builds and runs a fresh MTP application (re-discovery per run,
 /// ~tens of ms); results come from an IDataConsumer reading
 /// TestNodeUpdateMessage; RUN scopes to the covering tests via the platform-level
-/// --filter-uid option. A test selection reaches the full passes as the framework's own class
-/// filter naming the exact classes it resolved to (see <see cref="TestSelection"/>); the covering
+/// --filter-uid option. A test selection reaches the full passes as the framework's own filters
+/// naming the exact classes and tests it resolved to (see <see cref="TestSelection"/>); the covering
 /// tests a RUN names come from those passes, so they are already inside it. Everything MTP-typed lives in Mutato.MtpDriver behind the
 /// corlib-only Mutato.HostContract boundary; this adapter is corlib + MutantContext.
 /// The driver binds the SUITE's own MTP: see <see cref="IsolatedMtpHost"/>.
@@ -58,7 +58,7 @@ internal sealed class MtpHost : ITestHost
         var filterArgs = selection is null
             ? []
             : TestHostRegistry.MtpFilterArgs(Path.GetDirectoryName(Path.GetFullPath(testDll))!, selection,
-                TestSelection.CandidateClasses(testDll));
+                TestCandidates.Of(testDll));
         var driver = IsolatedMtpHost.CreateDriver(testDll, mstest);
         driver.Prime();
         MutantContext.CurrentTestResolver = mstest ? VsTestHost.CurrentUidResolver : driver.BuildCurrentTestResolver();

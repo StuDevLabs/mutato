@@ -55,16 +55,21 @@ internal sealed record SecondPassScope(IReadOnlySet<int> Mutants, IReadOnlyList<
 internal static partial class SuiteBaseline
 {
     /// <summary>What a red baseline leaves the user to choose, the last lines of the run's failure: the failing
-    /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave their classes out
-    /// with --exclude-test-class, run without precompiled code when the suite had any, or, in a run of several suites,
+    /// tests by Class.Method (a test's cases are one name), then the explicit ways on — fix them, leave them out with
+    /// --exclude-test, or their classes with --exclude-test-class, run without precompiled code when the suite had any,
+    /// or, in a run of several suites,
     /// name the suites to run without this one. A red suite always stops the run.
     /// </summary>
     /// <param name="failed">The failed tests the coverage pass listed (<see cref="BaselineFailures.ReadFailed"/>), which
     /// can be fewer than <paramref name="failedCount"/>.</param>
+    /// <param name="methods">The suite's test methods: a failed test's display name can be anything, so a flag that
+    /// leaves it out by name is offered only when that name is one of them.</param>
     public static List<string> RedChoices(string suite, int failedCount,
-        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several, bool precompiled = false)
+        IReadOnlyList<BaselineFailures.FailedTest> failed, bool several, bool precompiled = false,
+        IReadOnlyCollection<TestMethod>? methods = null)
     {
         const int named = 3;
+        const int pasted = 10;
         // Class.Method: xUnit's name is qualified, TUnit's is the method's alone.
         static string Short(BaselineFailures.FailedTest t)
         {
@@ -92,6 +97,11 @@ internal static partial class SuiteBaseline
         lines.Add(
             $"the run stops on a red baseline. To go on, choose one and rerun (--baseline-only re-checks without mutating):");
         lines.Add($"  - fix the failing {tests}");
+        if (failed.Count == failedCount && MethodsOf(failed, methods ?? []) is { Count: > 0 and <= pasted } byName)
+        {
+            lines.Add($"  - leave just {(byName.Count == 1 ? "that test" : "those tests")} out, every row of "
+                + $"{(byName.Count == 1 ? "it" : "each")}: --exclude-test {ProjectPicker.Quote(string.Join(',', byName))}");
+        }
         var classes = failed.Select(t => t.Class).OfType<string>().Where(c => c.Length > 0)
             .Distinct(StringComparer.Ordinal).ToList();
         lines.Add(failed.Count == failedCount && failed.All(t => t.Class is { Length: > 0 }) && classes is [var only]
@@ -109,6 +119,42 @@ internal static partial class SuiteBaseline
             lines.Add($"  - leave {suite} out: name the suites to run with --test-project");
         }
         return lines;
+    }
+
+    /// <summary>The failed tests as <c>--exclude-test</c> takes them, each once; empty when one can't be told from its
+    /// display name, or holds a comma the flag would split at.</summary>
+    private static List<string> MethodsOf(IReadOnlyList<BaselineFailures.FailedTest> failed,
+        IReadOnlyCollection<TestMethod> methods)
+    {
+        var known = methods.Select(m => $"{TestSelection.Normalize(m.Class)}.{m.Method}").ToHashSet(
+            StringComparer.Ordinal);
+        var named = new List<string>();
+        foreach (var t in failed)
+        {
+            if (t.Class is not { Length: > 0 } given)
+            {
+                return [];
+            }
+
+            var cls = TestSelection.Normalize(given);
+            var simple = cls[(cls.LastIndexOf('.') + 1)..];
+            // xUnit's name is qualified, TUnit's and NUnit's the method's alone; a row's arguments follow it. An F# name
+            // can hold a parenthesis of its own, so the whole name is tried first.
+            string[] names = t.Name.IndexOf('(') is > 0 and var paren ? [t.Name, t.Name[..paren]] : [t.Name];
+            var match = names
+                .SelectMany(n => new[] { given, cls, simple }.Select(prefix =>
+                    n.StartsWith(prefix + ".", StringComparison.Ordinal) ? n[(prefix.Length + 1)..] : n))
+                .Select(method => $"{cls}.{method}")
+                .FirstOrDefault(known.Contains);
+            if (match is null || match.Contains(','))
+            {
+                return [];
+            }
+
+            named.Add(match);
+        }
+
+        return [.. named.Distinct(StringComparer.Ordinal)];
     }
 
     // The types csc-mutato and fsc-mutato compile into the code under test, as a failure would name them.

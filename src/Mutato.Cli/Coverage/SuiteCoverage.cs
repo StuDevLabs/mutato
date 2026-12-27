@@ -199,7 +199,8 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
             }
             // Last, so it is what the user reads: what they can do about it. The run never does it for them.
             said.AddRange(SuiteBaseline.RedChoices(suite.Name, baseline.Failed,
-                BaselineFailures.ReadFailed(baseline.CovFile), suite.Several, suite.Precompiled > 0));
+                BaselineFailures.ReadFailed(baseline.CovFile), suite.Several, suite.Precompiled > 0,
+                Suite.TestMethods(suite.Tests)));
             SetupLog.Refuse(string.Join(Environment.NewLine, said));
             return 1;
         }
@@ -216,8 +217,8 @@ internal sealed class SuiteCoverage(Suite suite, SuiteHistory history)
         SetupLog.Refuse(
             $"baseline ran NO tests (host: {(suite.EffHost.Length > 0 ? suite.EffHost : "not settled")}, test selection: {suite.Plan.Selection?.Describe() ?? "<none>"}) — aborting; "
             + "a suite that did not run cannot green a baseline." + Environment.NewLine
-            + "check that the host can discover this suite (try --host mtp, or --host vstest) and that any --test-class "
-            + "and --exclude-test-class leave a class with tests; --baseline-only re-checks without mutating.");
+            + "check that the host can discover this suite (try --host mtp, or --host vstest) and that any test "
+            + "selection leaves a test to run; --baseline-only re-checks without mutating.");
         // Turn that "check…" into an answer: ask the suite's own runner, over server mode,
         // whether IT can see any tests. Discovery only, and it binds no platform type, so it
         // separates "mutato's host did not bind this suite" from "this suite has no tests" —

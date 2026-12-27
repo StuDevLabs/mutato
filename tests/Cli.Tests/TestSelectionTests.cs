@@ -280,4 +280,159 @@ public class TestSelectionTests
         // A class named with the constructor data TUnit prints after it is still that class.
         await Assert.That(TestSelection.From(null, "MultiThreadTests(SharedFixture)")!.Unmatched(classes)).IsEmpty();
     }
+
+    private static readonly KeyValuePair<string, string>[] NoTraits = [];
+
+    private static TestSelection Excluding(string? tests = null, string? categories = null, string? classes = null,
+        string? include = null) => TestSelection.From(include, classes, tests, categories)!;
+
+    [Test]
+    [Arguments("ParserTests.Reads", "Lib.Tests.ParserTests", "Reads", true)]
+    [Arguments("Lib.Tests.ParserTests.Reads", "Lib.Tests.ParserTests", "Reads", true)]
+    [Arguments("Lib.Tests.Outer.Inner.Reads", "Lib.Tests.Outer+Inner", "Reads", true)]
+    [Arguments("Lib.Tests.Outer+Inner.Reads", "Lib.Tests.Outer+Inner", "Reads", true)]
+    [Arguments("GenericTests.Reads", "Lib.Tests.GenericTests`1", "Reads", true)]
+    [Arguments("Reads", "Lib.Tests.ParserTests", "Reads", true)]
+    [Arguments("Read*", "Lib.Tests.ParserTests", "Reads", true)]
+    [Arguments("ParserTests.*", "Lib.Tests.ParserTests", "Reads", true)]
+    [Arguments("ParserTests", "Lib.Tests.ParserTests", "Reads", false)]
+    [Arguments("Tests.ParserTests.Reads", "Lib.Tests.ParserTests", "Reads", false)]
+    [Arguments("ParserTests.Read", "Lib.Tests.ParserTests", "Reads", false)]
+    [Arguments("ParserTests.reads", "Lib.Tests.ParserTests", "Reads", false)]
+    [Arguments("ParserTests.reads (a+b) fast", "Lib.Tests.ParserTests", "reads (a+b) fast", true)]
+    [Arguments("ParserTests.Reads", null, "Reads", false)]
+    [Arguments("Reads", null, "Reads", true)]
+    [Arguments("Reads", "Lib.Tests.ParserTests", null, false)]
+    public async Task A_left_out_test_is_named_by_its_class_and_method(string pattern, string? cls, string? method,
+        bool leftOut)
+    {
+        var selection = Excluding(tests: pattern);
+        await Assert.That(selection.ByClass).IsFalse();
+        await Assert.That(selection.Matches(cls, method, NoTraits)).IsEqualTo(!leftOut);
+        await Assert.That(selection.Matches(cls)).IsTrue();
+    }
+
+    [Test]
+    [Arguments("Slow", "Category", "slow", true)]
+    [Arguments("Category=Slow", "category", "Slow", true)]
+    [Arguments("Slow", "Kind", "Slow", false)]
+    [Arguments("Kind=Net", "Kind", "Net", true)]
+    [Arguments("Kind=Net", "Category", "Net", false)]
+    [Arguments("Slow", "Category", "SlowTests", false)]
+    public async Task A_category_is_a_trait_the_framework_reports(string category, string name, string value,
+        bool leftOut)
+    {
+        await Assert.That(Excluding(categories: category).Matches("A", "M", [new(name, value), new("Other", "x")]))
+            .IsEqualTo(!leftOut);
+    }
+
+    [Test]
+    public async Task Test_exclusions_travel_with_the_selection()
+    {
+        var a = Excluding("A.One, B.Two", "Slow,Category=slow,Kind=Net", "C");
+        await Assert.That(a.Describe())
+            .IsEqualTo("--exclude-test-class C --exclude-test A.One,B.Two --exclude-test-category Slow,Kind=Net");
+        await Assert.That(a.WorkerArgs()).IsEquivalentTo(new[]
+        {
+            "--exclude-test-class",
+            "C",
+            "--exclude-test",
+            "A.One,B.Two",
+            "--exclude-test-category",
+            "Slow,Kind=Net",
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        // The same tests in another order or case of category are the same selection; others are not.
+        await Assert.That(Excluding("B.Two,A.One", "kind=Net,slow", "C").Key()).IsEqualTo(a.Key());
+        await Assert.That(Excluding("A.One", "Slow,Kind=Net", "C").Key()).IsNotEqualTo(a.Key());
+        await Assert.That(Excluding("A.One,B.Two", "Slow", "C").Key()).IsNotEqualTo(a.Key());
+        await Assert.That(Excluding(classes: "C").Key()).IsEqualTo("!C");
+    }
+
+    private static readonly TestCandidates Candidates = new(["P.A", "P.B", "Q.Outer+C"],
+        () => [new("P.A", "One"), new("P.A", "Two"), new("P.B", "Three"), new("Q.Outer+C", "Four")]);
+
+    [Test]
+    public async Task Xunit_args_leave_out_methods_and_traits_beside_the_classes()
+    {
+        var selection = Excluding("One,Outer.C.Four,B.Three", "Slow,Kind=Net", classes: "B");
+        // B is left out whole, so its method needs no naming.
+        await Assert.That(selection.XunitArgs(Candidates, new Version(3, 2))).IsEquivalentTo(new[]
+        {
+            "-class-",
+            "P.B",
+            "-method-",
+            "P.A.One",
+            "-trait-",
+            "Category=Slow",
+            "-trait-",
+            "Kind=Net",
+        }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(Excluding("A.One", "Slow").XunitArgs(Candidates, new Version(1, 1))).IsEquivalentTo(
+            new[] { "-nomethod", "P.A.One", "-notrait", "Category=Slow" },
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(Excluding("One,Two", "Slow").XunitMtpArgs(Candidates)).IsEquivalentTo(
+            new[] { "--filter-not-method", "P.A.One", "P.A.Two", "--filter-not-trait", "Category=Slow" },
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Mstest_filter_escapes_what_it_would_read_as_an_operator()
+    {
+        await Assert.That(Excluding("A.One", "Long (Running),Kind=Net").MSTestFilter(Candidates)).IsEqualTo(
+            @"FullyQualifiedName!=P.A.One&TestCategory!=Long \(Running\)&Kind!=Net");
+        await Assert.That(Excluding(categories: "Slow", include: "P.A").MSTestFilter(Candidates))
+            .IsEqualTo("(ClassName=P.A)&TestCategory!=Slow");
+        await Assert.That(Excluding("Missing").MSTestFilter(Candidates)).IsNull();
+    }
+
+    [Test]
+    [Arguments("One", null, "/*/*/*/(*)&(!One)")]
+    [Arguments("One,Two", "Slow", "/*/*/*/(*[Category!=Slow])&(!One)&(!Two)")]
+    [Arguments(null, "Slow,a/b=c", @"/*/*/*/*[(Category!=Slow)&(a\/b!=c)]")]
+    public async Task Tunit_filter_narrows_the_method_segment(string? tests, string? categories, string filter)
+    {
+        await Assert.That(Excluding(tests, categories).TUnitTreeFilter(Candidates)).IsEqualTo(filter);
+    }
+
+    [Test]
+    public async Task Tunit_filter_refuses_to_leave_out_a_name_a_kept_test_shares()
+    {
+        var shared = new TestCandidates(["P.A", "P.B"], () => [new("P.A", "One"), new("P.B", "One")]);
+        await Assert.That(() => Excluding("A.One").TUnitTreeFilter(shared)).Throws<InvalidOperationException>()
+            .WithMessageContaining("keeps another of that name in P.B");
+        // Fine once both go, or the other's class does.
+        await Assert.That(Excluding("One").TUnitTreeFilter(shared)).EndsWith("(!One)");
+        await Assert.That(Excluding("A.One", classes: "B").TUnitTreeFilter(shared)).EndsWith("(!One)");
+    }
+
+    [Test]
+    public async Task Candidate_methods_include_inherited_ones_under_the_class_that_runs_them()
+    {
+        var tests = TestCandidates.Of(typeof(TestSelectionTests).Assembly.Location);
+        await Assert.That(tests.Methods).Contains(new TestMethod(typeof(TestSelectionTests).FullName!,
+            nameof(Candidate_methods_include_inherited_ones_under_the_class_that_runs_them)));
+        await Assert.That(tests.Methods).Contains(new TestMethod(typeof(InheritingSample).FullName!, "Marked"));
+        await Assert.That(tests.Methods.Any(t => t.Method == "Unmarked")).IsFalse();
+
+        await Assert.That(Excluding("InheritingSample.Marked,InheritingSample.Unmarked,Marked,Nope*")
+            .UnmatchedTests(tests.Methods)).IsEquivalentTo(new[] { "InheritingSample.Unmarked", "Nope*" });
+    }
+
+    [Test]
+    public async Task A_category_the_assembly_never_mentions_is_told_apart()
+    {
+        var dll = typeof(TestSelectionTests).Assembly.Location;
+        await Assert.That(TestCandidates.Mentions(dll, TestCategory.Parse("sample-CATEGORY"))).IsTrue();
+        await Assert.That(TestCandidates.Mentions(dll, TestCategory.Parse(Guid.NewGuid().ToString()))).IsFalse();
+    }
+
+    public abstract class GenericSampleBase<T>
+    {
+        [System.ComponentModel.Category("Sample-Category")]
+        public void Marked() => _ = typeof(T);
+
+        public void Unmarked() => _ = typeof(T);
+    }
+
+    public class InheritingSample : GenericSampleBase<int>;
 }

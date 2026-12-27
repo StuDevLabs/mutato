@@ -243,9 +243,16 @@ internal static partial class Orchestrator
         // A pattern no suite has a class for selects or leaves out nothing, which a misspelled one (or a test's id given
         // as its class) would otherwise do without a word.
         // An assembly that can't be read has no classes to go by, rather than none that match.
-        if (suites[0].Suite.Plan.Selection is { } selection
+        if (suites[0].Suite.Plan.Selection is { } selection)
+        {
+            foreach (var note in Suite.UnmatchedExclusions(selection, [.. suites.Select(s => s.Suite.Tests)]))
+            {
+                ui.Note($"  ! {note}");
+            }
+        }
+        if (suites[0].Suite.Plan.Selection is { ByClass: true } byClass
             && suites.SelectMany(s => Suite.Classes(s.Suite.Tests)).ToList() is { Count: > 0 } classes
-            && selection.Unmatched(classes) is { Count: > 0 } unmatched)
+            && byClass.Unmatched(classes) is { Count: > 0 } unmatched)
         {
             foreach (var pattern in unmatched)
             {

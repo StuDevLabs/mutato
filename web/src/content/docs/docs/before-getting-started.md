@@ -288,6 +288,15 @@ cost over and over. We recommend a lean set of fast tests for mutation testing:
   (`MyLib.Tests`) and the heavy ones in another (`MyLib.IntegrationTests`).
   `mutato init` lets you pick which test projects mutation testing uses, and
   that's the cleanest way to leave the heavy ones out.
+- **Exclude categories.** If you already tag slow tests (`[Trait("Category", "Slow")]`,
+  `[Category("Slow")]`, `[TestCategory("Slow")]`), leave the category out in
+  `.mutato/config.json`:
+
+  ```json
+  "exclude-test-categories": ["Slow", "Integration"]
+  ```
+
+  See [Categories](/docs/scoping/#categories---exclude-test-category).
 - **Exclude classes.** Within a project, leave classes out in
   `.mutato/config.json`:
 
@@ -298,12 +307,9 @@ cost over and over. We recommend a lean set of fast tests for mutation testing:
   See [Selecting and excluding tests](/docs/scoping/#selecting-and-excluding-tests---test-class----exclude-test-class) for the
   patterns.
 
-Mutato selects tests by **class**, not by trait or category: `[Trait("Category",
-"Slow")]`, `[Category("Slow")]` and `[TestCategory("Slow")]` aren't read. If you
-tag slow tests by category, keep them in classes or a namespace you can name in a
-pattern (`*.Integration.*`, `*SlowTests`). `mutato doctor` tells you when a
-project uses categories, and `mutato doctor --run` lists the slowest tests with an
-`exclude-test-classes` line to paste.
+`mutato doctor` lists the categories a project uses, with an
+`exclude-test-categories` line for those that sound slow, and `mutato doctor --run`
+lists the slowest tests with an `exclude-test-classes` line to paste.
 
 A run says so too, after its coverage pass, with the `--exclude-test-class` flag
 that leaves them out. It names slow test classes that take most of the time

@@ -34,8 +34,8 @@ runs the suite:
   `.verified.` file fails the baseline; commit the snapshots first.
 - **Tests inspecting the target assembly's types or IL**: reflection, AOT or
   trimming tests that scan the library's own assembly can encounter Mutato's
-  injected `Mutato.MutantContext` type. Exclude that test class with
-  `--exclude-test-class <ClassName>`. (If the failure stack trace is *inside*
+  injected `Mutato.MutantContext` type. Exclude the test with
+  `--exclude-test <Class.Method>`, which the failed run prints for you. (If the failure stack trace is *inside*
   `Mutato.MutantContext` itself, please report it as a bug.)
 
 ## "Baseline ran NO tests" or host refused the suite
@@ -176,9 +176,9 @@ prints a ready-to-paste `exclude-test-classes` entry for slow classes.
 
 From there, the highest-leverage fixes are:
 
-1. **Leave heavy tests out**: exclude integration, browser or container test
-   classes with `--exclude-test-class` / `exclude-test-classes`, or keep them in
-   a separate test project.
+1. **Leave heavy tests out**: exclude integration, browser or container tests
+   by category (`--exclude-test-category`) or by class (`--exclude-test-class`),
+   or keep them in a separate test project.
 2. **Replace fixed waits and guard fake clocks**: replace `Thread.Sleep` and
    polling `Task.Delay` loops with real signals (`TaskCompletionSource`,
    `SemaphoreSlim`, `Channel`). Where tests control time with

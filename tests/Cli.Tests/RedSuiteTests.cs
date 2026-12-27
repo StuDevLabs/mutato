@@ -42,6 +42,40 @@ public class RedSuiteTests
     }
 
     [Test]
+    public async Task Failing_tests_the_suite_holds_are_named_in_a_flag_to_paste()
+    {
+        TestMethod[] methods =
+        [
+            new("Lib.Tests.Outer+Inner", "Reads"), new("Lib.Tests.Outer+Inner", "Reads (fast)"),
+            new("Lib.Tests.Generic`1", "Writes"),
+        ];
+
+        // xUnit names a test in full, with a row's arguments; TUnit and NUnit by its method alone.
+        var lines = SuiteBaseline.RedChoices("Lib.Tests", failedCount: 4,
+        [
+            new("Lib.Tests.Outer+Inner.Reads(path: \"a.b\")", "Lib.Tests.Outer+Inner"),
+            new("Reads(2)", "Lib.Tests.Outer+Inner"),
+            new("Reads (fast)", "Lib.Tests.Outer+Inner"),
+            new("Writes", "Lib.Tests.Generic`1"),
+        ], several: false, methods: methods);
+
+        await Assert.That(lines).Contains("  - leave just those tests out, every row of each: --exclude-test "
+            + "'Lib.Tests.Outer.Inner.Reads,Lib.Tests.Outer.Inner.Reads (fast),Lib.Tests.Generic.Writes'");
+    }
+
+    [Test]
+    [Arguments("Reads a date from the header", "Lib.Tests.ParserTests", 1)] // a display name, no method
+    [Arguments("Reads", null, 1)]
+    [Arguments("Reads", "Lib.Tests.ParserTests", 2)] // one failure named of two
+    public async Task No_flag_is_offered_for_a_test_whose_name_is_not_certain(string name, string? cls, int count)
+    {
+        var lines = SuiteBaseline.RedChoices("Lib.Tests", count, [new(name, cls)], several: false,
+            methods: [new("Lib.Tests.ParserTests", "Reads")]);
+
+        await Assert.That(lines.Any(l => l.Contains("--exclude-test "))).IsFalse();
+    }
+
+    [Test]
     public async Task Many_failures_name_the_first_few_and_the_classes_they_are_in()
     {
         var lines = SuiteBaseline.RedChoices("Db.Tests", failedCount: 11_177,
