@@ -729,6 +729,49 @@ public class SnapshotKillTests
     }
 
     [Test]
+    public async Task A_survivor_whose_own_earlier_test_breaks_a_later_one_is_killed_after_another_too()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        var other = s.Mutant("Other");
+        var filler = s.Mutant("Filler");
+        var victim = s.Mutant("Victim");
+
+        bool Filled(Situation run) => run.Earlier.Contains((victim, "Fills")) && !run.After(guard);
+
+        s.Test("Fills", ms: 1).Covers(guard, filler, victim)
+            .FailsOnSnapshot("Out.received.txt", when: run => run.Is(guard));
+        s.Test("Reads", ms: 2).Covers(other, filler, victim)
+            .FailsOnSnapshot("Out.received.txt", when: run => run.Is(other) || Filled(run));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Fills failed on Out.received.txt
+            worker 1: no mutant → Fills passed
+            worker 1: Other → Reads failed on Out.received.txt
+            worker 1: no mutant → Reads passed
+            worker 1: Filler → Fills passed, Reads passed
+            worker 1: Victim → Fills passed, Reads passed
+            worker 2: Guard → Fills failed on Out.received.txt
+            worker 2: Other → Reads failed on Out.received.txt
+            worker 2: no mutant → Reads passed
+            worker 3: no mutant → Fills passed
+            worker 4: no mutant → Reads passed
+            worker 5: no mutant → Fills passed, Reads passed
+            worker 6: Filler → Fills passed
+            worker 6: Filler → Reads passed
+            worker 6: Victim → Fills passed
+            worker 6: Victim → Reads failed on Out.received.txt
+            worker 6: no mutant → Reads failed on Out.received.txt
+            worker 7: Victim → Fills passed
+            worker 7: Victim → Reads failed on Out.received.txt
+            Guard: killed by Fills (warm lane), to be read again alone
+            Other: killed by Reads (warm lane), to be read again alone
+            Filler: survived (warm lane)
+            Victim: killed by Reads (cold run, run again alone after passing a test that writes a snapshot file)
+            """);
+    }
+
+    [Test]
     public async Task A_survivor_a_cache_kept_from_running_there_is_run_in_another()
     {
         var s = new SweepScenario();
@@ -753,6 +796,46 @@ public class SnapshotKillTests
             Guard: killed by Matches_snapshot (warm lane), to be read again alone
             Filler: survived (warm lane)
             Hidden: killed by Matches_snapshot (cold run, run again alone after passing a test that writes a snapshot file)
+            """);
+    }
+
+    [Test]
+    public async Task One_whose_own_earlier_test_filled_the_cache_is_run_in_another_without_it()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        var other = s.Mutant("Other");
+        var filler = s.Mutant("Filler");
+        var hidden = s.Mutant("Hidden");
+        s.Test("Fills", ms: 1).Covers(guard, filler, hidden)
+            .FailsOnSnapshot("Out.received.txt", when: run => run.Is(guard));
+        s.Test("Reads", ms: 2).Covers(other, filler, hidden)
+            .MissesTheMutant(when: run => run.Is(hidden) && run.After("Fills") && !run.After(guard))
+            .FailsOnSnapshot("Out.received.txt",
+                when: run => run.Is(other) || (run.Is(hidden) && !run.After("Fills")));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Fills failed on Out.received.txt
+            worker 1: no mutant → Fills passed
+            worker 1: Other → Reads failed on Out.received.txt
+            worker 1: no mutant → Reads passed
+            worker 1: Filler → Fills passed, Reads passed
+            worker 1: Hidden → Fills passed, Reads passed
+            worker 2: Guard → Fills failed on Out.received.txt
+            worker 2: Other → Reads failed on Out.received.txt
+            worker 2: no mutant → Reads passed
+            worker 3: no mutant → Fills passed
+            worker 4: no mutant → Reads passed
+            worker 5: no mutant → Fills passed, Reads passed
+            worker 6: Filler → Fills passed
+            worker 6: Filler → Reads passed
+            worker 6: Hidden → Fills passed
+            worker 6: Hidden → Reads passed without running the mutant's code
+            worker 7: Hidden → Reads failed on Out.received.txt
+            Guard: killed by Fills (warm lane), to be read again alone
+            Other: killed by Reads (warm lane), to be read again alone
+            Filler: survived (warm lane)
+            Hidden: killed by Reads (cold run, run again alone after passing a test that writes a snapshot file)
             """);
     }
 
