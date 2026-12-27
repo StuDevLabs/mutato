@@ -343,7 +343,8 @@ internal static class Doctor
                 + (categories.Count > 6 ? ", …" : "") + ")",
                 categories.Keys.Where(c => SlowCategory.IsMatch(c)).ToList() is { Count: > 0 } slow
                     ? "leave the slow or external ones out of mutation runs in .mutato/config.json: "
-                        + $"\"exclude-test-categories\": [{string.Join(", ", slow.Select(c => JsonSerializer.Serialize(c)))}]"
+                        + $"\"exclude-test-categories\": [{string.Join(", ", slow.Select(c => JsonSerializer.Serialize(c)))}] "
+                        + "(a mutant only those tests catch then survives, so compare the score once with them)"
                     : "leave any that are slow or need something outside the process out of mutation runs with "
                         + "exclude-test-categories"));
         }

@@ -296,7 +296,8 @@ cost over and over. We recommend a lean set of fast tests for mutation testing:
   "exclude-test-categories": ["Slow", "Integration"]
   ```
 
-  See [Categories](/docs/scoping/#categories---exclude-test-category).
+  Mutants that only those tests catch will then survive, so compare the score with
+  and without them once. See [Categories](/docs/scoping/#categories---exclude-test-category).
 - **Exclude classes.** Within a project, leave classes out in
   `.mutato/config.json`:
 
