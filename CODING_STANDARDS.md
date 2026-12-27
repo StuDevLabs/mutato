@@ -34,6 +34,11 @@ judgement calls a reviewer should hold a diff to.
   issue number.
 - A regression lands in the **cheapest** suite that can hold it: a `Rewriter.Tests` snippet
   before an `Engine.Tests` fixture.
+- **A rule of the sweep gets a scenario** (`tests/Cli.Tests/Scenarios`) before a fixture: say what each simulated test
+  does in which situation, then assert the text the sweep tells of it, a line per run and how each mutant ended. The
+  name states the rule (`A_mutant_that_breaks_its_own_worker_is_killed_and_the_next_mutant_gets_another`). A rule
+  that is a plain function in `Verdicts` gets its table of cases there too. Write a fixture only for what a
+  framework, a process or the compiler does.
 - A test that pins line numbers or counts says in a comment what moves them.
 - A test of a wait, timeout or timer drives a `FakeTimeProvider` (`SteppedClock` in `Cli.Tests`) instead of
   pausing; real time appears only as a `WaitAsync` hang guard.
