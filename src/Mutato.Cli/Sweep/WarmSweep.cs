@@ -38,9 +38,6 @@ internal sealed partial class WarmSweep
     // How long a killed worker gets to exit before the next one starts, where it has to run alone.
     private const int AloneExitWaitMs = 10_000;
 
-    // Outer read deadline = the budget the worker is already honouring + this grace.
-    private const int ResGraceMs = 1500;
-
     private string SweepTag => sweepKind switch
     {
         SweepKind.Audit => SweepTags.Audit,
@@ -58,7 +55,7 @@ internal sealed partial class WarmSweep
         get; set;
     }
 
-    private readonly WorkerPool pool;
+    private readonly IWorkerPool pool;
     private readonly RunUi ui;
     // Private per-sweep copy of the coverage map, covering tests sorted fastest-first: bail
     // ends a run at the first failure, and a cheap test kills just as dead as an expensive
@@ -69,7 +66,7 @@ internal sealed partial class WarmSweep
     // the full covering tests scheduled for subsequent readings, while decidedFull tracks mutants actually settled by
     // a full-covering-test reading (kept separate so widening mid-sweep does not hide an already-settled or in-flight
     // narrowed survivor from reconciliation).
-    private readonly IReadOnlyDictionary<int, string[]> narrowed;
+    private IReadOnlyDictionary<int, string[]> NarrowedTests => priors.Narrowed;
     private readonly ConcurrentDictionary<int, string[]> widened = new();
     private readonly ConcurrentDictionary<int, byte> decidedFull = new();
     private readonly Func<Mutant, string[]> allCovering;
@@ -92,16 +89,8 @@ internal sealed partial class WarmSweep
     private bool NothingLeft => routesKnown.IsCompleted && queue.IsEmpty;
 
     private readonly CancellationToken abort;
-    // Mutants also hit outside any test, and where the ones that get through their named
-    // tests go next. Empty for a sweep with nothing to confirm, and for the audit.
-    private readonly IReadOnlySet<int> confirmCold;
-    private readonly ChannelWriter<Mutant>? coldQueue;
-    // Mutants hit off their test's flow, attributed to the running test: decided warm, but a kill
-    // repeats in a fresh worker as a warm-first one does.
-    private readonly IReadOnlySet<int> rereadKills;
-    // The warm-first mutants there for a hit under a type initializer alone. Only their survivors owe the cold
-    // run: a kill is the mutant's own code failing a test in it, as any warm kill is, so it isn't read twice.
-    private readonly IReadOnlySet<int> typeInitFirst;
+    private readonly SweepPriors priors;
+    private readonly bool sendsCold;
     // Where this sweep's verdicts land. The run's ledger for the scoring pass; the audit
     // pass records into its own, so re-deciding a mutant never disturbs a reported verdict.
     private readonly VerdictLedger ledger;
@@ -120,15 +109,6 @@ internal sealed partial class WarmSweep
     // The coverage pass's tests that skip themselves at run time: each RUN marks them, and a run's skips
     // count as having run for those alone.
     private readonly CoverageData baseline;
-    private readonly IReadOnlyDictionary<int, string[]> knownKillers;
-    // Kills the history saw before on the same known test: no second reading when this run's repeats it.
-    private readonly IReadOnlySet<int> trustedKills;
-    // Warm mutants the history saw survive last run: a kill now is read again in a fresh worker.
-    private readonly IReadOnlySet<int> survivedLastRun;
-    // Warm mutants the history saw killed under the same code and tests: a survivor now is read again in a
-    // fresh worker, where no earlier mutant has filled a cache the mutant would build.
-    private readonly IReadOnlySet<int> killedLastRun;
-
     /// <summary>The unreached recheck is on unless MUTATO_UNREACHED_RECHECK=0.</summary>
     public static readonly bool UnreachedRecheckOn = EnvKnobs.UnreachedRecheck.Value != "0";
 
@@ -155,7 +135,7 @@ internal sealed partial class WarmSweep
     private async Task<bool> FileRunsCleanAsync(string[] uids, Activity? span)
     {
         var (started, result) = await RunFreshAsync(0, uids, "first-touch-read-control", span);
-        return started && result is { Failed: 0, Cancelled: false } r && !r.UnderRan(uids.Length);
+        return started && result.AllPassed(uids.Length);
     }
 
     private static string FileOf(Mutant m) => m.Source?.File ?? m.DeclaringType;
@@ -169,10 +149,6 @@ internal sealed partial class WarmSweep
         .OrderBy(u => caseMs.GetValueOrDefault(u))
         .ToArray());
 
-    /// <summary>The mutants a fresh read sent on to a cold full-suite run: the history records them as cold,
-    /// since the whole suite decided them.</summary>
-    public readonly ConcurrentDictionary<int, byte> KillRecheckCold = new();
-
     /// <summary>MUTATO_KILL_RECHECK_CONTROL=fail takes every fresh read's kill as unvouched for, so it goes on to a
     /// cold run: for fixtures, whose tests can't fail alone on cue; never a real run's setting.</summary>
     private static readonly bool KillRecheckControlFails =
@@ -184,24 +160,13 @@ internal sealed partial class WarmSweep
     // killer: the verdict stands and the worker is replaced before the next mutant inherits it.
     // MUTATO_CLEAN_REPLAY=0 turns it off.
     public static readonly bool CleanReplayOn = EnvKnobs.CleanReplay.Value != "0";
-    /// <summary>The mutants <see cref="FreshReadStats.CleanReplays.ToCold"/> counts: the whole suite decides them, so the cold
-    /// phase tries no test of theirs alone first.</summary>
-    public readonly ConcurrentDictionary<int, byte> CleanReplayCold = new();
     /// <summary>Whether a test's replay can speak for a worker: checked once, the first time a replay fails after a
     /// kill decided in a fresh worker, by running the test twice alone in the replacement worker with no mutant
     /// active. A test that fails there (it needs a sibling's setup, or fails on a second run in one process) would
     /// otherwise cost every kill it scores two fresh workers, so its kills are not replayed.</summary>
     private readonly ConcurrentDictionary<string, bool> replayable = new(StringComparer.Ordinal);
-    // Kills the history saw before on the same known test, under the same rules as trustedKills but for every warm
-    // mutant: a repeat of one needs no replay.
-    private readonly IReadOnlySet<int> replayTrusted;
     /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying.</summary>
     public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
-    /// <summary>Survivors the unreached recheck or the first-touch read would have read again but didn't
-    /// settle: it was off, shelved for that file, the run aborted first, or the read was voided. The history leaves
-    /// them unrecorded, so a later run reads them rather than reusing a verdict that tested nothing.</summary>
-    public readonly ConcurrentDictionary<int, byte> Unread = new();
-
     /// <summary>How the runs went, frozen into a <see cref="SweepStats"/> by <see cref="Stats"/>.</summary>
     public WarmRunStats Runs;
 
@@ -216,8 +181,8 @@ internal sealed partial class WarmSweep
     public long LaneCeilingBytes;
 
     private int memoryRecycleWarned;
-    // The watch for a failure repeated word for word (Reads.Redecided.Shared). SharedSuspects: kills taken as read
-    // whose failure turned out suspect, for the recheck.
+    // The watch for a failure repeated word for word (Reads.Redecided.Shared). Doubts.SharedSuspects: kills taken
+    // as read whose failure turned out suspect, for the recheck.
     private readonly SharedFailures<Mutant> sharedFailures = new();
 
     /// <summary>Whether this sweep checks repeated failures (<see cref="SharedFailureRecheck.OnFor"/>); set for the
@@ -227,12 +192,6 @@ internal sealed partial class WarmSweep
         get; init;
     }
 
-    // The mutants this sweep has already claimed for a warm lane (1), rerouted cold by a late recheck (2), or
-    // settled in a warm lane so a late recheck can enqueue them cold immediately (3).
-    private const int ClaimWarm = 1;
-    private const int ClaimCold = 2;
-    private const int ClaimWarmDone = 3;
-    private readonly ConcurrentDictionary<int, int> mutantClaim = new();
     // Deduplicates mutants promoted into the fresh-preferring queue while their original entry remains in queue.
     // Keyed by (mutantId, attempt) so a timeout requeue (attempt + 1) at the tail cannot be started early by a stale
     // attempt-0 entry still sitting ahead in the main queue.
@@ -241,17 +200,14 @@ internal sealed partial class WarmSweep
     private readonly ConcurrentDictionary<string, byte> poisonedFiles = new(StringComparer.Ordinal);
     private readonly HashSet<int> waitingIds = new();
 
-    /// <summary>Mutants this sweep deferred to the cold phase (warm-first, unreached, first-touch read, clean replay,
-    /// or kill recheck).</summary>
-    public readonly ConcurrentDictionary<int, ColdReason> SentToCold = new();
+    /// <summary>What it left in doubt, for the passes after it.</summary>
+    public readonly SweepDoubts Doubts = new();
 
-    /// <summary>Mutants an overlapped recheck claimed and queued cold mid-sweep before any warm lane started them.
-    /// </summary>
-    public readonly ConcurrentDictionary<int, byte> QueuedByRecheck = new();
+    /// <summary>The mutants it leaves to a cold run, and who sent each.</summary>
+    public readonly ColdHandover Cold;
 
-    /// <summary>Mutants an overlapped recheck rerouted cold (mid-sweep or after warm drain), so post-sweep warm
-    /// rechecks leave them to their cold run.</summary>
-    public readonly ConcurrentDictionary<int, byte> ReroutedCold = new();
+    // Whether a reading can still be left to a cold run.
+    private bool CanSendCold => sendsCold && !abort.IsCancellationRequested;
 
     /// <summary>Mutants whose warm read already saw them in <see cref="FirstTouchLeftWarm"/>.</summary>
     public readonly ConcurrentDictionary<int, byte> FirstTouchReadAttempted = new();
@@ -272,116 +228,34 @@ internal sealed partial class WarmSweep
     // Warm mutants in this sweep by id, for mid-sweep widening if an overlapped recheck finds the suite non-idempotent.
     private readonly Dictionary<int, Mutant> warmById;
 
-    // Guards mid-sweep recheck notifications against running concurrently with or after the sweep closes coldQueue.
-    private readonly Lock recheckNotifyLock = new();
-    private bool recheckNotifyClosed;
-
-    /// <summary>Stops mid-sweep recheck notifications before <c>coldQueue</c> is completed, waiting for any in-flight
-    /// <see cref="NotifyRecheck"/> call to finish.</summary>
-    public void CloseRecheckNotifications()
-    {
-        lock (recheckNotifyLock)
-        {
-            recheckNotifyClosed = true;
-        }
-    }
-
-    /// <summary>Applies an overlapped recheck's findings while the warm sweep is still running: skips untaken
-    /// first-touch mutants and sends them straight to the cold queue, arms <see cref="FirstTouchLeftWarm"/> for
-    /// remaining warm reads, and widens narrowed survivors if the suite is not idempotent.</summary>
+    /// <summary>Applies an overlapped recheck's findings while the warm sweep is still running: hands the mutants it
+    /// rerouted to the cold phase, arms <see cref="FirstTouchLeftWarm"/> for the reads still to come, and widens
+    /// narrowed survivors if the suite is not idempotent.</summary>
     public void NotifyRecheck(IReadOnlyList<Mutant> reroutedCold, IReadOnlySet<int> leftWarm, bool failedIdempotence)
     {
-        lock (recheckNotifyLock)
+        firstTouchLeftWarm = leftWarm;
+        if (failedIdempotence)
         {
-            if (recheckNotifyClosed)
+            foreach (var id in NarrowedTests.Keys)
             {
-                return;
-            }
-            firstTouchLeftWarm = leftWarm;
-            if (failedIdempotence && narrowed.Count > 0)
-            {
-                foreach (var id in narrowed.Keys)
+                if (warmById.TryGetValue(id, out var m))
                 {
-                    if (warmById.TryGetValue(id, out var m))
-                    {
-                        Widen(m);
-                    }
-                }
-            }
-            foreach (var m in reroutedCold)
-            {
-                ReroutedCold.TryAdd(m.Id, 0);
-                if (!abort.IsCancellationRequested && coldQueue is not null && covTests.ContainsKey(m.Id))
-                {
-                    var claimedCold = mutantClaim.TryAdd(m.Id, ClaimCold);
-                    var alreadyDone = !claimedCold && mutantClaim.TryGetValue(m.Id, out var st)
-                        && st == ClaimWarmDone && !SentToCold.ContainsKey(m.Id);
-                    if ((claimedCold || alreadyDone) && QueuedByRecheck.TryAdd(m.Id, 0))
-                    {
-                        if (alreadyDone)
-                        {
-                            HeldForAlone.TryRemove(m.Id, out _);
-                            CollisionKills.TryRemove(m.Id, out _);
-                            Unread.TryRemove(m.Id, out _);
-                            ledger.Record(m.Id, MutantStatus.Pending);
-                        }
-                        if (!auditPass)
-                        {
-                            ui.ColdQueued(m);
-                        }
-                        coldQueue.TryWrite(m);
-                    }
+                    Widen(m);
                 }
             }
         }
-    }
 
-    /// <summary>Claims <paramref name="mutantId"/> for a warm lane unless an overlapped recheck already routed it
-    /// straight to the cold queue.</summary>
-    internal bool ClaimForWarm(int mutantId) => mutantClaim.GetOrAdd(mutantId, ClaimWarm) != ClaimCold;
-
-    /// <summary>Marks <paramref name="m"/>'s warm read complete so a late overlapped recheck can enqueue it cold
-    /// immediately rather than waiting until the warm sweep drains; if the recheck already flagged it, enqueues it
-    /// now.</summary>
-    internal void MarkWarmFinished(Mutant m)
-    {
-        lock (recheckNotifyLock)
+        foreach (var m in reroutedCold)
         {
-            mutantClaim[m.Id] = ClaimWarmDone;
-            if (!recheckNotifyClosed && !abort.IsCancellationRequested && coldQueue is not null
-                && ReroutedCold.ContainsKey(m.Id) && !SentToCold.ContainsKey(m.Id)
-                && QueuedByRecheck.TryAdd(m.Id, 0))
-            {
-                HeldForAlone.TryRemove(m.Id, out _);
-                CollisionKills.TryRemove(m.Id, out _);
-                Unread.TryRemove(m.Id, out _);
-                ledger.Record(m.Id, MutantStatus.Pending);
-                if (!auditPass)
-                {
-                    ui.ColdQueued(m);
-                }
-                coldQueue.TryWrite(m);
-            }
+            Cold.Reroute(m, readHere: covTests.ContainsKey(m.Id));
         }
     }
-    public readonly ConcurrentBag<Mutant> SharedSuspects = new();
+
     private int recycleWarned, requeueWarned, carriedWarned;
     // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
     // out gets exactly one confirmation rerun, wherever it lands next.
     private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
-    /// <summary>Kills whose failure named a snapshot file or a port in use: provisional until decided alone.</summary>
-    /// <summary>By mutant id: one entry each, so a later sweep's reading of a mutant (the shared-failure recheck)
-    /// replaces its earlier one.</summary>
-    public readonly ConcurrentDictionary<int, CollisionKill> CollisionKills = new();
-
-    /// <summary>Collision kills the shared-failure recheck withdrew, kept for what they saw: which tests wrote
-    /// which files, for the snapshot survivors' recheck. No longer kills to re-decide.</summary>
-    public readonly ConcurrentBag<CollisionKill> CollisionWithdrawn = new();
     public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
-
-    /// <summary>Timeout kills this sweep held back as no verdict, by mutant id, for a reading alone once the sweep is
-    /// over (<see cref="AloneRescore"/>).</summary>
-    public readonly ConcurrentDictionary<int, HeldKill> HeldForAlone = new();
 
     /// <summary>The lanes whose worker spun the CPU, and when: set on the scoring sweep, which samples each
     /// lane's worker while it runs. Null: not watched.</summary>
@@ -398,7 +272,7 @@ internal sealed partial class WarmSweep
     } = new HashSet<int>();
 
     // The worker each lane last ran in, for the spin watch, and the sweep's own clock it samples on.
-    private readonly ConcurrentDictionary<int, Worker> laneWorkers = new();
+    private readonly ConcurrentDictionary<int, IWorker> laneWorkers = new();
     private readonly long sweepBegan;
     private int spinWarned;
 
@@ -418,7 +292,7 @@ internal sealed partial class WarmSweep
     /// <summary>The mutants this sweep never took from its queue: what the alone re-score left once it stopped.</summary>
     public IReadOnlyCollection<Mutant> Untaken => queue.Untaken.Select(q => q.Mutant).ToList();
 
-    /// <summary>How the alone re-score of <see cref="HeldForAlone"/> came out.</summary>
+    /// <summary>How the alone re-score of <see cref="SweepDoubts.HeldForAlone"/> came out.</summary>
     public AloneRescoreTally AloneTally;
 
     /// <summary>What became of the kills that rested on a test that also fails with no mutant active.</summary>
@@ -491,47 +365,37 @@ internal sealed partial class WarmSweep
     public IReadOnlyList<WarmTimeShare.Group> TimeShareByClass(CoverageData coverage) =>
         WarmTimeShare.Top(covTests.Values, caseMs, budget.PerTestMs, u => WarmTimeShare.ClassOf(u, coverage));
 
-    public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
-        double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
-        (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null,
-        IReadOnlySet<int>? rereadKills = null,
-        IReadOnlyDictionary<int, string[]>? knownKillers = null,
-        IReadOnlySet<int>? trustedKills = null,
-        IReadOnlySet<int>? survivedLastRun = null,
-        IReadOnlySet<int>? replayTrusted = null,
-        IReadOnlySet<int>? killedLastRun = null,
-        IReadOnlyList<Mutant>? fileSiblings = null,
-        IReadOnlySet<int>? typeInitFirst = null,
-        IReadOnlyDictionary<int, string[]>? narrowed = null,
-        IReadOnlySet<int>? awaitRecheck = null)
+    /// <param name="mutants">The mutants it reads.</param>
+    /// <param name="fileSiblings">The mutants whose tests a first-touch read borrows for its file, where that is more
+    /// than <paramref name="mutants"/>.</param>
+    public WarmSweep(SweptSuite suite, IReadOnlyList<Mutant> mutants, SweepKind kind = SweepKind.Scoring,
+        SweepPriors? priors = null, IReadOnlyList<Mutant>? fileSiblings = null)
     {
-        this.narrowed = narrowed ?? new Dictionary<int, string[]>();
-        this.killedLastRun = killedLastRun ?? new HashSet<int>();
-        this.typeInitFirst = typeInitFirst ?? new HashSet<int>();
-        this.survivedLastRun = survivedLastRun ?? new HashSet<int>();
-        this.replayTrusted = replayTrusted ?? new HashSet<int>();
-        this.knownKillers = knownKillers ?? new Dictionary<int, string[]>();
-        this.trustedKills = trustedKills ?? new HashSet<int>();
-        this.pool = pool;
+        this.priors = priors ??= SweepPriors.None;
+        pool = suite.Pool;
+        ui = suite.Ui;
+        abort = suite.Abort;
+        ledger = suite.Ledger;
         sweepBegan = pool.Time.GetTimestamp();
-        this.ui = ui;
-        this.abort = abort;
-        this.ledger = ledger;
         sweepKind = kind;
         auditPass = kind != SweepKind.Scoring;
-        this.confirmCold = confirmCold?.Ids ?? new HashSet<int>();
-        coldQueue = confirmCold?.Queue;
-        this.rereadKills = rereadKills ?? new HashSet<int>();
-        budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, timeoutSec, suiteWallMs, coverage.SetUp);
+        sendsCold = kind is SweepKind.Scoring or SweepKind.CollisionRecheck;
+        Cold = new ColdHandover(ledger, Doubts, auditPass ? null : ui, (why, n) => Interlocked.Add(
+            ref ColdCounter(why),
+            n),
+            abort);
+        var coverage = suite.Coverage;
+        budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, suite.TimeoutSec, suite.WallMs,
+            coverage.SetUp);
         caseMs = coverage.CaseMs;
         baseline = coverage;
         allCovering = m => Ordered(m, coverage.Map[m.Id]);
-        warmById = warmCovered.ToDictionary(m => m.Id);
-        covTests = warmCovered.ToDictionary(m => m.Id,
-            m => this.narrowed.TryGetValue(m.Id, out var left) ? Ordered(m, left) : allCovering(m));
+        warmById = mutants.ToDictionary(m => m.Id);
+        covTests = mutants.ToDictionary(m => m.Id,
+            m => priors.Narrowed.TryGetValue(m.Id, out var left) ? Ordered(m, left) : allCovering(m));
         classesOf = m => CoveringOf(m).Select(u => WarmTimeShare.ClassOf(u, coverage)).OfType<string>()
             .Distinct(StringComparer.Ordinal);
-        warmByFile = (fileSiblings ?? warmCovered).ToLookup(FileOf, StringComparer.Ordinal);
+        warmByFile = (fileSiblings ?? mutants).ToLookup(FileOf, StringComparer.Ordinal);
         // LPT order: longest-budget (hang-prone, slow-suite) mutants first, so their waits
         // overlap the fast body across the pool instead of trailing into an idle drain.
         // In the scoring sweep, mutants whose kill would otherwise require a fresh-worker re-read
@@ -546,11 +410,11 @@ internal sealed partial class WarmSweep
         // The alone re-score keeps its caller's order, most doubtful first, since it may stop part way.
         IEnumerable<Mutant> ordered = kind switch
         {
-            SweepKind.AloneRescore => warmCovered,
-            SweepKind.Audit => warmCovered.OrderBy(m => budget.AdaptiveMs(covTests[m.Id])),
-            _ => warmCovered.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])),
+            SweepKind.AloneRescore => mutants,
+            SweepKind.Audit => mutants.OrderBy(m => budget.AdaptiveMs(covTests[m.Id])),
+            _ => mutants.OrderByDescending(m => budget.AdaptiveMs(covTests[m.Id])),
         };
-        var held = ordered.ToLookup(m => awaitRecheck?.Contains(m.Id) == true);
+        var held = ordered.ToLookup(m => priors.AwaitSecondPass.Contains(m.Id));
         waiting = [.. held[true]];
         foreach (var w in waiting)
         {
@@ -558,7 +422,7 @@ internal sealed partial class WarmSweep
         }
         if (kind == SweepKind.Scoring)
         {
-            var byFresh = held[false].ToLookup(m => PrefersFreshWorker(m.Id));
+            var byFresh = held[false].ToLookup(m => priors.WantsFreshWorker(m.Id, CleanReplayOn));
             queue = new LaneQueue<QueuedMutant>(
                 byFresh[false].Select(m => new QueuedMutant(m, 0)),
                 byFresh[true].Select(m => new QueuedMutant(m, 0)));
@@ -573,7 +437,7 @@ internal sealed partial class WarmSweep
         // pay for every cheaper test ahead of it.
         string[] Ordered(Mutant m, string[] uids)
         {
-            var first = knownKillers?.GetValueOrDefault(m.Id) ?? [];
+            var first = priors.KnownKillers.GetValueOrDefault(m.Id) ?? [];
             return uids
                 .Where(u => u != CoverageMap.Sentinel)
                 .OrderBy(u => Array.IndexOf(first, u) is var i && i >= 0 ? i : int.MaxValue)
@@ -587,7 +451,7 @@ internal sealed partial class WarmSweep
     internal string[] CoveringOf(Mutant m) => widened.GetValueOrDefault(m.Id) ?? covTests[m.Id];
 
     /// <summary>Whether a lane runs only some of the tests covering <paramref name="m"/>.</summary>
-    internal bool RunsNarrowed(Mutant m) => narrowed.ContainsKey(m.Id) && !widened.ContainsKey(m.Id);
+    internal bool RunsNarrowed(Mutant m) => NarrowedTests.ContainsKey(m.Id) && !widened.ContainsKey(m.Id);
 
     private void Widen(Mutant m) => widened.TryAdd(m.Id, allCovering(m));
 
@@ -598,7 +462,7 @@ internal sealed partial class WarmSweep
     /// <summary>The narrowed mutants that have not yet been decided by a full-covering-test reading: retained until a
     /// full reading settles them, even if <see cref="Widen"/> already scheduled full tests for later readings.
     /// </summary>
-    public HashSet<int> DecidedNarrowed() => narrowed.Keys.Where(id => !decidedFull.ContainsKey(id)).ToHashSet();
+    public HashSet<int> DecidedNarrowed() => NarrowedTests.Keys.Where(id => !decidedFull.ContainsKey(id)).ToHashSet();
 
     /// <summary>Runs each named test by itself under its mutant. Tests that collide on one thing run
     /// one after another, so nothing here can collide. <paramref name="freshWorkers"/> makes the mutant
@@ -611,7 +475,7 @@ internal sealed partial class WarmSweep
         var groups = new ConcurrentQueue<List<(Mutant M, string Uid)>>(GroupByCollision(kills));
         await Task.WhenAll(Enumerable.Range(0, lanes).Select(async lane =>
         {
-            Worker? worker = null;
+            IWorker? worker = null;
             // Set once a worker outlived its kill: it may still have a port, so no later failure here is certain.
             var lingering = false;
             while (groups.TryDequeue(out var group))
@@ -623,7 +487,10 @@ internal sealed partial class WarmSweep
                         continue;
                     }
 
-                    worker ??= await pool.SpawnAsync(freshWorkers ? m.Id : null, "alone");
+                    worker ??= await pool.StartAsync(new WorkerStart("alone")
+                    {
+                        ActiveMutant = freshWorkers ? m.Id : null
+                    });
                     if (worker is null)
                     {
                         results.NoAnswer[m.Id] = 0;
@@ -631,16 +498,12 @@ internal sealed partial class WarmSweep
                     }
 
                     var r = await RunOnAsync(worker, m.Id, [uid], TracePhase, lane + 1, alone: uid);
-                    if (r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } failed
-                        && failed.Detail?.Contains(
-                            nameof(MutationTimeoutException),
-                            StringComparison.Ordinal) != true
-                        && !lingering)
+                    if (r is { } failed && r.FailedByItself && !lingering)
                     {
                         results.Killers[m.Id] = (failed.KilledBy ?? uid, failed.Detail);
                         results.Failed[m.Id] = 0;
                     }
-                    else if (r is not { Failed: 0, Cancelled: false } passed || passed.UnderRan(1))
+                    else if (!r.AllPassed(1))
                     {
                         // Out of budget proves nothing: a first run has all its JIT to do. Nor does a failure beside
                         // a worker that hasn't exited.
@@ -779,7 +642,7 @@ internal sealed partial class WarmSweep
                 span?.SetTag("probe", "not tried");
                 return null;
             }
-            if (!IsCleanKill(r) || r!.Value.KilledBy is not { } by)
+            if (!r.IsCleanKill || r.Killer is not { } by)
             {
                 break;
             }
@@ -899,14 +762,10 @@ internal sealed partial class WarmSweep
         {
             return (Alone.NotTried, null);
         }
-        return IsCleanKill(r) && r!.Value.KilledBy is { } by
-            ? (Alone.Killed, (by, r.Value.Detail))
+        return r is { } run && r.IsCleanKill && r.Killer is { } by
+            ? (Alone.Killed, (by, run.Detail))
             : (Alone.NoKill, null);
     }
-
-    /// <summary>A kill whose first failure came after a woven guard threw: the deadline, not an assertion,
-    /// ended its run. The worker says so (RunResult.GuardKill), because not every host names the exception
-    /// type in its failure text.</summary>
 
     /// <summary>Whether <paramref name="uids"/>, run in order in a worker of their own with no mutant active, all
     /// passed, and the first test that failed when one did. Neither when the run gave no such answer.</summary>
@@ -930,12 +789,6 @@ internal sealed partial class WarmSweep
         return (r.Failed == 0, r.KilledBy);
     }
 
-    // Not a guard kill: the worker's mark covers the hosts whose failure text carries only the
-    // exception's message, and the text check the rest.
-    internal static bool IsCleanKill(RunResult? r) =>
-        r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, Collision: null, GuardKill: false } k
-        && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true;
-
     /// <summary>Null when no worker started to check it. The control worker gets the same start bound as the try
     /// it vouches for: it runs while that try holds a probe slot, ahead of the cold run that decides if it gives
     /// up.</summary>
@@ -948,7 +801,7 @@ internal sealed partial class WarmSweep
             return null;
         }
 
-        var ok = r is { Failed: 0, Cancelled: false } p && !p.UnderRan(uids.Length);
+        var ok = r.AllPassed(uids.Length);
         if (!ok)
         {
             Interlocked.Increment(ref Reads.Cold.KillersUntrusted);
@@ -959,7 +812,7 @@ internal sealed partial class WarmSweep
     /// <summary>Runs <paramref name="uid"/> alone twice in <paramref name="worker"/> with no mutant active:
     /// true when both runs passed, false when one failed, null when the worker died, never answered or timed out.
     /// </summary>
-    private async Task<bool?> ReplaysCleanTwiceAsync(Worker worker, string uid, Activity? span)
+    private async Task<bool?> ReplaysCleanTwiceAsync(IWorker worker, string uid, Activity? span)
     {
         for (var i = 0; i < 2; i++)
         {
@@ -980,7 +833,7 @@ internal sealed partial class WarmSweep
 
             // A run that matched nothing is a false too: the replay sends the same test the same way, so it can
             // never pass there either, and each kill by it would cost two fresh workers for nothing.
-            if (r is not { Failed: 0 } || r.UnderRan(1))
+            if (!result.AllPassed(1))
             {
                 return false;
             }
@@ -997,13 +850,15 @@ internal sealed partial class WarmSweep
     internal async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
         Activity? span, ColdBudget? cold = null, bool coldTry = false)
     {
-        var worker = cold is { } c
-            ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why,
-                readyTimeoutMs: coldTry
-                    ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs)
-                    : c.HardKillMs,
-                deadlineMs: c.DeadlineMs, freshTry: coldTry)
-            : await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
+        var worker = await pool.StartAsync(cold is { } c
+            ? new WorkerStart(why)
+            {
+                ActiveMutant = mutantId == 0 ? null : mutantId,
+                ReadyTimeoutMs = coldTry ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs) : c.HardKillMs,
+                DeadlineMs = c.DeadlineMs,
+                ColdTry = coldTry,
+            }
+            : new WorkerStart(why) { ActiveMutant = mutantId == 0 ? null : mutantId });
         if (worker is null)
         {
             return (false, null);
@@ -1056,8 +911,7 @@ internal sealed partial class WarmSweep
                         Volatile.Write(ref unstarted, true);
                         return;
                     }
-                    if (one is { Failed: 0, Cancelled: false } passed
-                        && !passed.UnderRan(1))
+                    if (one.AllPassed(1))
                     {
                         lock (alone)
                         {
@@ -1089,8 +943,7 @@ internal sealed partial class WarmSweep
         }
 
         var (_, all) = await RunFreshAsync(0, together, "snapshot-control", TracePhase);
-        return all is { Failed: 0, Cancelled: false } clean
-            && !clean.UnderRan(together.Length)
+        return all.AllPassed(together.Length)
             ? (alone, together)
             : (alone, []);
     }
@@ -1112,7 +965,12 @@ internal sealed partial class WarmSweep
         ColdBudget cold, SnapshotRunGate oneRun, Func<bool> stop)
     {
         const string why = "snapshot-survivor";
-        var worker = await pool.SpawnAsync(m.Id, why, readyTimeoutMs: cold.HardKillMs, deadlineMs: cold.DeadlineMs);
+        var worker = await pool.StartAsync(new WorkerStart(why)
+        {
+            ActiveMutant = m.Id,
+            ReadyTimeoutMs = cold.HardKillMs,
+            DeadlineMs = cold.DeadlineMs,
+        });
         if (worker is null)
         {
             return (false, null);
@@ -1133,8 +991,7 @@ internal sealed partial class WarmSweep
             }
 
             var r = await RunOnAsync(worker, m.Id, uids, TracePhase, alone: why);
-            return (false, r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } k
-                && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
+            return (false, r is { } k && r.FailedByItself
                 ? (k.KilledBy ?? uids[0], k.Detail)
                 : null);
         }
@@ -1152,20 +1009,18 @@ internal sealed partial class WarmSweep
         }
     }
 
-    /// <summary>One RUN of <paramref name="uids"/> on their own budgets, as the overload below.</summary>
-    private Task<RunResult?> RunOnAsync(Worker worker, int mutantId, string[] uids, Activity? parent, int lane = 0,
-        string? alone = null)
+    /// <summary>One run of <paramref name="uids"/> on their own budgets, as the overload below: its answer, or null when
+    /// the worker gave none.</summary>
+    private async Task<RunResult?> RunOnAsync(IWorker worker, int mutantId, string[] uids, Activity? parent,
+        int lane = 0, string? alone = null)
     {
-        var tmo = budget.AdaptiveMs(uids);
-        return RunOnAsync(worker, mutantId, tmo, budget.InactivityMs(uids), budget.EnvelopeCeiling(uids),
-            budget.PerTestBudgets(uids, tmo), parent, lane, alone);
+        return (await RunOnAsync(worker, mutantId, budget.For(uids), parent, lane, alone)).Answer;
     }
 
-    /// <summary>One RUN of <paramref name="tests"/> in <paramref name="worker"/> with <paramref name="mutantId"/>
-    /// active (0: none), traced under <paramref name="parent"/>: its RES, or null when the worker gave none.</summary>
-    private async Task<RunResult?> RunOnAsync(Worker worker, int mutantId, int tmo, int inact, int envelope,
-        (string Uid, int BudgetMs)[] tests, Activity? parent, int lane = 0, string? alone = null,
-        bool cleanReplay = false)
+    /// <summary>One run of <paramref name="tests"/> in <paramref name="worker"/> with <paramref name="mutantId"/>
+    /// active (0: none), traced under <paramref name="parent"/>.</summary>
+    private async Task<WorkerRun> RunOnAsync(IWorker worker, int mutantId, BudgetedTests tests, Activity? parent,
+        int lane = 0, string? alone = null, bool cleanReplay = false)
     {
         var span = RunTrace.WarmRun(parent, mutantId, lane, worker);
         span?.SetTag("alone", alone);
@@ -1173,69 +1028,42 @@ internal sealed partial class WarmSweep
         {
             laneWorkers[lane] = worker;
         }
-        RunResult? result = null;
-        var sent = false;
-        try
-        {
-            await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped,
-                cleanReplay: cleanReplay));
-            sent = true;
-            // When inline clean-replay is requested, the outer ceiling holds the deciding run plus up to three
-            // replay-phase steps (initial replay, fresh-thread clean control, and fresh-thread kill confirmation),
-            // each bounded by the inactivity window plus overstay grace.
-            var maxReplayStep = (inact > 0 ? Math.Min(tmo, inact) : tmo) + 500L;
-            var runBudget = cleanReplay ? (long)tmo + 3L * maxReplayStep : tmo;
-            var line = worker.Prg
-                // The worker's budget counts only the time a test runs, so the ceiling holds the suite's
-                // set-up as well.
-                ? await worker.ReadResRollingAsync($"RES {mutantId} ",
-                    (int)Math.Min((long)budget.SetupMs + runBudget + ResGraceMs, int.MaxValue),
-                    inact + ResGraceMs)
-                : await worker.ReadUntilAsync($"RES {mutantId} ",
-                    (int)Math.Min(runBudget + ResGraceMs, int.MaxValue)); // outer = budget + grace
-            result = RunResult.Parse(line);
-            CountRun(worker, mutantId, result is not null);
-            return result;
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) — a mutant that
-            // crashed the host, or a host killed out from under us. Treated exactly like a non-response, so the
-            // caller's null path decides, instead of an unhandled broken pipe aborting the whole sweep. Counted as
-            // a no-answer run only once the read began: a failed send leaves the last run's idle flag behind.
-            if (sent)
-            {
-                CountRun(worker, mutantId, answered: false);
-            }
 
-            return null;
-        }
-        finally
+        var run = await worker.RunAsync(new RunCommand(mutantId, tests.TimeoutMs, tests.InactivityMs, tests.EnvelopeCeiling,
+            tests.Tests)
         {
-            if (span is not null && worker.Prg && sent)
+            SkippedInBaseline = baseline.Skipped,
+            CleanReplay = cleanReplay,
+        }, budget.SetupMs);
+        if (run.Sent)
+        {
+            CountRun(mutantId, run, worker.ReportsProgress);
+            if (span is not null && worker.ReportsProgress)
             {
-                span.SetTag("started", worker.LastRunStarted);
-                span.SetTag("idle_ms", worker.LastRunIdleMs);
+                span.SetTag("started", run.TestStarted);
+                span.SetTag("idle_ms", run.IdleMs);
             }
-            RunTrace.EndWarmRun(span, result);
         }
+
+        RunTrace.EndWarmRun(span, run.Answer);
+        return run;
     }
 
     // A warm run's outcome for the systemic guard: answered, or a no-answer run with no test running (its
     // last word idle, or none) or with one running. Only runs with a mutant active count: a control (mutant 0)
     // decides no verdict, so its answer must not vouch for mutant runs that all stalled in set-up.
-    private void CountRun(Worker worker, int mutantId, bool answered)
+    private void CountRun(int mutantId, WorkerRun run, bool reportsProgress)
     {
         if (mutantId == 0)
         {
             return;
         }
 
-        if (answered)
+        if (run.Answer is not null)
         {
             Interlocked.Increment(ref Runs.RunsAnswered);
         }
-        else if (worker.Prg && worker.LastRunEndedIdle)
+        else if (reportsProgress && run.EndedIdle)
         {
             Interlocked.Increment(ref Runs.SetupHardKills);
         }
@@ -1310,7 +1138,7 @@ internal sealed partial class WarmSweep
             return;
         }
 
-        foreach (var note in Reads.Redecided.Notes(SharedSuspects.Count,
+        foreach (var note in Reads.Redecided.Notes(Doubts.SharedSuspects.Count,
                      sharedFailures.Stopped ? SharedFailures<Mutant>.StopAfter : null))
         {
             ui.Note(note);
@@ -1560,7 +1388,7 @@ internal sealed partial class WarmSweep
                 }
 
                 var lane = Interlocked.Read(ref largestLaneBytes);
-                var cold = Math.Max(Interlocked.Read(ref largestProcessBytes), pool.Cpu.LargestBytes());
+                var cold = Math.Max(Interlocked.Read(ref largestProcessBytes), pool.LargestProcessBytes());
                 Interlocked.Exchange(ref largestProcessBytes, cold);
                 var coldRuns = growth.ColdRuns;
                 mostColdRuns = Math.Max(mostColdRuns, coldRuns);
@@ -1615,7 +1443,7 @@ internal sealed partial class WarmSweep
     } = new();
 
     /// <returns>What the worker holds now; null once it has exited.</returns>
-    private long? MeasureLane(Worker worker, int lane)
+    private long? MeasureLane(IWorker worker, int lane)
     {
         if (worker.Usage() is not { } usage)
         {
@@ -1677,12 +1505,12 @@ internal sealed partial class WarmSweep
         WarmSweep sweep,
         int number,
         LaneGap gap,
-        Worker worker,
+        IWorker worker,
         LaneQueue<QueuedMutant>? laneQueue = null)
     {
         public int Number => number;
 
-        public Worker Worker
+        public IWorker Worker
         {
             get;
             private set;
@@ -1699,7 +1527,7 @@ internal sealed partial class WarmSweep
 
         /// <summary>The worker last read before a mutant: one not yet read is fresh, and says what a fresh lane
         /// holds.</summary>
-        public Worker? LastSized
+        public IWorker? LastSized
         {
             get;
             set;
@@ -1732,7 +1560,7 @@ internal sealed partial class WarmSweep
     /// folder no other process has run in even where lane workers share one. A swap mid-mutant always does,
     /// as does every swap on a sweep that gives each mutant a fresh worker (<see cref="FreshWorkerEach"/>).
     /// </param>
-    private async Task<Worker?> SwapWorkerAsync(Worker? worker, string why, LaneGap gap, int lane, bool midMutant,
+    private async Task<IWorker?> SwapWorkerAsync(IWorker? worker, string why, LaneGap gap, int lane, bool midMutant,
         bool ownFolder = false, LaneQueue<QueuedMutant>? laneQueue = null)
     {
         gap.Open();
@@ -1755,8 +1583,10 @@ internal sealed partial class WarmSweep
 
         try
         {
-            var next = await pool.SpawnAsync(why: why,
-                lane: !midMutant && !ownFolder && !FreshEach);
+            var next = await pool.StartAsync(new WorkerStart(why)
+            {
+                SharesLaneFolder = !midMutant && !ownFolder && !FreshEach,
+            });
             if (next is not null && worker is not null)
             {
                 Interlocked.Increment(ref Runs.Respawns);
@@ -1767,38 +1597,6 @@ internal sealed partial class WarmSweep
         finally
         {
             gap.Close();
-        }
-    }
-
-    /// <summary>Leaves <paramref name="m"/> Pending for the cold phase, whose full-suite run decides it, and counts
-    /// it under <paramref name="why"/>. Recorded before the enqueue, so the only writer that can follow is that
-    /// cold run, and a Ctrl-C leaves it unscored. A <paramref name="coldVerdict"/> is recorded in the history as
-    /// cold (<see cref="KillRecheckCold"/>).</summary>
-    internal void DeferToCold(Mutant m, long elapsedMs, ColdReason why, bool coldVerdict)
-    {
-        ledger.Record(m.Id, MutantStatus.Pending, elapsedMs);
-        Interlocked.Increment(ref ColdCounter(why));
-        SentToCold.TryAdd(m.Id, why);
-        if (coldVerdict)
-        {
-            KillRecheckCold.TryAdd(m.Id, 0);
-        }
-
-        if (!auditPass)
-        {
-            ui.ColdQueued(m);
-        }
-
-        coldQueue!.TryWrite(m);
-    }
-
-    /// <summary>Takes <paramref name="id"/> out of the count <see cref="DeferToCold"/> put it in, once the second pass
-    /// routed it cold: a cold run is counted once, by what routed it.</summary>
-    public void UncountSentToCold(int id)
-    {
-        if (SentToCold.TryGetValue(id, out var why))
-        {
-            Interlocked.Decrement(ref ColdCounter(why));
         }
     }
 
@@ -1853,7 +1651,7 @@ internal sealed partial class WarmSweep
             if (!warmById.ContainsKey(other.Id)
                 || waitingIds.Contains(other.Id)
                 || startedMutants.ContainsKey((other.Id, 0))
-                || mutantClaim.ContainsKey(other.Id)
+                || Cold.IsTaken(other.Id)
                 || !promotedFresh.TryAdd(other.Id, 0))
             {
                 continue;
@@ -1862,29 +1660,6 @@ internal sealed partial class WarmSweep
             queue.EnqueueFresh(new QueuedMutant(other, 0));
         }
     }
-
-    /// <summary>Whether a kill of <paramref name="mutantId"/> would trigger a fresh-worker re-read unless its first
-    /// reading already runs in a fresh worker.</summary>
-    internal bool PrefersFreshWorker(int mutantId) =>
-        ((!CleanReplayOn && confirmCold.Contains(mutantId) && !typeInitFirst.Contains(mutantId))
-            || rereadKills.Contains(mutantId))
-            && !trustedKills.Contains(mutantId)
-        || survivedLastRun.Contains(mutantId);
-
-    /// <summary>What the history and the routing say about <paramref name="m"/>, for <see cref="RecheckPlan"/>.</summary>
-    private MutantPriors PriorsOf(Mutant m) =>
-        IsLeftToFirstTouch(m)
-            ? Priors(m) with { WarmFirst = false, TypeInitFirst = false, RereadKill = baseline.OffFlow.Contains(m.Id) }
-            : Priors(m);
-
-    private MutantPriors Priors(Mutant m) =>
-        new(confirmCold.Contains(m.Id), rereadKills.Contains(m.Id), typeInitFirst.Contains(m.Id),
-            trustedKills.Contains(m.Id), knownKillers.GetValueOrDefault(m.Id), survivedLastRun.Contains(m.Id),
-            killedLastRun.Contains(m.Id), FirstTouchLeftWarm.Contains(m.Id));
-
-    // Warm-first for a type initializer when it was routed, and first-touch once the overlapped recheck landed: the
-    // first-touch read decides it, as SuiteRoutes.Settle routes it.
-    private bool IsLeftToFirstTouch(Mutant m) => typeInitFirst.Contains(m.Id) && FirstTouchLeftWarm.Contains(m.Id);
 
     private async Task DriveLaneAsync(int number, LaneGap gap)
     {
@@ -1895,8 +1670,10 @@ internal sealed partial class WarmSweep
         }
 
         // A sweep that reads each mutant where nothing ran before it starts its lanes in copies of their own too.
-        var first = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag,
-            lane: !FreshEach);
+        var first = await pool.StartAsync(new WorkerStart(sweepKind == SweepKind.Scoring ? "lane" : SweepTag)
+        {
+            SharesLaneFolder = !FreshEach,
+        });
         if (first is null)
         {
             laneSpawnFailed = true;
@@ -1917,7 +1694,7 @@ internal sealed partial class WarmSweep
 
             // A mutant claimed warm stays warm across a timeout requeue; only one claimed cold by an overlapped
             // recheck before its first warm run is skipped here.
-            if (!ClaimForWarm(m.Id))
+            if (!Cold.TakeWarm(m.Id))
             {
                 if (!auditPass)
                 {
@@ -1940,7 +1717,7 @@ internal sealed partial class WarmSweep
             }
             if (entry.Attempt > 0 || !requeuedOnce.ContainsKey(m.Id))
             {
-                MarkWarmFinished(m);
+                Cold.FinishedWarm(m);
             }
             return next != AfterRead.EndLane
                 && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());

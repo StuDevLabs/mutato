@@ -28,7 +28,6 @@ public class MutantDecisionTests
 
         await Assert.That(s.Kind).IsEqualTo(Settled.ToCold);
         await Assert.That(s.Cold).IsEqualTo(ColdReason.WarmFirst);
-        await Assert.That(s.ColdVerdict).IsFalse();
         await Assert.That(s.Verdict.Status).IsEqualTo(MutantStatus.Pending);
         // A warm-first kill is a verdict like any other.
         await Assert.That(Settle(Reading(Failed, warmFirst: true)).Kind).IsEqualTo(Settled.Scored);
@@ -41,7 +40,6 @@ public class MutantDecisionTests
 
         await Assert.That(s.Kind).IsEqualTo(Settled.ToCold);
         await Assert.That(s.Cold).IsEqualTo(ColdReason.KillRecheck);
-        await Assert.That(s.ColdVerdict).IsTrue();
         await Assert.That(s.Trace).IsEqualTo("kill-recheck-control");
         // Its timeout is the cold run's to count, and never requeued to race it.
         await Assert.That(s.CountsTimeout).IsFalse();
@@ -69,7 +67,6 @@ public class MutantDecisionTests
 
         await Assert.That(s.Kind).IsEqualTo(Settled.ToCold);
         await Assert.That(s.Cold).IsEqualTo(ColdReason.CleanReplay);
-        await Assert.That(s.ColdVerdict).IsTrue();
     }
 
     [Test]
@@ -223,8 +220,8 @@ public class MutantDecisionTests
     {
         var named = new RunResult(1, 0, 1, Cancelled: false, Detail: $"{nameof(MutationTimeoutException)}: waited");
 
-        await Assert.That(MutantDecision.IsDeadlineKill(named)).IsTrue();
-        await Assert.That(MutantDecision.IsDeadlineKill(Failed)).IsFalse();
+        await Assert.That(named.IsDeadlineKill).IsTrue();
+        await Assert.That(Failed.IsDeadlineKill).IsFalse();
         await Assert.That(Settle(Reading(named, contended: false)).Verdict.DeadlineEnded).IsTrue();
     }
 
@@ -247,7 +244,6 @@ public class MutantDecisionTests
 
         await Assert.That(s.Kind).IsEqualTo(Settled.ToCold);
         await Assert.That(s.Cold).IsEqualTo(ColdReason.FirstTouchRead);
-        await Assert.That(s.ColdVerdict).IsTrue();
         await Assert.That(s.Trace).IsEqualTo("kill-recheck-unvouched");
         await Assert.That(measured).IsEqualTo(0);
         // An unanswered read counts only as the read it was, not as an unreached point that never ran.

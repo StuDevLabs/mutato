@@ -114,52 +114,28 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             warmFirst.RemoveAll(m => reuse.Reused.Contains(m.Id));
             offFlow.RemoveAll(m => reuse.Reused.Contains(m.Id));
         }
-        // Warm kills the history already saw on the same test: a repeat needs no clean replay, and
-        // one read twice (off-flow, warm-first) no second reading. A type-init warm-first kill isn't read twice.
-        var readTwice = offFlow.Concat(warmFirst).Select(m => m.Id).Where(id => !typeInitFirst.Contains(id))
-            .ToHashSet();
-        var killsSeenBefore = suiteHistory.KillsSeenBefore(warmCovered);
-        var trustedKills = killsSeenBefore.Where(readTwice.Contains).ToHashSet();
-        // Warm mutants last run saw survive: a kill now is read again in a fresh worker. Off-flow and
-        // warm-first kills are read twice already. Type-init warm-first kills aren't, so they get this read as
-        // any warm kill does: a fresh worker runs the type initializer again, with the mutant active.
-        var survivedLastRun = suiteHistory.SurvivedLastRun(warmCovered, readTwice, survivorDecision);
-
-        // Warm mutants the history saw killed under the same code and tests: a survivor now is read again in a fresh
-        // worker. Warm-first survivors go on to a cold run anyway. A first-touch mutant left warm past the
-        // reroute budget is matched on its first-touch mark, since its covering tests move between runs.
-        var killedLastRun = suiteHistory.KilledLastRun(warmCovered);
-
-        // Everything the cold phase will run. It stays open through the warm sweep, because a
-        // warm-first mutant only joins it by surviving there.
-        var coldQueue = Channel.CreateUnbounded<Mutant>();
-        foreach (var m in cold)
+        var priors = new SweepPriors
         {
-            coldQueue.Writer.TryWrite(m);
-        }
+            WarmFirst = warmFirst.Select(m => m.Id).ToHashSet(),
+            TypeInitFirst = typeInitFirst,
+            OffFlow = offFlow.Select(m => m.Id).ToHashSet(),
+            KnownKillers = suiteHistory.KnownKillers,
+            KillsSeenBefore = suiteHistory.KillsSeenBefore(warmCovered),
+            KilledLastRun = suiteHistory.KilledLastRun(warmCovered),
+            Narrowed = reuse?.Narrowed ?? new Dictionary<int, string[]>(),
+            // Which of these the first-touch scan decides instead, only the second pass can say.
+            AwaitSecondPass = pendingRecheck is null ? new HashSet<int>() : typeInitFirst,
+        };
+        priors = priors with
+        {
+            // Not those whose kill is read twice already.
+            SurvivedLastRun = suiteHistory.SurvivedLastRun(warmCovered,
+                offFlow.Concat(warmFirst).Select(m => m.Id).Where(priors.KillReadTwice).ToHashSet(), survivorDecision),
+        };
 
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
-        var sweep = new WarmSweep(
-            pool,
-            ui,
-            coverage,
-            warmCovered,
-            plan.TimeoutSec,
-            baseline.SuiteWallMs,
-            abort.Token,
-            ledger,
-            confirmCold: (warmFirst.Select(m => m.Id).ToHashSet(), coldQueue.Writer),
-            rereadKills: offFlow.Select(m => m.Id).ToHashSet(),
-            typeInitFirst: typeInitFirst,
-            knownKillers: suiteHistory.KnownKillers,
-            trustedKills: trustedKills,
-            survivedLastRun: survivedLastRun,
-            replayTrusted: killsSeenBefore,
-            killedLastRun: killedLastRun,
-            fileSiblings: fileSiblings,
-            narrowed: reuse?.Narrowed,
-            // Which of these the first-touch scan decides instead, only the second pass can say.
-            awaitRecheck: pendingRecheck is null ? null : typeInitFirst)
+        var swept = new SweptSuite(pool, ui, coverage, plan.TimeoutSec, baseline.SuiteWallMs, ledger, abort.Token);
+        var sweep = new WarmSweep(swept, warmCovered, SweepKind.Scoring, priors, fileSiblings)
         {
             // The host the workers really built, since a TUnit host can fall back to the MTP one.
             SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
@@ -171,6 +147,11 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 : 0),
         };
         Warm = sweep;
+        foreach (var m in cold)
+        {
+            sweep.Cold.SendRouted(m);
+        }
+
         // The prediction's second term, said out loud. It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -295,7 +276,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // A mutant a warm lane sent on from a fresh worker says so: it isn't first-touch.
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit,
-            freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id), underTypeInit: covered.TypeInitFirst.Contains(m.Id));
+            freshInDoubt: sweep.Cold.WholeSuiteDecides(m.Id), underTypeInit: covered.TypeInitFirst.Contains(m.Id));
         var coldPhase = RunTrace.Phase(run, "cold");
         // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
         // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both: on a suite
@@ -331,7 +312,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             {
                 // A clean replay's fresh pass came here for the whole suite: a test that kills it alone in a
                 // fresh worker, where nothing ran before it, isn't the question it was sent with.
-                if (sweep.CleanReplayCold.ContainsKey(m.Id))
+                if (sweep.Cold.SentFor(m.Id) == ColdReason.CleanReplay)
                 {
                     span?.SetTag("probe", "clean-replay");
                     return null;
@@ -367,7 +348,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                     ? new FreshKill(probed.Uid, probed.Detail, "a likely killer")
                     : null;
             };
-        var coldTask = EndsPhase(ColdSweep.RunAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baseline.Passed,
+        var coldTask = EndsPhase(ColdSweep.RunAsync(sweep.Cold.Queue, ui, pool, effHost, tests, testDir, plan.Selection, baseline.Passed,
             plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, freshKill: freshKill,
             uidOfPrinted: name => coverage.Names.ResolvePrinted(name) is [var only] ? only : null), coldPhase);
 
@@ -410,15 +391,14 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 reserveLane);
             if (pendingRecheck is not null)
             {
-                await ReconcileRecheckAsync(pendingRecheck, recheckNotify!, sweep, coldQueue.Writer, warmById, ui,
+                await ReconcileRecheckAsync(pendingRecheck, recheckNotify!, sweep, warmById, ui,
                     abort.Token);
             }
         }
         finally
         {
-            sweep.CloseRecheckNotifications();
+            sweep.Cold.Complete();
             pendingRecheck?.Cancel();
-            coldQueue.Writer.Complete();
             warmPhase?.Stop();
             laneSweep.Value = null;
         }
@@ -429,6 +409,13 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             ui.Note(laneMemory);
         }
 
+        // A second pass that landed during the sweep can have routed some mutants another way.
+        priors = priors with
+        {
+            WarmFirst = warmFirst.Select(m => m.Id).ToHashSet(),
+            OffFlow = offFlow.Select(m => m.Id).ToHashSet(),
+        };
+
         // 4b. Isolation audit: re-decide a slice of the warm verdicts in a second pass
         // whose lane composition differs, and diff. Runs before WarmPhaseDone so it still
         // overlaps the cold subprocesses. Its own cost is a separate phase row — folding it into
@@ -437,18 +424,13 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // Warm-first mutants sit out the audit: the verdict a warm reading would be compared with
         // may be a cold run that replayed "*", or not decided yet, and neither says anything about
         // lane composition. So do the mutants a fresh read sent on to a cold run, for the same reason.
-        var warmFirstIds = warmFirst.Select(m => m.Id).ToHashSet();
         (Audit, AuditRecycles) = await Rechecks.IsolationAuditAsync(
-            pool,
-            ui,
-            coverage,
+            swept,
             warmCovered.Where(
-                m => !warmFirstIds.Contains(m.Id) && !sweep.KillRecheckCold.ContainsKey(m.Id)
-                    && !sweep.ReroutedCold.ContainsKey(m.Id)).ToList(),
-            plan,
-            baseline.SuiteWallMs,
-            ledger,
-            abort.Token,
+                m => !priors.WarmFirst.Contains(m.Id) && !sweep.Cold.WholeSuiteDecides(m.Id)
+                    && !sweep.Cold.IsRerouted(m.Id)).ToList(),
+            plan.AuditPercent,
+            plan.Workers,
             run,
             memory.LaneCeilingBytes,
             laneSweep);
@@ -464,46 +446,30 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             ui.Note(note);
         }
 
-        // 4c. Hard kills held back as no verdict: every lane and cold run is done, so each is read alone.
-        await Rechecks.HeldAloneAsync(
-            sweep,
-            pool,
-            ui,
-            coverage,
-            plan,
-            baseline.SuiteWallMs,
-            ledger,
-            abort.Token,
-            run);
-
-        // 4d. Kills taken as read with a failure a fresh worker later didn't repeat for another mutant.
-        await Rechecks.SharedFailuresAsync(
-            sweep,
-            pool,
-            ui,
-            coverage,
-            plan,
-            baseline.SuiteWallMs,
-            ledger,
-            abort.Token,
-            run);
-
-        // 4e. Kills that say what a test also said when it failed with no mutant active.
-        var soFar = plan.Time.GetElapsedTime(runBegan);
-        await Rechecks.UnstableTestsAsync(sweep, pool, ui, coverage, plan, baseline, coldBudget, ledger,
-            warmCovered, cold, coldAlone, TimeSpan.FromSeconds(Math.Max(60, soFar.TotalSeconds)), abort.Token, run);
-
-        // 4f. Kills that name a snapshot file or a port in use may be another process's doing. Everything that could
-        // have collided has finished, so decide them again (see Collisions).
-        var verifyInMemoryOnly = baseline.Quirks.Any(q => q.Quirk == QuirkSwitches.VerifyUniquePrefix
-            && q.Outcome == QuirkOutcome.Applied
-            && q.Detail.Contains("(in-memory compare)", StringComparison.Ordinal))
-            && !SnapshotFiles.HasOtherApprovalAssembly(testDir)
-            && SnapshotFiles.VerifiedChanges(suite.SnapshotRoot, suite.VerifiedBefore).Count == 0;
-        await Rechecks.CollisionKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
-            effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, plan.Time.GetElapsedTime(runBegan), warmFirstIds,
-            offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run,
-            verifyInMemoryOnly);
+        // 4c. What the sweep left in doubt, read again now that every lane and cold run is done.
+        await Rechecks.AfterSweepAsync(sweep, swept, new AfterSweep
+        {
+            Warm = warmCovered,
+            Cold = cold,
+            Priors = priors,
+            ColdOutcome = coldOutcome,
+            ColdBudget = coldBudget,
+            RunCold = (mutants, slots, why) => ColdSweep.RunAsync([.. mutants], ui, pool, effHost, tests, testDir,
+                plan.Selection, baseline.Passed, slots, coldAdmission, coldBudget, ledger, why, abort.Token, quiet: true,
+                trace: sweep.TracePhase),
+            Lanes = plan.Workers,
+            ColdSlots = plan.ColdSlots,
+            FreshSlots = coldAlone,
+            Route = route,
+            Eta = eta,
+            RunSoFar = () => plan.Time.GetElapsedTime(runBegan),
+            SecondPassFile = baseline.RecheckFile,
+            SnapshotsComparedInMemory = () => baseline.Quirks.Any(q => q.Quirk == QuirkSwitches.VerifyUniquePrefix
+                && q.Outcome == QuirkOutcome.Applied
+                && q.Detail.Contains("(in-memory compare)", StringComparison.Ordinal))
+                && !SnapshotFiles.HasOtherApprovalAssembly(testDir)
+                && SnapshotFiles.VerifiedChanges(suite.SnapshotRoot, suite.VerifiedBefore).Count == 0,
+        }, run);
         if (Collisions.Enabled && SnapshotFiles.RemoveLeftovers(
                 suite.SnapshotRoot,
                 suite.SnapshotsBefore) is > 0 and var removed)
@@ -536,12 +502,12 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
     /// mutants go to the still-open cold queue, over-budget warm survivors get their fresh first-touch read, and
     /// narrowed survivors re-run against all covering tests if the suite failed idempotence.</summary>
     private async Task ReconcileRecheckAsync(PendingRecheck pending, Task recheckNotify, WarmSweep sweep,
-        ChannelWriter<Mutant> coldQueue, Dictionary<int, Mutant> warmById, RunUi ui, CancellationToken abort)
+        Dictionary<int, Mutant> warmById, RunUi ui, CancellationToken abort)
     {
         var outcome = await pending.Completion;
-        // Wait for any mid-sweep notification to finish and close further notifications before reconciling coldQueue.
+        // It may still be telling the sweep.
         await recheckNotify;
-        sweep.CloseRecheckNotifications();
+        sweep.Cold.LanesDone();
         var resolved = covered.ApplyRecheck(outcome, ui, abort.IsCancellationRequested);
         var ledger = suite.Ledger;
 
@@ -557,26 +523,8 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
 
         foreach (var m in resolved.ReroutedCold)
         {
-            sweep.ReroutedCold.TryAdd(m.Id, 0);
             WithdrawReuse(m.Id);
-            if (sweep.SentToCold.ContainsKey(m.Id))
-            {
-                // Its cold run counts as the reroute's now, not as its warm read's.
-                sweep.UncountSentToCold(m.Id);
-                continue;
-            }
-            if (!sweep.QueuedByRecheck.ContainsKey(m.Id))
-            {
-                sweep.HeldForAlone.TryRemove(m.Id, out _);
-                sweep.CollisionKills.TryRemove(m.Id, out _);
-                sweep.Unread.TryRemove(m.Id, out _);
-                if (!abort.IsCancellationRequested)
-                {
-                    ledger.Record(m.Id, MutantStatus.Pending);
-                    ui.ColdQueued(m);
-                    coldQueue.TryWrite(m);
-                }
-            }
+            sweep.Cold.Reroute(m, readHere: warmById.ContainsKey(m.Id));
         }
 
         sweep.SetFirstTouchLeftWarm(resolved.Scan.LeftWarm);
@@ -585,7 +533,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             var lateLeftWarm = resolved.Scan.LeftWarm
                 .Where(id => warmById.ContainsKey(id)
                     && !sweep.FirstTouchReadAttempted.ContainsKey(id)
-                    && !sweep.SentToCold.ContainsKey(id)
+                    && sweep.Cold.SentFor(id) is null
                     && ledger.StatusOf(id) == MutantStatus.Survived)
                 .Select(id => warmById[id])
                 .ToList();
