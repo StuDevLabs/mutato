@@ -26,6 +26,30 @@ internal static class TestNodeClass
         }
     }
 
+    /// <summary>The node's method, null under the conditions <see cref="Of"/> has.</summary>
+    public static string? MethodOf(TestNode node)
+    {
+        try
+        {
+            return ReadMethod(node);
+        }
+        catch (Exception e) when (e is TypeLoadException or MissingMemberException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The node's traits. TUnit gives a category as a name with no value.</summary>
+    public static List<KeyValuePair<string, string>> TraitsOf(TestNode node) =>
+    [
+        .. node.Properties.OfType<TestMetadataProperty>().Select(p => string.IsNullOrEmpty(p.Value)
+            ? KeyValuePair.Create(Mutato.HostContract.TestFilter.Category, p.Key)
+            : KeyValuePair.Create(p.Key, p.Value))
+    ];
+
+    private static string? ReadMethod(TestNode node) =>
+        node.Properties.SingleOrDefault<TestMethodIdentifierProperty>()?.MethodName;
+
     // Its own method, so a suite's MTP without the property type fails here, inside the catch above.
     private static string? Read(
         TestNode node) => node.Properties.SingleOrDefault<TestMethodIdentifierProperty>() is { } method

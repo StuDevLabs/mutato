@@ -37,10 +37,11 @@ A test's unmutated duration, recorded once by the coverage pass. Every budget te
 arithmetic over baselines.
 
 **Test selection**:
-The test classes a run lets decide verdicts (`--test-class`, `--exclude-test-class`, #548). Mutato matches
-the patterns itself, never by translating them into a framework's filter language, so the coverage pass, every
+The tests a run lets decide verdicts: by class (`--test-class`, `--exclude-test-class`, #548), less single tests
+(`--exclude-test`, whole methods, never one row, #1037) and categories (`--exclude-test-category`, as the framework
+itself reports them). Mutato matches the patterns itself, never by translating them into a framework's filter language, so the coverage pass, every
 warm rerun and every cold run use the same tests on every host; a framework told on its command line (the MTP
-host, a bare cold exec) is handed only the exact class names the selection resolved to. A test outside it never covers a
+host, a bare cold exec) is handed only the exact class and method names the selection resolved to, and the categories. A test outside it never covers a
 mutant, so it can never kill one. Part of a run's setup in the **run history**, so a verdict decided under
 one selection is reused only under the same one.
 _Avoid_: test filter (that is a framework's own syntax), scope (`--filter`/`--files`/`--since` scope the mutants)

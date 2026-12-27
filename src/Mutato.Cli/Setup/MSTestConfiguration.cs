@@ -104,9 +104,9 @@ internal sealed record MSTestConfiguration(
         }
 
         var filter = OptionValue(options?["filter"]);
-        if (selection?.MSTestClassFilter(TestSelection.CandidateClasses(tests)) is { } classes)
+        if (selection?.MSTestFilter(TestCandidates.Of(tests)) is { } selected)
         {
-            filter = string.IsNullOrEmpty(filter) ? classes : $"({filter})&({classes})";
+            filter = string.IsNullOrEmpty(filter) ? selected : $"({filter})&({selected})";
         }
 
         // A floor on the tests a run executes holds for the whole suite, never for a rerun of a few: the baseline

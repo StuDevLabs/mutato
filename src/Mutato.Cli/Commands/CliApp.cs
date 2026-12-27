@@ -95,6 +95,14 @@ internal static class CliApp
         {
             Description = "never run the tests in these classes (repeatable or comma-separated; same patterns as --test-class, e.g. *EndToEnd*): for slow or flaky tests that shouldn't decide verdicts. Combines with --test-class, and wins over it"
         };
+        var excludeTest = new Option<string[]>("--exclude-test")
+        {
+            Description = "never run these tests (repeatable or comma-separated): a test's class and method (ParserTests.Reads_a_date), with or without the namespace, or a method name alone; * matches anything. Every row of a data-driven test goes together. Combines with the other test options, and wins over --test-class"
+        };
+        var excludeTestCategory = new Option<string[]>("--exclude-test-category")
+        {
+            Description = "never run the tests in these categories (repeatable or comma-separated, e.g. Slow,Integration): [Category], [TestCategory] or [Trait(\"Category\", …)], on the test, its class or the assembly. Another trait or property as name=value (Stress=Connection). Case doesn't matter"
+        };
         var host = new Option<string?>("--host")
         {
             Description = "warm-host flavour: xunit (in-process xUnit v3, 3.x and 4.x; other majors auto-route to mtp), mtp (framework-agnostic Microsoft.Testing.Platform, driven in an isolated load context so the suite's own MTP version wins), tunit (the TUnit default: runs TUnit's own engine in-process, a session per run, so hooks, injection and conditional skips run as TUnit runs them; mtp where it can't bind the suite's TUnit; tunit-runner is an alias), nunit (the NUnit default from 3.14: drives the suite's own NUnit in-process, without the VSTest adapter), mstest (the default for an MSTest app on Microsoft.Testing.Platform 2.3.1+ in 2.x: MSTest's own runner with its testconfig.json and .runsettings, tests serial in each worker), vstest (in-process VSTest adapter — xUnit v2/older NUnit/classic MSTest, MSTest on other MTP versions; auto-selected last). Default: auto-detect"
@@ -223,6 +231,8 @@ internal static class CliApp
             since,
             testClass,
             excludeTestClass,
+            excludeTest,
+            excludeTestCategory,
             host,
             workers,
             timeout,
@@ -299,6 +309,8 @@ internal static class CliApp
                 Since: pr.GetValue(since),
                 TestClass: Joined(pr.GetValue(testClass)),
                 ExcludeTestClass: Joined(pr.GetValue(excludeTestClass)),
+                ExcludeTest: Joined(pr.GetValue(excludeTest)),
+                ExcludeTestCategory: Joined(pr.GetValue(excludeTestCategory)),
                 Host: pr.GetValue(host),
                 Workers: pr.GetValue(workers),
                 Timeout: pr.GetValue(timeout),

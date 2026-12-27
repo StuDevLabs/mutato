@@ -46,7 +46,8 @@ and relative paths resolve against the directory holding `.mutato/`.
 - **Unknown keys:** Unknown keys print a warning naming the file rather than
   failing the run.
 - **List keys:** Every key that takes a list (`projects`, `test-projects`,
-  `files`, `exclude-files`, `test-classes`, `exclude-test-classes`, `operators`,
+  `files`, `exclude-files`, `test-classes`, `exclude-test-classes`,
+  `exclude-tests`, `exclude-test-categories`, `operators`,
   `ignore-methods`, `exclude-operators`) is always a JSON array, even for one
   entry.
 
@@ -68,6 +69,8 @@ and relative paths resolve against the directory holding `.mutato/`.
 | `since` | `string` | `--since` | Mutate only lines changed since a git ref, or `"auto"`. See [Scoping to git changes](/docs/scoping/#scoping-to-git-changes---since-and---since-auto). |
 | `test-classes` | `string[]` | `--test-class` | Test class patterns to include. See [Selecting tests](/docs/scoping/#selecting-and-excluding-tests---test-class----exclude-test-class). |
 | `exclude-test-classes` | `string[]` | `--exclude-test-class` | Test class patterns to exclude (wins over `test-classes`). See [Selecting tests](/docs/scoping/#selecting-and-excluding-tests---test-class----exclude-test-class). |
+| `exclude-tests` | `string[]` | `--exclude-test` | Single tests to exclude, by class and method. See [Single tests](/docs/scoping/#single-tests---exclude-test). |
+| `exclude-test-categories` | `string[]` | `--exclude-test-category` | Test categories to exclude: `Slow`, or `Name=Value` for another trait. See [Categories](/docs/scoping/#categories---exclude-test-category). |
 | `host` | `string` | `--host` | `"auto"` (default), `"xunit"`, `"tunit"` (alias `"tunit-runner"`), `"nunit"`, `"mstest"`, `"mtp"`, or `"vstest"`. See [Test frameworks and hosts](/docs/test-frameworks/). |
 | `workers` | `integer` | `--workers`, `-w` | Parallel warm worker count (also caps cold runs). See [Worker concurrency](/docs/performance-and-history/#worker-concurrency-and-memory-sizing). |
 | `timeout` | `integer` | `--timeout` | Per-mutant budget ceiling in seconds (default: `10`, minimum `2`). |
@@ -90,7 +93,8 @@ and relative paths resolve against the directory holding `.mutato/`.
 ### Renamed keys
 
 A config still using an older singular or short key name (`project`,
-`test-project`, `test-class`, `exclude-test-class`, `tests`, `tf`, `audit`,
+`test-project`, `test-class`, `exclude-test-class`, `exclude-test`,
+`exclude-test-category`, `tests`, `tf`, `audit`,
 `json`, `html`) is refused with the current key name rather than silently
 ignored.
 

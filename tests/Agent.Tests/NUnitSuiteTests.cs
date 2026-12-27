@@ -135,4 +135,32 @@ public class NUnitSuiteTests
             .IsEqualTo("<filter><or><id>0-1001</id><id>0-1002</id></or></filter>");
         await Assert.That(NUnitSuite.FilterOf(["a<b&c"])).IsEqualTo("<filter><or><id>a&lt;b&amp;c</id></or></filter>");
     }
+
+    [Test]
+    public async Task A_category_leaves_out_its_own_tests_and_never_an_explicit_tests_neighbours()
+    {
+        const string xml = """
+            <test-suite type="Assembly"><properties><property name="Category" value="All" /></properties>
+              <test-suite type="TestFixture" classname="T.A">
+                <test-case id="1" fullname="T.A.Manual" methodname="Manual" classname="T.A" runstate="Explicit">
+                  <properties><property name="Category" value="Slow" /></properties></test-case>
+                <test-case id="2" fullname="T.A.Plain" methodname="Plain" classname="T.A" runstate="Runnable" />
+                <test-case id="3" fullname="T.A.Heavy" methodname="Heavy" classname="T.A" runstate="Runnable">
+                  <properties><property name="Category" value="Slow" /></properties></test-case>
+              </test-suite>
+              <test-suite type="TestFixture" classname="T.B">
+                <properties><property name="Category" value="Slow" /></properties>
+                <test-case id="4" fullname="T.B.Plain" methodname="Plain" classname="T.B" runstate="Runnable" />
+              </test-suite>
+              <test-case id="5" fullname="T.C.Last" methodname="Last" classname="T.C" runstate="Runnable" />
+            </test-suite>
+            """;
+
+        string[] Ids(string? tests, string? categories) =>
+            [.. NUnitSuite.Explore(xml, TestSelection.From(null, null, tests, categories)).Select(c => c.Id)];
+
+        await Assert.That(Ids(null, "slow")).IsEquivalentTo(new[] { "2", "5" });
+        await Assert.That(Ids("A.Plain", null)).IsEquivalentTo(new[] { "3", "4", "5" });
+        await Assert.That(Ids(null, "All")).IsEmpty();
+    }
 }

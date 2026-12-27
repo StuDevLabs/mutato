@@ -317,7 +317,7 @@ internal sealed class WorkerPool : IDisposable
         if (selection is not null)
         {
             return $"the suite discovers no tests for {selection.Describe()} — nothing to measure mutants against. "
-                + "check that --test-class and --exclude-test-class leave a class with tests.";
+                + "check that the test selection leaves a test to run.";
         }
         var project = testsProject is null ? null : Path.GetRelativePath(relativeTo, testsProject);
         var dotnetTest = project is null ? "dotnet test"

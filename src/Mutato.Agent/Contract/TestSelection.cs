@@ -18,13 +18,22 @@ namespace Mutato.Cli;
 /// (<c>ParserTests</c>, <c>*EndToEnd*</c>). A nested class is <c>Outer+Inner</c> or <c>Outer.Inner</c>. Ordinal,
 /// case-sensitive, as type names are.
 /// </para>
+/// <para>
+/// <c>--exclude-test</c> and <c>--exclude-test-category</c> leave single tests out of the classes that are left. A test
+/// is named by its class and method (<see cref="LeavesOut"/>), all its rows together, since some runners' own filters
+/// know nothing smaller. A category is what the framework itself says it is (inherited, custom and assembly-wide
+/// attributes included), so a host reports it and mutato never reads one off an attribute.
+/// </para>
 /// </summary>
 internal sealed class TestSelection
 {
-    private TestSelection(IReadOnlyList<string> include, IReadOnlyList<string> exclude)
+    private TestSelection(IReadOnlyList<string> include, IReadOnlyList<string> exclude,
+        IReadOnlyList<string> excludeTests, IReadOnlyList<TestCategory> excludeCategories)
     {
         Include = include;
         Exclude = exclude;
+        ExcludeTests = excludeTests;
+        ExcludeCategories = excludeCategories;
     }
 
     public IReadOnlyList<string> Include
@@ -37,16 +46,37 @@ internal sealed class TestSelection
         get;
     }
 
+    /// <summary>The <c>--exclude-test</c> patterns.</summary>
+    public IReadOnlyList<string> ExcludeTests
+    {
+        get;
+    }
+
+    /// <summary>The <c>--exclude-test-category</c> values.</summary>
+    public IReadOnlyList<TestCategory> ExcludeCategories
+    {
+        get;
+    }
+
+    /// <summary>Whether it selects by class at all: without a class pattern every class is in it.</summary>
+    public bool ByClass => Include.Count > 0 || Exclude.Count > 0;
+
     /// <summary>The selection these flag or config values spell, each a comma-separated list; null when they
     /// select every test.</summary>
-    public static TestSelection? From(IEnumerable<string?>? include, IEnumerable<string?>? exclude)
+    public static TestSelection? From(IEnumerable<string?>? include, IEnumerable<string?>? exclude,
+        IEnumerable<string?>? excludeTests = null, IEnumerable<string?>? excludeCategories = null)
     {
         var inc = Split(include);
         var exc = Split(exclude);
-        return inc.Count == 0 && exc.Count == 0 ? null : new TestSelection(inc, exc);
+        var tests = Split(excludeTests);
+        var categories = Split(excludeCategories).Select(TestCategory.Parse).Distinct().ToList();
+        return inc.Count == 0 && exc.Count == 0 && tests.Count == 0 && categories.Count == 0
+            ? null
+            : new TestSelection(inc, exc, tests, categories);
     }
 
-    public static TestSelection? From(string? include, string? exclude) => From([include], [exclude]);
+    public static TestSelection? From(string? include, string? exclude, string? excludeTests = null,
+        string? excludeCategories = null) => From([include], [exclude], [excludeTests], [excludeCategories]);
 
     /// <summary>The patterns in comma-separated values, trimmed, empties and repeats dropped. A comma inside brackets,
     /// or inside a quoted value within them, belongs to the name it is in, not between two patterns: the constructor
@@ -113,6 +143,47 @@ internal sealed class TestSelection
         var bare = dot < 0 ? full : full[(dot + 1)..];
         return (Include.Count == 0 || Include.Any(p => PatternMatches(p, full, bare)))
             && !Exclude.Any(p => PatternMatches(p, full, bare));
+    }
+
+    /// <summary>Whether a test is in the selection: its class is, no <c>--exclude-test</c> pattern names it, and it is
+    /// in no excluded category.</summary>
+    /// <param name="traits">What the framework says the test is marked with, a category under the name
+    /// <c>Category</c>.</param>
+    public bool Matches(string? className, string? method, IEnumerable<KeyValuePair<string, string>> traits) =>
+        Matches(className)
+        && !LeavesOut(className, method)
+        && (ExcludeCategories.Count == 0 || !traits.Any(t => ExcludeCategories.Any(c => c.Is(t.Key, t.Value))));
+
+    /// <summary>Whether an <c>--exclude-test</c> pattern names this test method: by its full name
+    /// (<c>MyLib.Tests.ParserTests.Reads_a_date</c>), its bare class and its name (<c>ParserTests.Reads_a_date</c>), or,
+    /// for a pattern with no dot, its name alone. The pattern is taken as written: an F# test's name can hold any
+    /// character a class pattern gives a meaning to.</summary>
+    public bool LeavesOut(string? className, string? method)
+    {
+        if (method is null || ExcludeTests.Count == 0)
+        {
+            return false;
+        }
+
+        return ExcludeTests.Any(p => NamesTest(p, className, method));
+    }
+
+    private static bool NamesTest(string pattern, string? className, string method)
+    {
+        if (!pattern.Contains('.') && Glob(pattern, method))
+        {
+            return true;
+        }
+
+        if (className is null)
+        {
+            return false;
+        }
+
+        var full = Normalize(className);
+        return Glob(pattern, $"{full}.{method}")
+            || Glob(pattern, $"{className}.{method}")
+            || Glob(pattern, $"{full[(full.LastIndexOf('.') + 1)..]}.{method}");
     }
 
     private static bool PatternMatches(string pattern, string full, string bare)
@@ -216,6 +287,10 @@ internal sealed class TestSelection
         ];
     }
 
+    /// <summary>Each <c>--exclude-test</c> pattern that names none of <paramref name="tests"/>.</summary>
+    public IReadOnlyList<string> UnmatchedTests(IReadOnlyCollection<TestMethod> tests) =>
+        [.. ExcludeTests.Where(p => !tests.Any(t => NamesTest(p, t.Class, t.Method)))];
+
     /// <summary>The selection as the flags that spell it, for messages.</summary>
     public string Describe()
     {
@@ -228,13 +303,25 @@ internal sealed class TestSelection
         {
             parts.Add($"--exclude-test-class {string.Join(',', Exclude)}");
         }
+        if (ExcludeTests.Count > 0)
+        {
+            parts.Add($"--exclude-test {string.Join(',', ExcludeTests)}");
+        }
+        if (ExcludeCategories.Count > 0)
+        {
+            parts.Add($"--exclude-test-category {string.Join(',', ExcludeCategories)}");
+        }
         return string.Join(' ', parts);
     }
 
     /// <summary>The selection as the run history keys it: the same patterns in any order or spelling (repeated flags,
     /// one comma list) are the same selection.</summary>
     public string Key() =>
-        $"{string.Join(',', Include.Order(StringComparer.Ordinal))}!{string.Join(',', Exclude.Order(StringComparer.Ordinal))}";
+        $"{string.Join(',', Include.Order(StringComparer.Ordinal))}!{string.Join(',', Exclude.Order(StringComparer.Ordinal))}"
+        + (ExcludeTests.Count == 0 ? "" : $"!tests={string.Join(',', ExcludeTests.Order(StringComparer.Ordinal))}")
+        + (ExcludeCategories.Count == 0
+            ? ""
+            : $"!categories={string.Join(',', ExcludeCategories.Select(c => c.ToString().ToLowerInvariant()).Order(StringComparer.Ordinal))}");
 
     /// <summary>The worker's own command-line spelling of this selection.</summary>
     public IEnumerable<string> WorkerArgs()
@@ -249,6 +336,16 @@ internal sealed class TestSelection
             yield return "--exclude-test-class";
             yield return string.Join(',', Exclude);
         }
+        if (ExcludeTests.Count > 0)
+        {
+            yield return "--exclude-test";
+            yield return string.Join(',', ExcludeTests);
+        }
+        if (ExcludeCategories.Count > 0)
+        {
+            yield return "--exclude-test-category";
+            yield return string.Join(',', ExcludeCategories);
+        }
     }
 
     /// <summary>The class a VSTest test case belongs to, from its fully qualified name
@@ -257,6 +354,21 @@ internal sealed class TestSelection
     /// a name with no dot. Only for an adapter that doesn't say the class itself (the <c>ManagedType</c> property):
     /// a custom test name with a dot in it reads as part of the class.</summary>
     public static string? ClassOfQualifiedName(string fullyQualifiedName)
+    {
+        var s = WithoutArguments(fullyQualifiedName);
+        var dot = s.LastIndexOf('.');
+        return dot <= 0 ? null : s[..dot];
+    }
+
+    /// <summary>The method half of <see cref="ClassOfQualifiedName"/>, under the same limits: what follows the last
+    /// dot, or the whole of a name with none.</summary>
+    public static string MethodOfQualifiedName(string fullyQualifiedName)
+    {
+        var s = WithoutArguments(fullyQualifiedName);
+        return s[(s.LastIndexOf('.') + 1)..];
+    }
+
+    private static string WithoutArguments(string fullyQualifiedName)
     {
         var bare = new System.Text.StringBuilder(fullyQualifiedName.Length);
         var depth = 0;
@@ -293,9 +405,7 @@ internal sealed class TestSelection
             }
         }
 
-        var s = bare.ToString();
-        var dot = s.LastIndexOf('.');
-        return dot <= 0 ? null : s[..dot];
+        return bare.ToString();
     }
 
     /// <summary>xUnit's native console arguments (<c>-class</c>, <c>-class-</c>) that run exactly this selection,
@@ -305,6 +415,11 @@ internal sealed class TestSelection
     /// so an older suite always gets the include list.</summary>
     public string[] XunitClassArgs(IReadOnlyList<string> classes, Version? xunitCore)
     {
+        if (!ByClass)
+        {
+            return [];
+        }
+
         var selected = classes.Where(c => Matches(c)).ToList();
         if (selected.Count == 0)
         {
@@ -322,6 +437,11 @@ internal sealed class TestSelection
     /// <see cref="XunitClassArgs"/>, in the adapter's spelling.</summary>
     public string[] XunitMtpClassArgs(IReadOnlyList<string> classes)
     {
+        if (!ByClass)
+        {
+            return [];
+        }
+
         var selected = classes.Where(c => Matches(c)).ToList();
         if (selected.Count == 0)
         {
@@ -334,8 +454,75 @@ internal sealed class TestSelection
                 : ["--filter-class", .. selected];
     }
 
+    /// <summary>The methods of the selected classes that <c>--exclude-test</c> names, as a runner spells them
+    /// (<c>Ns.Outer+Inner.Method</c>). Those of a class the selection leaves out need no naming.</summary>
+    private List<string> LeftOutMethods(TestCandidates tests) => ExcludeTests.Count == 0
+        ? []
+        : [
+            .. tests
+                .Methods
+                .Where(t => Matches(t.Class) && LeavesOut(t.Class, t.Method))
+                .Select(t => $"{t.Class}.{t.Method}")
+        ];
+
+    /// <summary>xUnit's native console arguments for the whole selection: <see cref="XunitClassArgs"/>, less the
+    /// methods and traits it leaves out. xUnit ANDs its exclusions with everything else it is given. The <c>-method-</c>
+    /// spelling arrived with <c>-class-</c>, in xUnit v3 2.0.</summary>
+    public string[] XunitArgs(TestCandidates tests, Version? xunitCore)
+    {
+        var (method, trait) = xunitCore?.Major >= 2 ? ("-method-", "-trait-") : ("-nomethod", "-notrait");
+        return
+        [
+            .. XunitClassArgs(tests.Classes, xunitCore),
+            .. LeftOutMethods(tests).SelectMany(m => new[] { method, m }),
+            .. ExcludeCategories.SelectMany(c => new[] { trait, c.Pair }),
+        ];
+    }
+
+    /// <summary>xUnit's MTP options for the whole selection, as <see cref="XunitArgs"/>.</summary>
+    public string[] XunitMtpArgs(TestCandidates tests)
+    {
+        var methods = LeftOutMethods(tests);
+        return
+        [
+            .. XunitMtpClassArgs(tests.Classes),
+            .. methods.Count == 0 ? (string[])[] : ["--filter-not-method", .. methods],
+            .. ExcludeCategories.Count == 0
+                ? (string[])[]
+                : ["--filter-not-trait", .. ExcludeCategories.Select(c => c.Pair)],
+        ];
+    }
+
+    /// <summary>MSTest's filter expression for the whole selection; null when it needs none.</summary>
+    public string? MSTestFilter(TestCandidates tests)
+    {
+        List<string> parts =
+        [
+            .. LeftOutMethods(tests).Select(m => $"FullyQualifiedName!={EscapeFilter(m)}"),
+            .. ExcludeCategories.Select(c =>
+                $"{(c.IsPlain ? "TestCategory" : EscapeFilter(c.Name))}!={EscapeFilter(c.Value)}"),
+        ];
+        if (MSTestClassFilter(tests.Classes) is { } classes)
+        {
+            parts.Insert(0, parts.Count == 0 ? classes : $"({classes})");
+        }
+
+        return parts.Count == 0 ? null : string.Join('&', parts);
+    }
+
+    // The characters a VSTest filter expression reads as operators.
+    private static string EscapeFilter(string value) => Escape(value, @"\()&|=!~");
+
+    private static string Escape(string value, string special) =>
+        string.Concat(value.Select(c => special.Contains(c) ? $"\\{c}" : c.ToString()));
+
     public string? MSTestClassFilter(IReadOnlyList<string> classes)
     {
+        if (!ByClass)
+        {
+            return null;
+        }
+
         var selected = classes.Where(Matches).ToArray();
         return selected.Length == 0 ? $"ClassName={NoClass}"
             : selected.Length == classes.Count ? null
@@ -358,6 +545,11 @@ internal sealed class TestSelection
     /// </summary>
     public string TUnitTreeFilter(IReadOnlyList<string> classes)
     {
+        if (!ByClass)
+        {
+            return "/*/*/*/*";
+        }
+
         var selected = classes.Where(c => Matches(c)).ToList();
         if (selected.Count == 0)
         {
@@ -400,6 +592,45 @@ internal sealed class TestSelection
         return $"/*/{Alternatives(namespaces)}/{Alternatives(names)}/*";
     }
 
+    /// <summary>TUnit's tree filter for the whole selection: <see cref="TUnitTreeFilter(IReadOnlyList{string})"/> with
+    /// the method segment narrowed (<c>(*[Category!=Slow])&amp;(!Reads_a_date)</c>). The filter names a method without
+    /// its class, so leaving out a method whose name a kept test shares is refused, as a class of a shared name is.
+    /// </summary>
+    public string TUnitTreeFilter(TestCandidates tests)
+    {
+        var path = TUnitTreeFilter(tests.Classes);
+        if (ExcludeTests.Count == 0 && ExcludeCategories.Count == 0)
+        {
+            return path;
+        }
+
+        var kept = tests.Methods.Where(t => ExcludeTests.Count > 0 && Matches(t.Class)).ToLookup(
+            t => LeavesOut(t.Class, t.Method));
+        var names = kept[true].Select(t => t.Method).Distinct(StringComparer.Ordinal).ToList();
+        if (kept[false].FirstOrDefault(t => names.Contains(t.Method)) is { } clash)
+        {
+            throw new InvalidOperationException(
+                $"{Describe()} can't be passed to TUnit's tree filter for the cold runs: it leaves out a test named {clash.Method}, "
+                + $"and keeps another of that name in {clash.Class} that the filter can't tell apart from it. "
+                + "Leave out both (--exclude-test " + clash.Method + "), leave out its class, or rename one");
+        }
+
+        var properties = ExcludeCategories.Select(c => $"{EscapeTree(c.Name)}!={EscapeTree(c.Value)}").ToList();
+        var any = properties.Count switch
+        {
+            0 => "*",
+            1 => $"*[{properties[0]}]",
+            _ => $"*[{string.Join('&', properties.Select(p => $"({p})"))}]",
+        };
+        // A property expression applies to one operand, so it sits on the wildcard and the names are taken from that.
+        var method = names.Count == 0 ? any
+            : string.Join('&', names.Select(n => $"(!{EscapeTree(n)})").Prepend($"({any})"));
+        return path[..^1] + method;
+    }
+
+    // The characters the tree filter reads as its own.
+    private static string EscapeTree(string value) => Escape(value, @"\/()[]&|=!*");
+
     /// <summary>
     /// Every type in the test assembly that could hold tests, as a runner names it (<c>Ns.Outer+Inner</c>), read
     /// from metadata so nothing is loaded: the universe a cold exec's class list is resolved over. Compiler-generated
@@ -431,7 +662,7 @@ internal sealed class TestSelection
         return names;
     }
 
-    private static string? FullName(MetadataReader md, TypeDefinition type)
+    internal static string? FullName(MetadataReader md, TypeDefinition type)
     {
         var name = md.GetString(type.Name);
         if (name.Contains('<'))

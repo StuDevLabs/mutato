@@ -62,7 +62,7 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
     private readonly Func<string?> _currentTest;
     private readonly System.Collections.IDictionary? _contextRegistry;
     private Dictionary<string, (string DisplayName, string? ClassName)> _tests = new(StringComparer.Ordinal);
-    private List<string>? _classTestIds;
+    private List<string>? _selectedIds;
     private Action<string?>? _publishRunningTest;
 
     public TUnitSessionDriver(string testDll)
@@ -110,17 +110,21 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             BindingFlags.Static | BindingFlags.NonPublic)?.GetValue(null) as System.Collections.IDictionary;
     }
 
-    public int TestCount => _classTestIds?.Count ?? _tests.Count;
+    public int TestCount => _selectedIds?.Count ?? _tests.Count;
 
-    public async Task DiscoverAsync(Func<string?, bool>? classFilter)
+    public async Task DiscoverAsync(TestFilter? filter)
     {
         var bus = new RunBus(sink: null, this, publishRunningTest: null);
         await RunSessionAsync(session => new DiscoverTestExecutionRequest(session), bus, CancellationToken.None);
         _tests = bus.Discovered;
 
-        if (classFilter is not null)
+        if (filter is not null)
         {
-            _classTestIds = [.. _tests.Where(x => classFilter(x.Value.ClassName)).Select(x => x.Key)];
+            _selectedIds =
+            [
+                .. _tests.Where(x => filter.Keeps(x.Value.ClassName, bus.Marks[x.Key].Method, bus.Marks[x.Key].Traits))
+                    .Select(x => x.Key)
+            ];
         }
     }
 
@@ -134,8 +138,8 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
         IMutatoRunSink sink, CancellationToken ct)
     {
         IReadOnlyList<string>? selected = uids.Count > 0
-            ? [.. uids.Where(u => _tests.ContainsKey(u) && (_classTestIds is null || _classTestIds.Contains(u)))]
-            : _classTestIds;
+            ? [.. uids.Where(u => _tests.ContainsKey(u) && (_selectedIds is null || _selectedIds.Contains(u)))]
+            : _selectedIds;
 
         _services.Options.Set(failFast);
         var bus = new RunBus(sink, this, _publishRunningTest);
@@ -461,6 +465,12 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             get;
         } = new(StringComparer.Ordinal);
 
+        /// <summary>What a selection reads off each discovered test besides its class.</summary>
+        public Dictionary<string, (string? Method, List<KeyValuePair<string, string>> Traits)> Marks
+        {
+            get;
+        } = new(StringComparer.Ordinal);
+
         public bool SawFailure
         {
             get; private set;
@@ -517,11 +527,13 @@ public sealed class TUnitSessionDriver : IMutatoTUnitDriver
             {
                 case DiscoveredTestNodeStateProperty:
                     Discovered[uid] = (node.DisplayName, TestNodeClass.Of(node));
+                    Marks[uid] = (TestNodeClass.MethodOf(node), TestNodeClass.TraitsOf(node));
                     break;
                 case InProgressTestNodeStateProperty:
                     Running.Start(uid, Stopwatch.GetTimestamp());
                     sink?.CaseStarting(uid, driver.DisplayName(uid) ?? node.DisplayName,
                         driver._tests.TryGetValue(uid, out var test) ? test.ClassName : TestNodeClass.Of(node));
+                    Marks[uid] = (TestNodeClass.MethodOf(node), TestNodeClass.TraitsOf(node));
                     break;
                 default:
                     if (TestNodeVerdict.Of(state) is { } verdict)

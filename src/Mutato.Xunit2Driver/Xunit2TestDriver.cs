@@ -30,7 +30,7 @@ public sealed class Xunit2TestDriver : IMutatoXunit2Driver
 
     public int TestCount => cases.Count;
 
-    public void Discover(Func<string?, bool>? classFilter)
+    public void Discover(TestFilter? filter)
     {
         var dir = Path.GetDirectoryName(testDll)!;
         var testAsm = TestEntry.Load(testDll, AssemblyLoadContext.Default.LoadFromAssemblyPath);
@@ -83,7 +83,7 @@ public sealed class Xunit2TestDriver : IMutatoXunit2Driver
             var cls = tc.TestMethod.TestClass.Class.Name;
             var mth = tc.TestMethod.Method.Name;
             var uid = uidOfUniqueId[tc.UniqueID] = stable.Next($"{cls}\n{mth}\n{tc.DisplayName}");
-            if (classFilter is null || classFilter(cls))
+            if (filter is null || filter.Keeps(cls, mth, TestFilter.Traits(tc.Traits)))
             {
                 var idx = cases.Count;
                 cases.Add(tc);

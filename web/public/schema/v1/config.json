@@ -71,6 +71,20 @@
       },
       "description": "Test class patterns to exclude from coverage and mutation runs (same syntax as test-classes, for example \"*EndToEnd*\"). Takes precedence over test-classes."
     },
+    "exclude-tests": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Single tests to exclude from coverage and mutation runs, by class and method (\"ParserTests.Reads_a_date\" or with the namespace), with * wildcards. Every row of the test is left out."
+    },
+    "exclude-test-categories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Test categories to exclude from coverage and mutation runs: \"Slow\" leaves out tests the test framework puts in the category Slow, \"Name=Value\" those with another trait or property. Case-insensitive."
+    },
     "host": {
       "type": "string",
       "default": "auto",

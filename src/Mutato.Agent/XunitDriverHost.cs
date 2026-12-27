@@ -47,7 +47,7 @@ internal sealed class XunitDriverHost : ITestHost
             var driver = TestHostRegistry.XunitDriverFor(deployed) == "Mutato.XunitDriver"
                 ? IsolatedMtpHost.CreateXunitDriver(testDll)
                 : IsolatedMtpHost.CreateXunit3Driver(testDll);
-            await driver.DiscoverAsync(selection is null ? null : selection.Matches);
+            await driver.DiscoverAsync(selection.ToFilter());
             return driver;
         }
         catch (Exception ex) when (ex is TypeLoadException or MissingMemberException or FileLoadException or FileNotFoundException)

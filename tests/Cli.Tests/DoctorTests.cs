@@ -123,6 +123,20 @@ public class DoctorTests
 
         var categories = found.Single(f => f.Message.StartsWith("test categories"));
         await Assert.That(categories.Message).Contains("Integration ×1, Slow ×2");
+        await Assert.That(categories.Fix!).Contains("\"exclude-test-categories\": [\"Integration\", \"Slow\"]");
+    }
+
+    [Test]
+    public async Task Only_a_category_that_sounds_slow_or_external_is_suggested_for_exclusion()
+    {
+        var found = Doctor.SourceFindings([
+            ("t/A.cs", "[Category(\"Parsing\")]\n[Category(\"NetworkLive\")]"),
+            ]);
+        await Assert.That(found.Single(f => f.Message.StartsWith("test categories")).Fix!)
+            .Contains("\"exclude-test-categories\": [\"NetworkLive\"]");
+
+        var plain = Doctor.SourceFindings([("t/A.cs", "[Category(\"Parsing\")]")]);
+        await Assert.That(plain.Single(f => f.Message.StartsWith("test categories")).Fix!).DoesNotContain("Parsing");
     }
 
     [Test]

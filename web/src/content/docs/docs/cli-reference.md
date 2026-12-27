@@ -52,6 +52,8 @@ names).
 | `--since <ref\|auto>` | Mutate only lines changed since `merge-base(<ref>, HEAD)`, including uncommitted edits. `auto` selects the PR/merge-queue base in GitHub Actions or the default branch locally. |
 | `--test-class <classes>` | Run only tests in matching classes (repeatable or comma-separated, `*` wildcards, case-sensitive). |
 | `--exclude-test-class <classes>` | Never run tests in matching classes (repeatable or comma-separated). Wins over `--test-class`. |
+| `--exclude-test <tests>` | Never run these tests, named by class and method, such as `ParserTests.Reads_a_date` (repeatable or comma-separated). See [Single tests](/docs/scoping/#single-tests---exclude-test). |
+| `--exclude-test-category <categories>` | Never run tests in these categories (`Slow`), or with this trait or property (`Name=Value`) (repeatable or comma-separated). See [Categories](/docs/scoping/#categories---exclude-test-category). |
 
 ### Execution and hosts
 

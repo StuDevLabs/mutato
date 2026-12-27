@@ -19,6 +19,8 @@ internal sealed record MutateOptions(
     string? Since,
     string? TestClass,
     string? ExcludeTestClass,
+    string? ExcludeTest,
+    string? ExcludeTestCategory,
     string? Host,
     int? Workers,
     int? Timeout,

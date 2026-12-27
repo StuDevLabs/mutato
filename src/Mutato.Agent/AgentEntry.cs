@@ -17,7 +17,7 @@ internal static class AgentEntry
 {
     public static async Task<int> RunAsync(string[] args)
     {
-        string? tests = null, host = null, include = null, exclude = null;
+        string? tests = null, host = null, include = null, exclude = null, excludeTests = null, excludeCategories = null;
         var mstestArgs = new List<string>();
         var cold = false;
         for (var i = 0; i < args.Length; i++)
@@ -35,6 +35,12 @@ internal static class AgentEntry
                     break;
                 case "--exclude-test-class":
                     exclude = args[++i];
+                    break;
+                case "--exclude-test":
+                    excludeTests = args[++i];
+                    break;
+                case "--exclude-test-category":
+                    excludeCategories = args[++i];
                     break;
                 case "--mstest-config":
                     mstestArgs.AddRange(["--config-file", args[++i]]);
@@ -58,7 +64,7 @@ internal static class AgentEntry
 
         var testPath = Path.GetFullPath(tests ?? throw new ArgumentException("--test-assembly is required"));
         var testDir = Path.GetDirectoryName(testPath)!;
-        var selection = TestSelection.From(include, exclude);
+        var selection = TestSelection.From(include, exclude, excludeTests, excludeCategories);
         // Before any host code runs, so a name the suite's process keeps failing to bind is counted from the start.
         BindMissOdometer.Install();
         // The parent passes the host its gate settled on (WorkerPool), so this is normally explicit; auto-selection

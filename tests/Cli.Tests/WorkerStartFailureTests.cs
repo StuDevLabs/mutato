@@ -53,7 +53,7 @@ public class WorkerStartFailureTests
             TestSelection.From("NoSuchClass", null), Root);
 
         await Assert.That(message).Contains("for --test-class NoSuchClass");
-        await Assert.That(message).Contains("leave a class with tests");
+        await Assert.That(message).Contains("leaves a test to run");
         await Assert.That(message).DoesNotContain("dotnet test");
     }
 

@@ -287,7 +287,7 @@ internal sealed class Suite : IDisposable
 
         try
         {
-            _ = TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestSelection.CandidateClasses(tests));
+            _ = TestHostRegistry.ColdExecFilterArgs(testDir, selection, TestCandidates.Of(tests));
             return null;
         }
         catch (InvalidOperationException e)
@@ -333,6 +333,47 @@ internal sealed class Suite : IDisposable
             or UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    /// <summary>The test methods in a suite's test assembly; none when it can't be read.</summary>
+    public static IReadOnlyCollection<TestMethod> TestMethods(string tests)
+    {
+        try
+        {
+            return TestCandidates.Of(tests).Methods;
+        }
+        catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
+            or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>What to say of each <c>--exclude-test</c> pattern that names no test method in any of the suites, and
+    /// each <c>--exclude-test-category</c> none of them mentions. Nothing when a suite can't be read.</summary>
+    public static IReadOnlyList<string> UnmatchedExclusions(TestSelection selection, IReadOnlyList<string> tests)
+    {
+        try
+        {
+            var methods = selection.ExcludeTests.Count == 0
+                ? []
+                : tests.SelectMany(t => TestCandidates.Of(t).Methods).ToHashSet();
+            return
+            [
+                .. selection.UnmatchedTests(methods).Select(p =>
+                    $"--exclude-test {p} matches no test, so it leaves nothing out: a pattern is a test's class and method "
+                    + "(ParserTests.Reads_a_date, or with the namespace) or, with no dot, its method's name, * for any run "
+                    + "of characters; it can't name one row of a test"),
+                .. selection.ExcludeCategories.Where(c => !tests.Any(t => TestCandidates.Mentions(t, c))).Select(c =>
+                    $"--exclude-test-category {c}: nothing in the tests' own assembly names it, so it probably leaves "
+                    + "nothing out; check the spelling"),
+            ];
+        }
+        catch (Exception e) when (e is IOException or BadImageFormatException or InvalidOperationException
+            or UnauthorizedAccessException)
+        {
+            return [];
         }
     }
 
