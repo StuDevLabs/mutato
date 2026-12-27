@@ -1237,6 +1237,12 @@ internal sealed partial class WarmSweep
                 gap.Close();
             }
         }));
+
+        // No worker started for these, or the run stopped first: their warm pass may have tested nothing.
+        foreach (var m in pending)
+        {
+            Doubts.Unread.TryAdd(m.Id, 0);
+        }
     }
 
     /// <summary>Re-runs narrowed survivors against all of their covering tests in fresh workers after an overlapped
@@ -1729,12 +1735,14 @@ internal sealed partial class WarmSweep
                 read = new MutantRead(this, lane, m, attempt: entry.Attempt);
                 next = await read.DecideAsync();
             }
+            // Requeues a timeout, so it comes before the question whether the mutant will be read again.
+            var goesOn = next != AfterRead.EndLane
+                && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
             if (entry.Attempt > 0 || !requeuedOnce.ContainsKey(m.Id))
             {
                 Cold.FinishedWarm(m);
             }
-            return next != AfterRead.EndLane
-                && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());
+            return goesOn;
         }
 
         Task<bool> ReadQueueAsync() =>

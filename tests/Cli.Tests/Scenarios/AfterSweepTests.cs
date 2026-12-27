@@ -115,6 +115,60 @@ public class AfterSweepTests
     }
 
     [Test]
+    public async Task A_warm_first_mutant_that_passes_then_still_owes_its_cold_run()
+    {
+        var s = new SweepScenario { ChecksRepeatedFailures = true };
+        var leaker = s.Mutant("Leaker");
+        var one = s.Mutant("One", file: "One.cs");
+        var two = s.Mutant("Two", file: "Two.cs");
+        one.TypeInitFirst = true;
+        s.Test("Leaks").Covers(leaker);
+        s.Test("Reads_console").Covers(one, two).Fails(when: run => run.After(leaker) && !run.Unmutated);
+        // It uses what One's type initializer built, which its coverage can't say.
+        s.Test("Uses_the_type").Covers(two).Fails(when: run => run.Is(one));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Leaker → Leaks passed
+            worker 1: One → Reads_console failed
+            worker 1: no mutant → Reads_console passed
+            worker 1: Two → Reads_console failed
+            worker 1: no mutant → Reads_console passed
+            worker 2: Two → Reads_console passed, Uses_the_type passed
+            worker 3: One → Reads_console passed
+            cold run: One → Leaks passed without running the mutant's code, Reads_console passed, Uses_the_type failed
+            Leaker: survived (warm lane)
+            One: killed by Uses_the_type (cold run)
+            Two: survived (fresh worker, re-decided after failing word for word as another mutant's kill did)
+            """);
+    }
+
+    [Test]
+    public async Task A_held_first_touch_kill_is_read_alone_in_its_files_order()
+    {
+        var s = new SweepScenario { Lanes = 2 };
+        var table = s.Mutant("Table");
+        var other = s.Mutant("Other");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Waits_on_table").Covers(other)
+            .FailsAtDeadline(when: run => run.Is(table) && run.After("Fills_table"));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Waits_on_table failed at a deadline
+            worker 3: no mutant → Waits_on_table passed
+            worker 3: no mutant → Waits_on_table passed
+            worker 4: no mutant → Fills_table passed, Waits_on_table passed
+            worker 5: no mutant → Waits_on_table passed
+            worker 5: no mutant → Waits_on_table passed
+            worker 5: Other → Waits_on_table passed
+            worker 6: Table → Fills_table passed, Waits_on_table failed at a deadline
+            Table: killed by Waits_on_table (warm lane, re-scored alone after a timeout kill beside other lanes or before any test started)
+            Other: survived (warm lane)
+            """);
+    }
+
+    [Test]
     public async Task What_a_warm_worker_could_not_settle_the_whole_suite_does()
     {
         var s = new SweepScenario();
@@ -209,6 +263,184 @@ public class UnstableTestTests
             Next: survived (warm lane)
             """);
     }
+
+    [Test]
+    public async Task A_first_touch_kill_is_weighed_on_the_test_that_made_it_though_that_does_not_cover_it()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        // With no mutant active it passes for Table's reading, and is down by the time Guard is read.
+        s.Test("Calls_service").Covers(guard, next)
+            .Fails(when: run => run.Is(table) || run.Is(guard), "service unavailable")
+            .Fails(when: run => run.Unmutated && run.Attempt is not (1 or 2 or 5), "service unavailable");
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Calls_service failed
+            worker 2: no mutant → Calls_service passed
+            worker 3: no mutant → Fills_table passed, Calls_service passed
+            worker 2: Guard → Calls_service failed
+            worker 2: no mutant → Calls_service failed
+            worker 4: Guard → Calls_service failed
+            worker 4: no mutant → Calls_service failed
+            worker 5: no mutant → Calls_service passed
+            worker 5: no mutant → Calls_service failed
+            worker 6: Next → Calls_service passed
+            worker 7: Table → Fills_table passed
+            worker 8, started with Table: Table → Fills_table passed, Calls_service failed
+            worker 9: no mutant → Fills_table passed, Calls_service failed
+            worker 10, started with Guard: Guard → Calls_service failed
+            worker 11: no mutant → Calls_service failed
+            Table: killed by Calls_service (fresh worker, a first-touch survivor left warm read a second time with its file's tests), unconfirmed
+            Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task A_first_touch_kill_it_made_is_decided_on_the_rest_of_the_files_tests()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Calls_service", ms: 2).Covers(guard, next)
+            .Fails(when: run => run.Is(guard) || (run.Is(table) && run.Attempt == 1), "service unavailable")
+            .Fails(when: run => run.Unmutated && run.Attempt is not (1 or 2 or 5), "service unavailable");
+        s.Test("Reads_table", ms: 3).Covers(next).Fails(when: run => run.Is(table));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Calls_service failed
+            worker 2: no mutant → Calls_service passed
+            worker 3: no mutant → Fills_table passed, Calls_service passed, Reads_table passed
+            worker 2: Guard → Calls_service failed
+            worker 2: no mutant → Calls_service failed
+            worker 4: Guard → Calls_service failed
+            worker 4: no mutant → Calls_service failed
+            worker 5: no mutant → Calls_service passed
+            worker 5: no mutant → Calls_service failed
+            worker 6: Next → Calls_service passed, Reads_table passed
+            worker 7: Table → Fills_table passed, Reads_table failed
+            worker 8: no mutant → Fills_table passed, Reads_table passed
+            worker 9, started with Guard: Guard → Calls_service failed
+            worker 10: no mutant → Calls_service failed
+            Table: killed by Reads_table (fresh worker, re-decided without a test that also fails with no mutant active)
+            Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task A_test_that_fails_without_the_one_left_out_does_not_kill_it()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Calls_service", ms: 2).Covers(guard, next)
+            .Fails(when: run => run.Is(guard) || (run.Is(table) && run.Attempt == 1), "service unavailable")
+            .Fails(when: run => run.Unmutated && run.Attempt is not (1 or 2 or 5), "service unavailable");
+        s.Test("Needs_service", ms: 3).Covers(next).Fails(when: run => !run.After("Calls_service"));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Calls_service failed
+            worker 2: no mutant → Calls_service passed
+            worker 3: no mutant → Fills_table passed, Calls_service passed, Needs_service passed
+            worker 2: Guard → Calls_service failed
+            worker 2: no mutant → Calls_service failed
+            worker 4: Guard → Calls_service failed
+            worker 4: no mutant → Calls_service failed
+            worker 5: no mutant → Calls_service passed
+            worker 5: no mutant → Calls_service failed
+            worker 6: Next → Calls_service passed, Needs_service passed
+            worker 7: Table → Fills_table passed, Needs_service failed
+            worker 8: no mutant → Fills_table passed, Needs_service failed
+            worker 9, started with Guard: Guard → Calls_service failed
+            worker 10: no mutant → Calls_service failed
+            Table: killed by Calls_service (fresh worker, a first-touch survivor left warm read a second time with its file's tests), unconfirmed
+            Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task A_type_initializers_mutant_is_decided_on_the_whole_suite()
+    {
+        var s = new SweepScenario();
+        var one = s.Mutant("One");
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        one.TypeInitFirst = true;
+        s.Test("Calls_service").Covers(one, guard, next)
+            .Fails(when: run => run.Is(one) && run.Attempt == 1, "service unavailable")
+            .Fails(when: run => run.Is(guard), "service unavailable")
+            .Fails(when: run => run.Unmutated && run.Attempt is not (1 or 4), "service unavailable");
+        // It uses what One's type initializer built, which its coverage can't say.
+        s.Test("Uses_the_type").Covers(next).Fails(when: run => run.Is(one));
+
+        await s.ReadsToTheEnd("""
+            worker 1: One → Calls_service failed
+            worker 1: no mutant → Calls_service passed
+            worker 1: Guard → Calls_service failed
+            worker 1: no mutant → Calls_service failed
+            worker 2: Guard → Calls_service failed
+            worker 2: no mutant → Calls_service failed
+            worker 3: no mutant → Calls_service passed
+            worker 3: no mutant → Calls_service failed
+            worker 4: Next → Calls_service passed, Uses_the_type passed
+            worker 5, started with One: One → Uses_the_type failed
+            worker 6: no mutant → Uses_the_type passed
+            worker 7, started with Guard: Guard → Calls_service failed
+            worker 8: no mutant → Calls_service failed
+            One: killed by Uses_the_type (fresh worker, re-decided without a test that also fails with no mutant active)
+            Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task Nor_does_it_kill_a_type_initializers_mutant()
+    {
+        var s = new SweepScenario();
+        var one = s.Mutant("One");
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        one.TypeInitFirst = true;
+        s.Test("Calls_service", ms: 1).Covers(one, guard, next)
+            .Fails(when: run => run.Is(one) && run.Attempt <= 2, "service unavailable")
+            .Fails(when: run => run.Is(guard), "service unavailable")
+            .Fails(when: run => run.Unmutated && run.Attempt is not (1 or 4), "service unavailable");
+        s.Test("Needs_service", ms: 2).Covers(next).Fails(when: run => !run.After("Calls_service"));
+
+        await s.ReadsToTheEnd("""
+            worker 1: One → Calls_service failed
+            worker 1: no mutant → Calls_service passed
+            worker 1: Guard → Calls_service failed
+            worker 1: no mutant → Calls_service failed
+            worker 2: Guard → Calls_service failed
+            worker 2: no mutant → Calls_service failed
+            worker 3: no mutant → Calls_service passed
+            worker 3: no mutant → Calls_service failed
+            worker 4: Next → Calls_service passed, Needs_service passed
+            worker 5, started with One: One → Needs_service failed
+            worker 6: no mutant → Needs_service failed
+            worker 7, started with Guard: Guard → Calls_service failed
+            worker 8: no mutant → Calls_service failed
+            One: killed by Calls_service (warm lane), unconfirmed
+            Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
 }
 
 /// <summary>Kills on a snapshot file, which another process running the same test can cause, and survivors one could
@@ -291,6 +523,73 @@ public class SnapshotKillTests
             Trim: killed by Matches_snapshot (warm lane), to be read again alone
             """);
     }
+
+    [Test]
+    public async Task A_first_touch_kill_on_one_is_read_again_with_its_files_tests()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var other = s.Mutant("Other");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Shared", ms: 2).Covers(other)
+            .FailsOnSnapshot("Out.received.txt", when: run => run.Is(table) && run.Attempt == 1);
+        s.Test("Reads_table", ms: 3).Covers(other).Fails(when: run => run.Is(table));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 3: no mutant → Fills_table passed, Shared passed, Reads_table passed
+            worker 2: Other → Shared passed, Reads_table passed
+            worker 4: Table → Shared passed without running the mutant's code
+            worker 5: Table → Fills_table passed, Shared passed without running the mutant's code, Reads_table failed
+            worker 6: no mutant → Shared passed
+            worker 7: no mutant → Shared passed
+            worker 8: Other → Shared passed
+            Table: killed by Reads_table (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Other: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task Only_the_first_touch_one_left_takes_a_fresh_worker()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var one = s.Mutant("One");
+        var two = s.Mutant("Two");
+        var three = s.Mutant("Three");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Shared", ms: 2).Covers(one, two, three)
+            .FailsOnSnapshot("Out.received.txt", when: run => !run.Unmutated && run.Attempt == 1);
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 3: no mutant → Fills_table passed, Shared passed
+            worker 2: One → Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 2: Two → Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 2: Three → Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 4: Table → Shared passed without running the mutant's code
+            worker 4: One → Shared passed
+            worker 4: Two → Shared passed
+            worker 4: Three → Shared passed
+            worker 5: Table → Fills_table passed, Shared passed without running the mutant's code
+            worker 6: One → Shared passed
+            worker 6: Two → Shared passed
+            worker 6: Three → Shared passed
+            Table: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            One: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Two: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Three: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            """);
+    }
 }
 
 /// <summary>Kills on a port another process may have had.</summary>
@@ -348,6 +647,31 @@ public class PortKillTests
             worker 1: Leaker → Serves crashed the worker (134)
             worker 2: Leaker → Serves crashed the worker (134)
             Leaker: killed, hard-killed past its budget (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            """);
+    }
+
+    [Test]
+    public async Task A_first_touch_kill_on_one_is_read_again_with_its_files_tests()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var other = s.Mutant("Other");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Shared", ms: 2).Covers(other)
+            .FailsOnPort(when: run => run.Is(table) && run.Attempt == 1);
+        s.Test("Reads_table", ms: 3).Covers(other).Fails(when: run => run.Is(table));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Shared failed on a port in use
+            worker 2: no mutant → Shared passed
+            worker 3: no mutant → Fills_table passed, Shared passed, Reads_table passed
+            worker 2: Other → Shared passed, Reads_table passed
+            worker 4, started with Table: Table → Shared passed without running the mutant's code
+            worker 5: Table → Fills_table passed, Shared passed without running the mutant's code, Reads_table failed
+            Table: killed by Reads_table (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Other: survived (warm lane)
             """);
     }
 }

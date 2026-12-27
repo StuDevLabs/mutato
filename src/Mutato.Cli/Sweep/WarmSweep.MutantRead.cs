@@ -174,7 +174,9 @@ internal sealed partial class WarmSweep
                 return AfterRead.EndLane;
             }
 
-            return await SettleAsync();
+            // The next read starts a worker of its own, so the lane goes on even when this one ended its worker.
+            await SettleAsync();
+            return AfterRead.NextMutant;
         }
 
         private bool NarrowedStands() =>
@@ -1049,6 +1051,14 @@ internal sealed partial class WarmSweep
             // re-scored after a withdrawn timeout must say so, or a squeeze reads as a plain run.
             path = path with { Requeued = sweep.requeuedOnce.ContainsKey(m.Id) };
             decidedBy = path.Describe();
+            if (survivor.FileTests is { } fileSet && !path.FileReadVoided)
+            {
+                sweep.Doubts.FileReads[m.Id] = fileSet;
+            }
+            else
+            {
+                sweep.Doubts.FileReads.TryRemove(m.Id, out _);
+            }
 
             if (freshUnvetted)
             {
