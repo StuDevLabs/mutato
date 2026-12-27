@@ -319,7 +319,9 @@ internal sealed partial record RunPlan
             // Each key on its own, CLI over config, so a repo's committed exclusion still applies under a CLI --test-class.
             Selection: TestSelection.From(
                 opts.TestClass ?? Joined(config.TestClasses),
-                opts.ExcludeTestClass ?? Joined(config.ExcludeTestClasses)),
+                opts.ExcludeTestClass ?? Joined(config.ExcludeTestClasses),
+                opts.ExcludeTest ?? Joined(config.ExcludeTests),
+                opts.ExcludeTestCategory ?? Joined(config.ExcludeTestCategories)),
             // "auto"/unset → let the worker auto-detect the host; an explicit value is passed through, in its
             // canonical spelling (tunit-runner reads as tunit).
             Host: (opts.Host ?? config.Host) is { } hv && hv != "auto" ? TestHostRegistry.Canonical(hv) : null,

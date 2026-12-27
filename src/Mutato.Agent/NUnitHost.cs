@@ -220,7 +220,7 @@ internal sealed class NUnitSuite
             // A class selection reaches NUnit's own load as well, so a fixture outside it is never built: its
             // TestCaseSources aren't evaluated, however slow. Explore still decides which cases run; this only
             // narrows what is built, and NUnit keeps the SetUpFixtures above the classes it is given.
-            if (selection is not null)
+            if (selection is { ByClass: true })
             {
                 var loadNames = LoadNames(selection, TestSelection.CandidateClasses(testPath));
                 if (loadNames.Count == 0)
@@ -425,8 +425,25 @@ internal sealed class NUnitSuite
     {
         var cases = new List<NUnitCase>();
         var seen = new Dictionary<string, int>(StringComparer.Ordinal);
-        // Per open suite: whether it is explicit, and the class of the fixture it is or sits in.
-        var suites = new Stack<(bool Explicit, string? Fixture)>();
+        // Per open suite: whether it is explicit, the class of the fixture it is or sits in, and its own properties,
+        // which NUnit puts before the tests under it and its category filter holds for them all.
+        var suites = new Stack<(bool Explicit, string? Fixture, List<KeyValuePair<string, string>> Traits)>();
+        NUnitCase? open = null;
+        string? openMethod = null;
+        List<KeyValuePair<string, string>> openTraits = [];
+
+        void Keep()
+        {
+            if (open is not null
+                && (selection is null || selection.Matches(open.ClassName, openMethod,
+                    openTraits.Concat(suites.SelectMany(s => s.Traits)))))
+            {
+                cases.Add(open);
+            }
+
+            open = null;
+        }
+
         using var r = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { IgnoreWhitespace = true });
         while (r.Read())
         {
@@ -436,19 +453,38 @@ internal sealed class NUnitSuite
                 continue;
             }
 
+            if (r.NodeType == XmlNodeType.EndElement && r.LocalName == "test-case")
+            {
+                Keep();
+                continue;
+            }
+
             if (r.NodeType != XmlNodeType.Element)
             {
                 continue;
             }
 
-            var (underExplicit, fixture) = suites.Count > 0 ? suites.Peek() : (false, null);
+            if (r.LocalName == "property")
+            {
+                if (r.GetAttribute("name") is { } trait && r.GetAttribute("value") is { } value)
+                {
+                    (open is not null ? openTraits : suites.Count > 0 ? suites.Peek().Traits : []).Add(
+                        new(trait, value));
+                }
+
+                continue;
+            }
+
+            var (underExplicit, fixture) = suites.Count > 0
+                ? (suites.Peek().Explicit, suites.Peek().Fixture)
+                : (false, null);
             var isExplicit = underExplicit || r.GetAttribute("runstate") == "Explicit";
             if (r.LocalName == "test-suite")
             {
                 if (!r.IsEmptyElement)
                 {
                     suites.Push((isExplicit,
-                        r.GetAttribute("type") == "TestFixture" ? r.GetAttribute("classname") ?? fixture : fixture));
+                        r.GetAttribute("type") == "TestFixture" ? r.GetAttribute("classname") ?? fixture : fixture, []));
                 }
 
                 continue;
@@ -462,17 +498,18 @@ internal sealed class NUnitSuite
             var fullName = r.GetAttribute("fullname") ?? r.GetAttribute("name") ?? "";
             var className = fixture ?? r.GetAttribute("classname");
             var occurrence = seen[fullName] = seen.GetValueOrDefault(fullName) + 1;
-            if (selection is not null && !selection.Matches(className))
-            {
-                continue;
-            }
-
-            cases.Add(new NUnitCase(
+            openMethod = r.GetAttribute("methodname");
+            openTraits = [];
+            open = new NUnitCase(
                 r.GetAttribute("id") ?? "",
                 UidOf(fullName, occurrence),
                 r.GetAttribute("name") ?? fullName,
                 fullName,
-                className));
+                className);
+            if (r.IsEmptyElement)
+            {
+                Keep();
+            }
         }
 
         return cases;

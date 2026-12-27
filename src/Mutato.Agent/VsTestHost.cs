@@ -66,8 +66,9 @@ internal sealed class VsTestHost : ITestHost
         var driver = IsolatedMtpHost.CreateVsTestDriver(testDll);
         driver.Discover(
             TestHostRegistry.AdapterFiles(Path.GetDirectoryName(Path.GetFullPath(testDll))!),
-            selection is null ? null : selection.Matches,
-            TestSelection.ClassOfQualifiedName);
+            selection.ToFilter(),
+            TestSelection.ClassOfQualifiedName,
+            TestSelection.MethodOfQualifiedName);
         return driver;
     }
 

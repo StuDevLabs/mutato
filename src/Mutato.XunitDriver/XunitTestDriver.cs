@@ -65,12 +65,16 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
 
     public int TestCount => cases.Count;
 
-    public async Task DiscoverAsync(Func<string?, bool>? classFilter)
+    public async Task DiscoverAsync(TestFilter? selection)
     {
-        if (classFilter is not null)
+        if (selection is not null)
         {
-            filter = testCase => classFilter(testCase.TestClassName);
-            types = SelectedTypes(testAsm, classFilter);
+            filter = testCase => selection.Keeps(testCase.TestClassName, testCase.TestMethodName,
+                TestFilter.Traits(testCase.Traits));
+            if (selection.ByClass)
+            {
+                types = SelectedTypes(testAsm, selection);
+            }
         }
 
         EnterContext();
@@ -142,7 +146,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     /// <summary>The classes the selection keeps, for discovery to look in: only those. xUnit enumerates a theory's data
     /// while it discovers it, so discovering an excluded class would still run its data source, which can wait on what
     /// the selection left out or reach the target outside any test. The case filter still decides what is kept.</summary>
-    private static Type[] SelectedTypes(Assembly testAsm, Func<string?, bool> classFilter)
+    private static Type[] SelectedTypes(Assembly testAsm, TestFilter selection)
     {
         Type?[] all;
         try
@@ -155,7 +159,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         {
             all = e.Types; // a type that can't load can't hold a test xUnit could run either
         }
-        return [.. all.OfType<Type>().Where(t => t.IsVisible).Where(t => classFilter(t.FullName))];
+        return [.. all.OfType<Type>().Where(t => t.IsVisible).Where(t => selection.KeepsClass(t.FullName))];
     }
 
     /// <summary>The run's uid for the case xUnit calls <paramref name="uniqueId"/>, by its name alone when discovery

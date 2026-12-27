@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.Loader;
+using System.Text;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel.Adapter;
 using Microsoft.VisualStudio.TestPlatform.ObjectModel.Logging;
@@ -119,8 +120,8 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
     /// <summary>How long a run waits, after RunTests returns, for its own Cancel() to finish.</summary>
     internal const int CancelSettleMs = 5000;
 
-    public void Discover(IReadOnlyList<string> adapterFiles, Func<string?, bool>? classFilter,
-        Func<string, string?> classOfQualifiedName)
+    public void Discover(IReadOnlyList<string> adapterFiles, TestFilter? filter,
+        Func<string, string?> classOfQualifiedName, Func<string, string> methodOfQualifiedName)
     {
         classOfName = classOfQualifiedName;
         ProbeTestDir(Path.GetDirectoryName(testDll)!);
@@ -136,11 +137,11 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
         }
 
         IEnumerable<TestCase> found = sink.Cases.DistinctBy(c => c.Id).ToList();
-        // Over every case found, before any class filter: a uid is the same whichever selection a process runs.
+        // Over every case found, before any filter: a uid is the same whichever selection a process runs.
         uidOfId = UidsOf(found);
-        if (classFilter is not null)
+        if (filter is not null)
         {
-            found = found.Where(c => classFilter(ClassOf(c)));
+            found = found.Where(c => filter.Keeps(ClassOf(c), MethodOf(c, methodOfQualifiedName), TraitsOf(c)));
         }
 
         cases = found.ToList();
@@ -186,6 +187,39 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
         && c.GetPropertyValue(managed) is string { Length: > 0 } type
             ? type
             : classOfQualifiedName(c.FullyQualifiedName);
+
+    /// <summary>The method a case runs: the <c>ManagedMethod</c> its adapter sets, less its parameters
+    /// (<c>Adds(System.Int32)</c>) and the quotes round a name C# couldn't spell, or else whatever its fully qualified
+    /// name says.</summary>
+    public static string MethodOf(TestCase c, Func<string, string> methodOfQualifiedName)
+    {
+        if (c.Properties.FirstOrDefault(p => p.Id == "TestCase.ManagedMethod") is not { } managed
+            || c.GetPropertyValue(managed) is not string { Length: > 0 } method)
+        {
+            return methodOfQualifiedName(c.FullyQualifiedName);
+        }
+
+        if (method[0] != '\'')
+        {
+            var end = method.AsSpan().IndexOfAny('(', '`');
+            return end < 0 ? method : method[..end];
+        }
+
+        var name = new StringBuilder(method.Length);
+        for (var i = 1; i < method.Length && method[i] != '\''; i++)
+        {
+            name.Append(method[i] == '\\' && i + 1 < method.Length ? method[++i] : method[i]);
+        }
+
+        return name.ToString();
+    }
+
+    /// <summary>A case's traits, and the categories MSTest's and NUnit's adapters keep in a property of their own.</summary>
+    public static IEnumerable<KeyValuePair<string, string>> TraitsOf(TestCase c) =>
+        c.Traits.Select(t => KeyValuePair.Create(t.Name, t.Value)).Concat(
+            c.Properties.Where(p => p.Id is "MSTestDiscoverer.TestCategory" or "NUnit.TestCategory")
+                .SelectMany(p => c.GetPropertyValue(p) as string[] ?? [])
+                .Select(v => KeyValuePair.Create(TestFilter.Category, v)));
 
     public string? DisplayName(string uid) => byUid.TryGetValue(uid, out var c) ? c.DisplayName : null;
 

@@ -88,6 +88,16 @@ internal sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Single tests never to run, by class and method (patterns, see <see cref="TestSelection"/>).</summary>
+    public string[]? ExcludeTests
+    {
+        get; set;
+    }
+    /// <summary>Test categories never to run, or other traits as name=value (see <see cref="TestCategory"/>).</summary>
+    public string[]? ExcludeTestCategories
+    {
+        get; set;
+    }
     public string? Host
     {
         get; set;

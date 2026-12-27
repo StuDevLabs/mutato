@@ -38,7 +38,7 @@ internal sealed class Xunit2Host : ITestHost
     private static IMutatoXunit2Driver Discover(string testDll, TestSelection? selection)
     {
         var driver = IsolatedMtpHost.CreateXunit2Driver(testDll);
-        driver.Discover(selection is null ? null : selection.Matches);
+        driver.Discover(selection.ToFilter());
         return driver;
     }
 

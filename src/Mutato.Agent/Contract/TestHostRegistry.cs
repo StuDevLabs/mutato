@@ -283,18 +283,18 @@ internal static class TestHostRegistry
     ];
 
     /// <summary>The filter for a bare cold `dotnet exec tests.dll` that runs exactly
-    /// <paramref name="selection"/>, spelled for whatever runner that exec invokes, and naming the classes it
-    /// resolved to among <paramref name="classes"/> rather than passing its patterns on (see
+    /// <paramref name="selection"/>, spelled for whatever runner that exec invokes, and naming the classes and methods it
+    /// resolved to among <paramref name="tests"/> rather than passing its patterns on (see
     /// <see cref="TestSelection"/>). Passing xUnit's native `-class` to an MTP assembly (TUnit, or xUnit v3 built
     /// for MTP) makes it reject the option and exit non-zero, scoring the mutant Killed spuriously; an unknown
     /// runner gets nothing, which the run refuses before it starts (<see cref="ColdExecCanFilter"/>).</summary>
-    public static string[] ColdExecFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
+    public static string[] ColdExecFilterArgs(string testDir, TestSelection selection, TestCandidates tests)
     {
         // TUnit first, as in Resolve: its engine means a TUnit entry point, while xunit.v3.core beside it is some
         // reference's dependency (mutato's own Cli.Tests), and TUnit rejects xUnit's `-class`.
         if (IsTUnitSuite(testDir))
         {
-            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
+            return ["--treenode-filter", selection.TUnitTreeFilter(tests)];
         }
 
         // Then xUnit v3: even with an mtp-v2 adapter deployed, `dotnet exec tests.dll`
@@ -303,7 +303,7 @@ internal static class TestHostRegistry
         // The mtp flavour only drives under an MTP host.
         if (File.Exists(Path.Combine(testDir, "xunit.v3.core.dll")))
         {
-            return selection.XunitClassArgs(classes, DeployedXunitV3Core(testDir));
+            return selection.XunitArgs(tests, DeployedXunitV3Core(testDir));
         }
 
         return []; // unknown runner: don't risk an unrecognized option
@@ -317,18 +317,18 @@ internal static class TestHostRegistry
     /// <summary>The MTP host's spelling of <paramref name="selection"/> for a full pass, in the framework
     /// <c>FrameworkShim.Detect</c> picks from the same markers: xUnit's <c>--filter-class</c> /
     /// <c>--filter-not-class</c>, or TUnit's tree filter, over the exact classes the selection resolved to among
-    /// <paramref name="classes"/>.</summary>
-    public static string[] MtpFilterArgs(string testDir, TestSelection selection, IReadOnlyList<string> classes)
+    /// <paramref name="tests"/>.</summary>
+    public static string[] MtpFilterArgs(string testDir, TestSelection selection, TestCandidates tests)
     {
         if (IsTUnitSuite(testDir))
         {
-            return ["--treenode-filter", selection.TUnitTreeFilter(classes)];
+            return ["--treenode-filter", selection.TUnitTreeFilter(tests)];
         }
 
         if (File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v2.dll"))
             || File.Exists(Path.Combine(testDir, "xunit.v3.mtp-v1.dll")))
         {
-            return selection.XunitMtpClassArgs(classes);
+            return selection.XunitMtpArgs(tests);
         }
 
         throw new InvalidOperationException(

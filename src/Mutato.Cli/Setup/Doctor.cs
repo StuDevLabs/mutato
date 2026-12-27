@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.RegularExpressions;
 
 namespace Mutato.Cli.Setup;
@@ -192,7 +193,7 @@ internal static class Doctor
             found.Add(new(DoctorLevel.Warn,
                 $"browser automation ({string.Join(", ", browsers.Order(StringComparer.OrdinalIgnoreCase))}): browser tests "
                 + "are slow and timing-sensitive, and mutation testing runs each one many times, in parallel",
-                Fix: "keep browser tests out of mutation runs: a separate test project, or exclude-test-classes"));
+                Fix: "keep browser tests out of mutation runs: a separate test project, exclude-test-classes or exclude-test-categories"));
         }
 
         if (packages.Keys.Where(IsIntegrationPackage).ToList() is { Count: > 0 } heavy)
@@ -200,7 +201,7 @@ internal static class Doctor
             found.Add(new(DoctorLevel.Note,
                 $"integration-test packages ({string.Join(", ", heavy.Order(StringComparer.OrdinalIgnoreCase))}): fine "
                 + "in their own tests, but each test that uses them costs its start-up again for every mutant it covers",
-                Fix: "keep heavy integration tests out of mutation runs: a separate test project, or exclude-test-classes"));
+                Fix: "keep heavy integration tests out of mutation runs: a separate test project, exclude-test-classes or exclude-test-categories"));
         }
 
         if (Pkg("Microsoft.Extensions.TimeProvider.Testing") is not null)
@@ -339,8 +340,12 @@ internal static class Doctor
         {
             found.Add(new(DoctorLevel.Note,
                 $"test categories in use ({string.Join(", ", categories.Take(6).Select(c => $"{c.Key} ×{c.Value}"))}"
-                + (categories.Count > 6 ? ", …" : "") + "): mutato selects tests by class, not by category",
-                "keep slow categories in classes you can name in exclude-test-classes, or in a test project of their own"));
+                + (categories.Count > 6 ? ", …" : "") + ")",
+                categories.Keys.Where(c => SlowCategory.IsMatch(c)).ToList() is { Count: > 0 } slow
+                    ? "leave the slow or external ones out of mutation runs in .mutato/config.json: "
+                        + $"\"exclude-test-categories\": [{string.Join(", ", slow.Select(c => JsonSerializer.Serialize(c)))}]"
+                    : "leave any that are slow or need something outside the process out of mutation runs with "
+                        + "exclude-test-categories"));
         }
         return found;
     }
@@ -348,6 +353,12 @@ internal static class Doctor
     // [Trait("Category", "Slow")], [Category("Slow")], [TestCategory("Slow")], [Category "Slow"] (F#).
     static readonly Regex CategoryAttribute = new(
         @"\[<?\s*(?:Trait\s*\(\s*""Category""\s*,\s*|Category\s*\(?\s*|TestCategory\s*\(\s*)""(?<name>[^""]+)""");
+
+    // Names repos give the categories a unit-test run leaves out.
+    static readonly Regex SlowCategory = new(
+        @"slow|long.?running|integration|end.?to.?end|e2e|network|\blive\b|performance|perf\b|benchmark|stress|\bload\b|database|"
+        + @"docker|container|browser|measurement|native.?aot|manual",
+        RegexOptions.IgnoreCase);
 
     static readonly Regex TestToken = new(
         @"\bTestContext\.Current\.CancellationToken\b|\bTestContext\.CurrentContext\.CancellationToken\b"

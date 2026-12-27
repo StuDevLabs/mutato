@@ -38,7 +38,7 @@ internal sealed class TUnitRunnerHost : ITestHost
         try
         {
             driver = IsolatedMtpHost.CreateTUnitDriver(testDll);
-            await driver.DiscoverAsync(selection is null ? null : selection.Matches);
+            await driver.DiscoverAsync(selection.ToFilter());
         }
         finally
         {

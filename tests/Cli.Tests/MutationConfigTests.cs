@@ -111,6 +111,8 @@ public class MutationConfigTests : IDisposable
             "exclude-files",
             "test-classes",
             "exclude-test-classes",
+            "exclude-tests",
+            "exclude-test-categories",
             "operators",
             "exclude-operators"
         })
@@ -435,6 +437,8 @@ public class MutationConfigTests : IDisposable
               "exclude-files": ["**/*DbGen.fs"],
               "test-classes": ["Foo.Tests.BarTests"],
               "exclude-test-classes": ["*EndToEnd*"],
+              "exclude-tests": ["BarTests.Slow_one"],
+              "exclude-test-categories": ["Slow", "Kind=Net"],
               "since": "origin/main",
               "host": "xunit",
               "target-framework": "net10.0",

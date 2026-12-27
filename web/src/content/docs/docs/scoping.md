@@ -213,6 +213,9 @@ Or persist exclusions in `.mutato/config.json`:
 }
 ```
 
+To leave out less than a class, name [single tests](#single-tests---exclude-test)
+or [categories](#categories---exclude-test-category).
+
 ### Pattern syntax and precedence
 
 - Pass patterns as comma-separated values or repeated flags (`test-classes` and
@@ -228,13 +231,67 @@ Or persist exclusions in `.mutato/config.json`:
   win, and because the two keys are separate, passing `--test-class` on the
   command line still honours `exclude-test-classes` from your config.
 
+### Single tests (`--exclude-test`)
+
+`--exclude-test` leaves out one test of a class and keeps the rest:
+
+```bash
+mutato --exclude-test ParserTests.Reads_a_huge_file
+mutato --exclude-test 'MyLib.Tests.ParserTests.Reads_a_huge_file,DownloadTests.*_live'
+```
+
+In config, use `"exclude-tests": ["ParserTests.Reads_a_huge_file"]`.
+
+- Name the test by its class and method, with or without the namespace. A pattern
+  without a dot matches the method's name in any class.
+- `*` matches any sequence of characters, and matching is case-sensitive.
+- A parameterized test is left out whole: you can't name one of its rows.
+- An inherited test is named by the class that runs it, not by the base class.
+- A pattern that matches no test is named in a warning at the start of the run.
+
+When the baseline fails, Mutato prints the `--exclude-test` flag for the failing
+tests, ready to paste. It never leaves a test out by itself.
+
+### Categories (`--exclude-test-category`)
+
+If your tests already carry categories, leave them out by category:
+
+```bash
+mutato --exclude-test-category Slow,Integration
+```
+
+In config, use `"exclude-test-categories": ["Slow", "Integration"]`.
+
+| Framework | `Slow` leaves out | `Kind=Network` leaves out |
+| --- | --- | --- |
+| xUnit | `[Trait("Category", "Slow")]` | `[Trait("Kind", "Network")]` |
+| NUnit | `[Category("Slow")]` | `[Property("Kind", "Network")]` |
+| MSTest | `[TestCategory("Slow")]` | `[TestProperty("Kind", "Network")]` |
+| TUnit | `[Category("Slow")]` | `[Property("Kind", "Network")]` |
+
+The test framework says which categories a test is in, so categories set on a class
+or an assembly, inherited ones and your own category attributes all count.
+Categories match regardless of case, and have no wildcards.
+
+:::caution[A test you leave out can't kill a mutant]
+Leave out tests that are slow, flaky or need something outside the process. If one
+of them is the only test that checks some code, mutants in that code will survive
+or be reported as not covered.
+:::
+
+:::note[TUnit]
+TUnit's own filter names a method without its class. When `--exclude-test` leaves
+out one test and keeps another with the same method name, the run stops and says
+so. Leave out both, leave out the class, or rename one.
+:::
+
 ### Host-agnostic matching, coverage and history
 
-Mutato matches class patterns itself rather than forwarding framework-specific
+Mutato matches patterns itself rather than forwarding framework-specific
 filter strings, so the same patterns work identically on every host (xUnit,
 TUnit, NUnit, MSTest, MTP and VSTest). Where a runner requires command-line
 filters (such as the MTP host or a cold one-shot run), Mutato passes the exact
-resolved class names.
+resolved class and method names, and the categories.
 
 - The selection applies to the coverage pass, every warm rerun, and every cold
   run: an excluded test never covers a mutant and never kills one.
@@ -243,10 +300,3 @@ resolved class names.
   [run history](/docs/performance-and-history/) (pattern order does not matter).
   With `--reuse`, rerunning with the same selection reuses steady verdicts,
   while changing the selection re-decides them.
-
-:::note[Traits and categories are not read]
-Mutato does not filter by test framework traits or categories (`[Trait]`,
-`[Category]`, `[TestCategory]`). Group slow or integration tests by class name
-for `exclude-test-classes`, or move them into a separate test project. See
-[Before getting started](/docs/before-getting-started/#keep-slow-tests-out-of-mutation-runs).
-:::

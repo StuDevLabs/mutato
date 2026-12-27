@@ -58,7 +58,7 @@ leaves behind with the reason.
 | `additional-timeout`, `timeout-ratio` | Not imported: Stryker's slack on top of baseline time is not Mutato's per-mutant ceiling (`timeout`). |
 | `ignore-methods` | `ignore-methods`, verbatim — the glob syntax is the same (`*Exception.ctor`, `MyLib.*.Throw*`). |
 | `ignore-mutations` | `exclude-operators`: each Stryker mutator maps to the Mutato operators making the same kind of change (see the table below). An operator shared by two Stryker mutators — `pattern` (`Equality`, `Logical`), `forced-conditional` (`Boolean`, `Conditional`) or `null-handling` (`Assignment`, `NullCoalescing`) — is excluded only when *both* are ignored; with only one ignored, `init` reports a partial import. Finer entries such as `linq.Sum` and mutators with no Mutato counterpart are listed as not imported. |
-| `test-case-filter` | Not imported: Mutato selects tests by class (`test-classes`, `exclude-test-classes`), not by a VSTest filter expression. See [Scoping runs and selecting tests](/docs/scoping/). |
+| `test-case-filter` | Not imported: Mutato has no VSTest filter expressions. Use `exclude-test-categories`, `exclude-tests`, `exclude-test-classes` or `test-classes`. See [Scoping runs and selecting tests](/docs/scoping/). |
 | `mutation-level`, `reporters`, `report-file-name`, `dashboard-*`, `project-info`, `baseline`, `coverage-analysis`, `test-runner`, `break-on-initial-test-failure`, … | Not imported (no equivalent or handled differently — for example, Mutato always runs per-test coverage and always stops on a red baseline). |
 
 ## Conditional-forcing differences (`--bare-if-conditions`)
