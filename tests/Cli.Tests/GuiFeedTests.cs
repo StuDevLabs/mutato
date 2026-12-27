@@ -7,8 +7,8 @@ using Mutato.Cli;
 namespace Cli.Tests;
 
 /// <summary>The window's feed (docs/run-gui/FEED.md): its writer, the run events it is made from, and the window's
-/// launch rules. Serial, because a <see cref="GuiSession"/> is the process's current one while it lives.</summary>
-[NotInParallel("gui-session")]
+/// launch rules. A test that starts a <see cref="GuiSession"/> runs with no other: the session is the process's while it
+/// lives, so a line any other test prints would land in its feed.</summary>
 public class GuiFeedTests
 {
     private sealed class FailingStream : MemoryStream
@@ -318,7 +318,7 @@ public class GuiFeedTests
         await Assert.That(GuiRunUi.Status(MutantStatus.Pending)).IsEqualTo("pending");
     }
 
-    [Test]
+    [Test, NotInParallel]
     public async Task A_run_becomes_the_feed_and_the_terminal_hears_every_event_unchanged()
     {
         var dir = Scratch();
@@ -443,7 +443,7 @@ public class GuiFeedTests
         }
     }
 
-    [Test]
+    [Test, NotInParallel]
     public async Task The_feed_its_estimate_and_its_phases_keep_the_runs_clock()
     {
         var dir = Scratch();
@@ -482,7 +482,7 @@ public class GuiFeedTests
         }
     }
 
-    [Test]
+    [Test, NotInParallel]
     public async Task Neither_flag_starts_no_session()
     {
         await Assert.That(GuiSession.Start(window: false, feedPath: null, "t", 1, 1, TimeProvider.System)).IsNull();
