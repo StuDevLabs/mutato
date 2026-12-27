@@ -1352,6 +1352,12 @@ internal sealed partial class WarmSweep
                     vetting)));
             if (!await lane.ReplaceWorkerAsync(why, midMutant: false, ownFolder: vets))
             {
+                // No worker to ask in, most often since this was the lane's last mutant.
+                if (vets)
+                {
+                    sweep.Unmutated.LeaveUnasked(poisonedBy!);
+                }
+
                 return false;
             }
 

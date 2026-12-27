@@ -331,4 +331,41 @@ public class KillReadTwiceTests
             Three: killed by Parses (warm lane)
             """);
     }
+
+    [Test]
+    public async Task A_first_touch_read_that_fails_without_its_mutant_too_vouches_for_no_repeat_of_its_failure()
+    {
+        var s = new SweepScenario { ChecksRepeatedFailures = true };
+        var table = s.Mutant("Table");
+        var other = s.Mutant("Other");
+        table.FirstTouchLeftWarm = true;
+        var leaker = s.Mutant("Leaker", file: "Leaker.cs");
+        var one = s.Mutant("One", file: "One.cs");
+        var two = s.Mutant("Two", file: "Two.cs");
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Leaks").Covers(leaker);
+        // Whichever leaves it, the leftover is gone by the time the test runs alone.
+        s.Test("Reads_console", ms: 2).Covers(other, one, two)
+            .Fails(when: run => (run.After("Fills_table") || run.After(leaker)) && !(run.Unmutated && run.Alone));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Reads_console failed
+            worker 2: no mutant → Reads_console passed
+            worker 3: no mutant → Fills_table passed, Reads_console failed
+            worker 4: Other → Reads_console passed
+            worker 4: Leaker → Leaks passed
+            worker 4: One → Reads_console failed
+            worker 4: no mutant → Reads_console passed
+            worker 4: Two → Reads_console failed
+            worker 4: no mutant → Reads_console passed
+            worker 5: Two → Reads_console passed
+            worker 6: One → Reads_console passed
+            Table: survived (warm lane, a first-touch survivor left warm whose file read failed with no mutant active too), to be read again next run
+            Other: survived (warm lane)
+            Leaker: survived (warm lane)
+            One: survived (fresh worker, re-decided after failing word for word as another mutant's kill did)
+            Two: survived (fresh worker, re-decided after failing word for word as another mutant's kill did)
+            """);
+    }
 }

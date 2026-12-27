@@ -80,8 +80,9 @@ internal static class KillTrust
     /// capturing, which neither the carried-exception watch nor the clean replay sees.</summary>
     /// <param name="poisoned">The clean replay already found the worker failing the test with no mutant active.</param>
     public static SharedStep Shared(ReadingPath path, bool poisoned) =>
-        path.DecidedFresh || path.RedecidedByReplay ? SharedStep.Vouch
-            // A survivor's fresh read has a vet of its own to pass.
-            : path.IsSurvivorRead || path.TrustedKill || poisoned ? SharedStep.None
-                : SharedStep.Compare;
+        // A survivor's fresh read has a vet of its own to pass, which may yet find the failure isn't the mutant's.
+        path.IsSurvivorRead ? SharedStep.None
+            : path.DecidedFresh || path.RedecidedByReplay ? SharedStep.Vouch
+                : path.TrustedKill || poisoned ? SharedStep.None
+                    : SharedStep.Compare;
 }

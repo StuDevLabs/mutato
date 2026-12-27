@@ -176,6 +176,19 @@ public class RecheckPlanTests
     }
 
     [Test]
+    public async Task A_survivor_re_decided_after_a_carried_failure_is_planned_as_one_first_read_in_a_fresh_worker()
+    {
+        var never = Passed with { Reach = new Reach(-1) };
+        var leftWarm = new MutantPriors(FirstTouchLeftWarm: true);
+
+        await Assert.That(ForSurvivor(Passed, carried: true)).IsEqualTo(Nothing);
+        await Assert.That(ForSurvivor(never, carried: true)).IsEqualTo(Nothing with { UnreachedFirstFresh = true });
+        await Assert.That(ForSurvivor(Passed, leftWarm, carried: true, file: ["T.A", "T.B", "T.C"]).Read)
+            .IsEqualTo(SurvivorRead.FirstTouch);
+        await Assert.That(ForSurvivor(Passed, leftWarm, carried: true, file: Own)).IsEqualTo(Nothing);
+    }
+
+    [Test]
     public async Task A_first_touch_survivor_last_run_killed_reads_its_files_tests()
     {
         var plan = ForSurvivor(Passed, new MutantPriors(FirstTouchLeftWarm: true, KilledLastRun: true),

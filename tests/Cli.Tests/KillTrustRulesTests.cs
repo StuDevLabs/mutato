@@ -74,5 +74,7 @@ public class KillTrustRulesTests
             SharedStep.None);
         await Assert.That(KillTrust.Shared(Warm with { Survivor = SurvivorRead.LastRunKill }, poisoned: false))
             .IsEqualTo(SharedStep.None);
+        await Assert.That(KillTrust.Shared(Fresh with { Survivor = SurvivorRead.FirstTouch }, poisoned: false))
+            .IsEqualTo(SharedStep.None);
     }
 }

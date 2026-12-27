@@ -155,6 +155,9 @@ internal static class Rechecks
     // How many unstable tests nothing had pointed at yet may fail the whole suite before the one being asked about does.
     private const int OtherUnstableTests = 5;
 
+    // How often a test the sweep had no worker left to ask is run alone: up, then down, is what an unstable one does.
+    private const int UnaskedRuns = 2;
+
     // How often a mutant is decided again after one more test of the class turned out to be in doubt.
     private const int UnstableRounds = 3;
 
@@ -181,13 +184,18 @@ internal static class Rechecks
             .Where(m => ledger[m.Id] is { Status: MutantStatus.Killed, Unconfirmed: false, KilledBy: not null }
                 && !sweep.Doubts.CollisionKills.ContainsKey(m.Id))
             .OrderBy(m => m.Id).ToList();
-        string[] onlyFailed =
+        var killedBy = kills.Select(m => ledger[m.Id].KilledBy!).ToHashSet(StringComparer.Ordinal);
+        string[] unasked = [.. unmutated.Unasked().Where(killedBy.Contains)];
+
+        string[] OnlyFailed() =>
         [
             .. kills.Where(m => unmutated.FailedTheSameWay(ledger[m.Id].KilledBy!, ledger[m.Id].Reason))
                 .Select(m => ledger[m.Id].KilledBy!).Distinct(StringComparer.Ordinal)
                 .Where(u => !unmutated.IsUnstable(u)),
         ];
-        if (abort.IsCancellationRequested || (onlyFailed.Length == 0 && unmutated.Unstable().Count == 0))
+
+        if (abort.IsCancellationRequested
+            || (unasked.Length == 0 && OnlyFailed().Length == 0 && unmutated.Unstable().Count == 0))
         {
             return;
         }
@@ -198,6 +206,15 @@ internal static class Rechecks
 
         using var phase = RunTrace.Phase(run, "unstable-test");
         sweep.TracePhase = phase;
+        foreach (var uid in unasked)
+        {
+            for (var i = 0; i < UnaskedRuns && !unmutated.IsUnstable(uid) && !Stop(); i++)
+            {
+                await sweep.PassesUnmutatedAsync([uid]);
+            }
+        }
+
+        var onlyFailed = OnlyFailed();
         await TellUnstableAsync(sweep, coverage, onlyFailed, Stop);
         var inDoubt = unmutated.Doubts(u => WarmTimeShare.ClassOf(u, coverage));
 
@@ -602,7 +619,7 @@ internal static class Rechecks
         // Each failing test alone first, in as many lanes as there are different files, so that nothing can collide.
         // When a port was taken, on one lane, since any test may ask for one, and each in a worker of its own: a
         // mutant that leaves its port open would fail the next one there. A failure settles the kill, and most are
-        // real. What's left of the warm kills may still fail another covering test, on one lane.
+        // real. What's left of the warm kills may still fail another covering test, on one lane, each in a fresh worker.
         var warmAlone = await sweep.RunAloneAsync(warm, lanes, freshWorkers: onPort, abort);
         var warmTime = suite.Time.GetElapsedTime(began);
         var warmLeft = warm.Where(k => !warmAlone.Failed.ContainsKey(k.M.Id)).Select(k => k.M).ToList();
@@ -613,24 +630,11 @@ internal static class Rechecks
             // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
             var priors = new SweepPriors { WarmFirst = after.Priors.WarmFirst, OffFlow = after.Priors.OffFlow };
             var asRead = suite with { Coverage = sweep.Doubts.AsRead(suite.Coverage) };
-            // A file read needs a fresh worker too: an earlier mutant would have filled the cache it is read for.
-            var rechecks = warmLeft.GroupBy(m => onPort || sweep.Doubts.FileReads.ContainsKey(m.Id))
-                .Select(g => new WarmSweep(asRead, [.. g], SweepKind.CollisionRecheck, priors)
-                {
-                    TracePhase = phase,
-                    FreshWorkers = g.Key,
-                }).ToList();
-            foreach (var recheck in rechecks)
-            {
-                await recheck.RunAsync(1);
-                sweep.TakeTimeouts(recheck);
-            }
-
+            var recheck = new WarmSweep(asRead, warmLeft, SweepKind.CollisionRecheck, priors) { TracePhase = phase };
+            await recheck.RunAsync(1);
+            sweep.TakeTimeouts(recheck);
             warmTime = suite.Time.GetElapsedTime(began);
-            foreach (var recheck in rechecks)
-            {
-                await RunOwedColdAsync(recheck, after);
-            }
+            await RunOwedColdAsync(recheck, after);
         }
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a

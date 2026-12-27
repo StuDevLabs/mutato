@@ -32,6 +32,11 @@ public class ReadingPathTests
             .StartsWith("fresh worker, re-decided after its failing test failed again");
         await Assert.That((new ReadingPath(SweepKind.SharedFailureRecheck) with { CarriedFrom = 3 }).Describe())
             .StartsWith("fresh worker, re-decided after failing word for word");
+        // A survivor's read after a carried failure's is the one that decided it, unless it was voided.
+        var carried = Warm with { CarriedFrom = 3, Survivor = SurvivorRead.FirstTouch };
+        await Assert.That(carried.Describe()).StartsWith("fresh worker, a first-touch survivor left warm");
+        await Assert.That((carried with { FileReadVoided = true }).Describe())
+            .StartsWith("fresh worker, re-decided after a failure carried over");
         // A voided file read leaves the warm pass standing, whichever read was planned.
         await Assert.That((Warm with { Survivor = SurvivorRead.FirstTouch, FileReadVoided = true }).Describe())
             .StartsWith("warm lane, a first-touch survivor left warm whose file read failed");

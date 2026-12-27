@@ -91,7 +91,8 @@ internal readonly record struct SurvivorPlan(
 /// <summary>
 /// Which rechecks a warm reading gets, decided from the reading and the mutant's priors. The lane runs them: a kill's
 /// re-read first (<see cref="ForKill"/>), then, on what that leaves, a survivor's fresh read (<see cref="ForSurvivor"/>).
-/// A reading carried over from an earlier mutant's failure was re-decided already and gets neither.
+/// A reading carried over from an earlier mutant's failure was re-decided in a fresh worker already: a kill there
+/// stands, and a survivor is planned as one first read there.
 /// </summary>
 internal static class RecheckPlan
 {
@@ -141,12 +142,13 @@ internal static class RecheckPlan
         Func<string[]> fileTests, bool firstTouchShelved = false)
     {
         var none = new SurvivorPlan(SurvivorRead.None, null, false, false);
-        if (carried || p.WarmFirst || !res.AllPassed(coveringTests) || res is not { } pass)
+        if (p.WarmFirst || !res.AllPassed(coveringTests) || res is not { } pass)
         {
             return none;
         }
 
-        var lastRunKill = p.KilledLastRun && !aborting;
+        ranFresh |= carried;
+        var lastRunKill = p.KilledLastRun && !aborting && !carried;
         var scoring = kind == SweepKind.Scoring;
         if (scoring && !p.FirstTouchLeftWarm && !lastRunKill)
         {
