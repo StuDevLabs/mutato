@@ -92,6 +92,7 @@ internal sealed class SimulatedSuite : IWorkerPool
         private int runs, sequence;
         private long heldMb = WorkerMb;
         private TimeSpan busy;
+        private string? stderr;
         private int? exitCode = suite.DiesOnceReady(number) ? Abort : null;
         private LateCrash? toCome;
 
@@ -190,7 +191,7 @@ internal sealed class SimulatedSuite : IWorkerPool
                         Detail = fails.Message,
                         MessageHash = WorkerProtocol.MessageHash(fails.Message),
                         CarriedFrom = fails.CachedBy?.Id ?? 0,
-                        SnapshotFile = fails.Snapshot,
+                        Collision = fails.On,
                         GuardKill = fails.Deadline,
                         WorkerExiting = fails.WorkerLeaves,
                     };
@@ -224,6 +225,7 @@ internal sealed class SimulatedSuite : IWorkerPool
                     return new WorkerRun(null) { TestStarted = true, Overstayed = last };
                 case TestEnd.Crashes crash:
                     exitCode = crash.ExitCode;
+                    stderr = crash.Stderr;
                     return new WorkerRun(null) { TestStarted = true };
             }
 
@@ -248,7 +250,7 @@ internal sealed class SimulatedSuite : IWorkerPool
 
         public int? ExitCodeWithin(int waitMs) => exitCode;
 
-        public Task<string?> StderrTailAsync() => Task.FromResult<string?>(null);
+        public Task<string?> StderrTailAsync() => Task.FromResult(stderr);
 
         public (TimeSpan Cpu, long PeakBytes, long Bytes)? Usage() =>
             exitCode is null ? (busy, heldMb << 20, heldMb << 20) : null;

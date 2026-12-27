@@ -259,6 +259,7 @@ without `--since` are excused nothing.
 | --- | --- |
 | `MUTATO_CACHE_DIR` | Overrides Mutato's cache directory (the default home for run history and precompiled ReadyToRun images). |
 | `MUTATO_GUI` | Path to the `mutato-gui` binary launched by `--gui`, replacing the binary bundled beside `mutato`. |
+| `MUTATO_SHARED_TEMP` | When set to `1`, test processes share the system's temporary directory instead of each getting its own. |
 | `MUTATO_MASCOT` | Default value for `mutato init --mascot`: `auto`, `always` or `never`. |
 | `MUTATO_NO_GITHUB_SUMMARY` | When set, disables appending the mutation summary to the GitHub Actions job summary. |
 | `MUTATO_NO_ARTIFACT_UPLOAD` | When set, disables automatic HTML report artifact upload in GitHub Actions even when the runtime token is exported. |

@@ -243,7 +243,7 @@ public class SnapshotKillTests
             worker 1: no mutant → Matches_snapshot passed
             worker 2: Guard → Matches_snapshot passed
             worker 3: Guard → Matches_snapshot passed
-            Guard: survived (warm lane, re-decided alone after failing on a snapshot file), to be read again alone
+            Guard: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
             """);
     }
 
@@ -289,6 +289,65 @@ public class SnapshotKillTests
             worker 3: Trim → Matches_snapshot failed on Out.received.txt
             Guard: killed by Matches_snapshot (warm lane), to be read again alone
             Trim: killed by Matches_snapshot (warm lane), to be read again alone
+            """);
+    }
+}
+
+/// <summary>Kills on a port another process may have had.</summary>
+public class PortKillTests
+{
+    [Test]
+    public async Task Each_is_read_again_in_a_worker_no_other_mutant_ran_in()
+    {
+        var s = new SweepScenario();
+        var leaker = s.Mutant("Leaker");
+        var victim = s.Mutant("Victim");
+        s.Test("Listens").Covers(leaker, victim)
+            .FailsOnPort(when: run => run.Is(leaker) || (run.Is(victim) && (run.Attempt == 1 || run.After(leaker))));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Leaker → Listens failed on a port in use
+            worker 1: no mutant → Listens passed
+            worker 1: Victim → Listens failed on a port in use
+            worker 1: no mutant → Listens passed
+            worker 2, started with Leaker: Leaker → Listens failed on a port in use
+            worker 3, started with Victim: Victim → Listens passed
+            worker 4: Victim → Listens passed
+            Leaker: killed by Listens (warm lane), to be read again alone
+            Victim: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            """);
+    }
+
+    [Test]
+    public async Task A_worker_that_crashed_over_one_is_read_again_too()
+    {
+        var s = new SweepScenario();
+        var leaker = s.Mutant("Leaker");
+        var next = s.Mutant("Next");
+        s.Test("Serves").Covers(leaker, next)
+            .CrashesOnPort(when: run => run.Attempt == 1 || run.After(leaker));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Leaker → Serves crashed the worker (134)
+            worker 2: Next → Serves crashed the worker (134)
+            worker 3: Leaker → Serves passed
+            worker 4: Next → Serves passed
+            Leaker: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Next: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            """);
+    }
+
+    [Test]
+    public async Task A_mutant_that_crashes_it_alone_as_well_stays_killed()
+    {
+        var s = new SweepScenario();
+        var leaker = s.Mutant("Leaker");
+        s.Test("Serves").Covers(leaker).CrashesOnPort(when: run => run.Is(leaker));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Leaker → Serves crashed the worker (134)
+            worker 2: Leaker → Serves crashed the worker (134)
+            Leaker: killed, hard-killed past its budget (warm lane, re-decided alone after failing on something test processes share), to be read again alone
             """);
     }
 }

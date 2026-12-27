@@ -108,6 +108,15 @@ internal static class WarmHostLoop
     /// before exiting rather than stalling until an outer silence hard kill.</summary>
     private const int BailUnwindGraceMs = 1000;
 
+    /// <summary>How often the tests that found their port taken are run again before that counts as a failure, and the
+    /// wait before each, times its number: long enough for a neighbour's test to finish with the port.</summary>
+    internal const int CollisionRetries = 3;
+    private const int CollisionRetryDelayMs = 100;
+
+    /// <summary>The least of a run's budget worth running them again in. With less, what could follow is a timeout, a
+    /// verdict on the mutant, where a collision left as it is gets decided after the sweep.</summary>
+    private const int CollisionRetryFloorMs = 1000;
+
     /// <summary>The warm preamble, run BEFORE the host adapter is built: flip on the
     /// user-visible host flag, claim the real stdout for the IPC channel and re-route
     /// Console.Out to stderr (test chatter must not corrupt the protocol), and make a mutated
@@ -509,7 +518,8 @@ internal static class WarmHostLoop
 
         async Task<(HostRunOutcome Outcome, RunSink Sink, bool TokenCancelled, bool Bailed, bool GuardFirst)> RunOnce(
             string[] runUids, HashSet<string> runRequested, Dictionary<string, int> runCaseBudget, int runTimeoutMs,
-            bool failFast, bool reportTicks, bool reportOverstay, Func<RunSink, bool, bool, bool>? onOverstayExit)
+            bool failFast, bool reportTicks, bool reportOverstay, Func<RunSink, bool, bool, bool>? onOverstayExit,
+            bool tolerateCollisions = false, RunSink? continues = null)
         {
             // Bail on first failure: ONE failing covering test kills the mutant, so the remaining
             // covering tests are pure waste. Cancelling the token stops the framework (where it
@@ -644,7 +654,8 @@ internal static class WarmHostLoop
             var sink = new RunSink
             {
                 Requested = runRequested,
-                SetUp = SetUpCarriersOf(host),
+                SetUp = continues?.SetUp ?? SetUpCarriersOf(host),
+                TolerateCollisions = tolerateCollisions,
                 SkipCredit = cmd.SkippedInBaseline,
                 OnFirstFailure = () =>
                 {
@@ -690,6 +701,11 @@ internal static class WarmHostLoop
                     }
                 },
             };
+            if (continues is not null)
+            {
+                sink.Continue(continues);
+            }
+
             MutantContext.EnvelopeCeiling = cmd.EnvelopeCeiling; // arm the cooperative envelope guard (0 = off)
             // The woven deadline is armed from the start, paused: a host can report a case started after its body has
             // begun (xUnit, from its message thread), and a guarded wait entered before any deadline is armed holds no
@@ -862,9 +878,11 @@ internal static class WarmHostLoop
         }
 
         var guardsBefore = MutantContext.GuardFiredCount;
+        // A host that can drop a failure can't say which test collided, so its kill goes to the pass after the sweep.
+        var tolerateCollisions = Collisions.Enabled && !host.FailFastMayDropFailure;
         var (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
             uids, requestedUids, caseBudget, cmd.TimeoutMs, failFast: true, reportTicks: true, reportOverstay: true,
-            onOverstayExit: OnDecidingOverstay);
+            onOverstayExit: OnDecidingOverstay, tolerateCollisions);
         if (Volatile.Read(ref resWritten) != 0)
         {
             return;
@@ -895,6 +913,38 @@ internal static class WarmHostLoop
             }
 
             testMs += rsink.TestMillis;
+        }
+
+        // Another process had the port a test asked for: run it again here, the mutant still active, inside what is
+        // left of the run's budget, which the orchestrator's own limit is sized on.
+        bool Undecided() => rsink is { Failed: 0, HasCollided: true } && !tokenCancelled
+            && MutantContext.GuardFiredCount == guardsBefore;
+
+        for (var retry = 1; retry <= CollisionRetries && Undecided(); retry++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(CollisionRetryDelayMs * retry), time);
+            var left = cmd.TimeoutMs - (int)time.GetElapsedTime(commandStarted).TotalMilliseconds;
+            if (left < CollisionRetryFloorMs)
+            {
+                break;
+            }
+
+            // Not fail-fast: a framework that stops at the next collision would leave the rest unanswered again.
+            (outcome, rsink, tokenCancelled, bailed, guardFirst) = await RunOnce(
+                rsink.Unanswered(uids), requestedUids, caseBudget, left, failFast: false, reportTicks: true,
+                reportOverstay: true, onOverstayExit: OnDecidingOverstay, tolerateCollisions, continues: rsink);
+            if (Volatile.Read(ref resWritten) != 0)
+            {
+                return;
+            }
+
+            testMs = rsink.TestMillis;
+        }
+
+        if (Undecided())
+        {
+            rsink.CountCollisions();
+            bailed = true;
         }
 
         bool cancelled = (outcome.CancelledOverride ?? tokenCancelled) && !bailed;

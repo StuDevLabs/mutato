@@ -19,12 +19,14 @@ internal sealed class RunTemp : IDisposable
 
     private static readonly Lock Gate = new();
     private static RunTemp? current;
+    // Under /tmp, for the test processes' directories, when the run's own is too deep for them.
+    private static RunTemp? shallow;
     private static bool exitHooked;
 
     private readonly FileStream? held;
     private readonly string? lockPath;
     private readonly bool owned;
-    private int files;
+    private int files, directories;
 
     private RunTemp(string dir, FileStream? held, string? lockPath, bool owned)
     {
@@ -50,12 +52,7 @@ internal sealed class RunTemp : IDisposable
                 if (current is null)
                 {
                     current = Create(Path.GetTempPath());
-                    if (!exitHooked)
-                    {
-                        // Environment.Exit (a second Ctrl-C, or the window's second abort) never unwinds to End.
-                        exitHooked = true;
-                        AppDomain.CurrentDomain.ProcessExit += (_, _) => End();
-                    }
+                    HookExit();
                 }
                 return current;
             }
@@ -66,13 +63,66 @@ internal sealed class RunTemp : IDisposable
     /// a new one.</summary>
     public static void End()
     {
-        RunTemp? ending;
+        RunTemp? ending, endingShallow;
         lock (Gate)
         {
-            ending = current;
-            current = null;
+            (ending, endingShallow) = (current, shallow);
+            current = shallow = null;
         }
         ending?.Dispose();
+        endingShallow?.Dispose();
+    }
+
+    // Under the gate. Environment.Exit (a second Ctrl-C, or the window's second abort) never unwinds to End.
+    private static void HookExit()
+    {
+        if (!exitHooked)
+        {
+            exitHooked = true;
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => End();
+        }
+    }
+
+    /// <summary>A new empty directory for one test process's temp files, whose path <paramref name="fits"/>: in the run's
+    /// own directory, or in one made for this under <c>/tmp</c> when that is too deep (macOS's temp dir is). Null when
+    /// neither can be had.</summary>
+    public static string? NewTestDirectory(Func<string, bool> fits)
+    {
+        var run = Current;
+        if (run.NewDirectory(fits) is { } dir)
+        {
+            return dir;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            return null;
+        }
+        lock (Gate)
+        {
+            shallow ??= Create("/tmp");
+            HookExit();
+            run = shallow;
+        }
+        return run.NewDirectory(fits);
+    }
+
+    internal string? NewDirectory(Func<string, bool> fits)
+    {
+        var dir = Path.Combine(Dir, $"t{Interlocked.Increment(ref directories)}");
+        // Not owned, Dir is the shared temp dir itself, where the name could be anyone's.
+        if (!owned || !fits(dir))
+        {
+            return null;
+        }
+        try
+        {
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     /// <summary>A new empty file in the directory, named <paramref name="name"/> and a number: the stem its sidecars
@@ -251,7 +301,7 @@ internal sealed class RunTemp : IDisposable
 
     /// <summary>Whether <paramref name="dir"/> is gone: a file a still-running process holds open (Windows) keeps it.
     /// </summary>
-    private static bool TryDelete(string dir)
+    internal static bool TryDelete(string dir)
     {
         try
         {

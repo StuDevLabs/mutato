@@ -120,6 +120,6 @@ public class ColdBudgetTests
         var parsed = ColdVerdict.ParseKilledBy(ColdVerdict.FormatKilledBy("T.Run", detail));
 
         await Assert.That(parsed!.Value.Detail).DoesNotContain(".received.");
-        await Assert.That(parsed.Value.SnapshotFile).IsEqualTo("T.Run.received.txt");
+        await Assert.That(parsed.Value.Collision).IsEqualTo("T.Run.received.txt");
     }
 }

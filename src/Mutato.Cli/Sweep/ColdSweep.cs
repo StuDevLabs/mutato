@@ -56,6 +56,8 @@ internal static class ColdSweep
         //
         // Bound on draining a child's stdout/stderr after the tree-kill (see below).
         const int PipeDrainGraceMs = 5_000;
+        // How long a killed process gets to exit before its slot is given up on.
+        const int ExitWaitMs = 10_000;
 
         // Fail-fast for the bare cold exec, resolved once. Empty for a ColdViaWorker host: that path
         // launches our own cold worker and never sees these args, so asking the directory would
@@ -171,11 +173,12 @@ internal static class ColdSweep
                 // One cold attempt: what its process did, settled into a verdict. Factored out because an apparent
                 // SURVIVOR from a bailing run cannot be believed until its count or a plain re-run says so — see the
                 // confirmation below.
-                async Task<(ColdSettlement Verdict, SnapshotKill? Snapshot)> RunOneAsync(bool withBail)
+                async Task<(ColdSettlement Verdict, CollisionKill? Collision)> RunOneAsync(bool withBail)
                 {
                     // A copy of the tests' folder no other process has run in, removed once the attempt
                     // is over (after its process, which is disposed first).
                     using var folder = pool.Folder.Fresh();
+                    using var slot = TestSlot.Take();
                     ProcessStartInfo psi;
                     if (TestHostRegistry.Info(effHost).ColdViaWorker)
                     {
@@ -185,7 +188,7 @@ internal static class ColdSweep
                         // nothing, exit 0, and score every cold mutant Survived. Preferred everywhere
                         // else because a bare exec keeps mutato out of the loop: it cannot stop at the
                         // first failure, and it cannot tell a hung suite from a slow one.
-                        psi = pool.ColdRunPsi(folder);
+                        psi = pool.ColdRunPsi(folder, slot);
                     }
                     else
                     {
@@ -197,6 +200,7 @@ internal static class ColdSweep
                             UseShellExecute = false,
                             WorkingDirectory = folder.Dir,
                         };
+                        slot.ApplyTo(psi);
                         psi.ArgumentList.Add("exec");
                         psi.ArgumentList.Add(folder.Tests);
                         foreach (var a in execFilter)
@@ -245,9 +249,10 @@ internal static class ColdSweep
                     // the moment it is written: a descendant still holding the pipe open past the
                     // bounded drain below would otherwise take the attribution down with the drain.
                     var killerGate = new object();
-                    (string Uid, string? Detail, string? SnapshotFile)? killer = null;
-                    var snapshotFailures = new List<(string Uid, string File)>();
+                    (string Uid, string? Detail, string? Collision)? killer = null;
+                    var collisions = new List<(string Uid, string On)>();
                     var suiteFinished = false;
+                    var portTaken = false;
                     (int Passed, int Failed)? testsRun = null;
                     string? stallLine = null;
                     string? hostError = null;
@@ -258,14 +263,21 @@ internal static class ColdSweep
                             string? line;
                             while ((line = await cp.StandardError.ReadLineAsync()) is not null)
                             {
+                                if (Collisions.IsPort(line))
+                                {
+                                    lock (killerGate)
+                                    {
+                                        portTaken = true;
+                                    }
+                                }
                                 if (ColdVerdict.ParseKilledBy(line) is { } k)
                                 {
                                     lock (killerGate)
                                     {
                                         killer ??= k;
-                                        if (k.SnapshotFile is { } file)
+                                        if (k.Collision is { } file)
                                         {
-                                            snapshotFailures.Add((k.Uid, file));
+                                            collisions.Add((k.Uid, file));
                                         }
                                     }
                                 }
@@ -336,6 +348,18 @@ internal static class ColdSweep
                         cp.Kill(entireProcessTree: true);
                     }
                     catch { }
+                    // The kill is a signal: until the process exits, its slot and its ports are still in use.
+                    try
+                    {
+                        using var exitWait = new CancellationTokenSource(
+                            TimeSpan.FromMilliseconds(ExitWaitMs),
+                            pool.Time);
+                        await cp.WaitForExitAsync(exitWait.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        slot.Keep();
+                    }
                     await Task.WhenAny(
                         Task.WhenAll(so, se),
                         Task.Delay(TimeSpan.FromMilliseconds(PipeDrainGraceMs), pool.Time));
@@ -355,16 +379,18 @@ internal static class ColdSweep
                     }
                     // Our own cold workers name the test that failed; a bare exec cannot, and
                     // its kill stays attributed to the exit code alone.
-                    (string Uid, string? Detail, string? SnapshotFile)? named;
-                    SnapshotKill? namedSnapshots;
+                    (string Uid, string? Detail, string? Collision)? named;
+                    CollisionKill? namedCollisions;
+                    bool portCrash;
                     (int Passed, int Failed)? ran;
                     string? stalled;
                     lock (killerGate)
                     {
                         named = killer;
+                        portCrash = portTaken && killer is null && Collisions.Enabled;
                         (ran, stalled) = (testsRun, stallLine);
-                        namedSnapshots = snapshotFailures.Count > 0
-                            ? new SnapshotKill(m, snapshotFailures.ToList(), suiteFinished)
+                        namedCollisions = collisions.Count > 0
+                            ? new CollisionKill(m, collisions.ToList(), suiteFinished)
                             : null;
                     }
                     if (viaWorker && reading.ExitCode == WorkerExit.HostError && !abort.IsCancellationRequested)
@@ -398,11 +424,11 @@ internal static class ColdSweep
                     }
                     if (verdict.KilledBy is not null)
                     {
-                        return (verdict, namedSnapshots);
+                        return (verdict, namedCollisions);
                     }
                     // A bare exec names no test, but its runner prints the failure.
                     var printed = verdict.Unnamed && so.IsCompletedSuccessfully
-                        && SnapshotFiles.NameIn(so.Result) is not null;
+                        && Collisions.NameIn(so.Result) is not null;
                     // ... and the test it failed on, which names the kill when it resolves to one of this run's tests.
                     // Read apart from lastOutput, which is only ever a green run's.
                     if (!viaWorker && verdict.Unnamed && uidOfPrinted is not null && so.IsCompletedSuccessfully)
@@ -419,12 +445,12 @@ internal static class ColdSweep
                             // Unreadable output names nobody; the kill stands on the exit code.
                         }
                     }
-                    return (verdict, printed
-                        ? new SnapshotKill(m, [], SuiteFinished: false)
+                    return (verdict, printed || (portCrash && verdict.Unnamed)
+                        ? new CollisionKill(m, [], SuiteFinished: false, PortCrash: portCrash)
                         : null);
                 }
 
-                var (verdict, snapshot) = await RunOneAsync(withBail: execBail.Length > 0);
+                var (verdict, collision) = await RunOneAsync(withBail: execBail.Length > 0);
                 // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
                 // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
                 // the failing result reaches the consumer AND before the EXIT CODE reflects it, which
@@ -445,7 +471,7 @@ internal static class ColdSweep
                     else
                     {
                         outcome.CountBailRecheck(why);
-                        (verdict, snapshot) = await RunOneAsync(withBail: false);
+                        (verdict, collision) = await RunOneAsync(withBail: false);
                     }
                 }
 
@@ -457,9 +483,9 @@ internal static class ColdSweep
                         : RunHistory.Overrun(verdict.HangLimitMs(budget), budget.ExpectedRunMs));
                 coldSpan?.SetTag("status", verdict.Status.ToString());
                 coldSpan?.SetTag("inferred", verdict.Inferred);
-                if (snapshot is not null)
+                if (collision is not null)
                 {
-                    outcome.SnapshotKills.Add(snapshot);
+                    outcome.CollisionKills.Add(collision);
                 }
                 if (!quiet)
                 {

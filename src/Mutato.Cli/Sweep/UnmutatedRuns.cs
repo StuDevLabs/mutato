@@ -14,8 +14,9 @@ namespace Mutato.Cli.Sweep;
 /// only beside an unstable test of the same class, since tests of one class tend to share what they call.
 /// </para>
 /// <para>
-/// A failure that names a snapshot file says nothing either way: another process's test may have written or deleted the
-/// file. Kills by one have a recheck of their own (<see cref="SnapshotFiles"/>), which decides them.
+/// A failure that names a snapshot file or a port in use says nothing either way: another process's test may have written
+/// or deleted the file, or taken the port. Kills by one have a recheck of their own (<see cref="Collisions"/>), which
+/// decides them.
 /// </para>
 /// Thread-safe: lanes report as they finish.
 /// </summary>
@@ -41,7 +42,7 @@ internal sealed partial class UnmutatedRuns
     /// <inheritdoc cref="Record(string, bool, string?)"/>
     public void Record(string uid, RunResult r)
     {
-        if (r.SnapshotFile is null)
+        if (r.Collision is null)
         {
             Record(uid, r.Failed == 0, r.Detail);
         }
@@ -67,7 +68,7 @@ internal sealed partial class UnmutatedRuns
     /// <param name="failed">The run that failed, or the one it repeated when it doesn't say how.</param>
     public void ReplayFailed(string uid, RunResult failed)
     {
-        if (failed.SnapshotFile is null)
+        if (failed.Collision is null)
         {
             ReplayFailed(uid, failed.Detail);
         }

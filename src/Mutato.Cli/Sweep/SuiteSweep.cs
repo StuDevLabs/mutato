@@ -470,7 +470,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 && !SnapshotFiles.HasOtherApprovalAssembly(testDir)
                 && SnapshotFiles.VerifiedChanges(suite.SnapshotRoot, suite.VerifiedBefore).Count == 0,
         }, run);
-        if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
+        if (Collisions.Enabled && SnapshotFiles.RemoveLeftovers(
                 suite.SnapshotRoot,
                 suite.SnapshotsBefore) is > 0 and var removed)
         {

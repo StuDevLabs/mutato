@@ -60,4 +60,49 @@ public class RunSinkTests
         await Assert.That(sink.FirstFailDetail).IsEqualTo(plain);
         await Assert.That(sink.Failures).IsEquivalentTo(new[] { plain.Replace("\n", " ¶ ") });
     }
+
+    [Test]
+    public async Task Only_so_many_tests_may_find_their_port_taken_before_one_counts()
+    {
+        var bailed = 0;
+        var sink = new RunSink { TolerateCollisions = true, OnFirstFailure = () => bailed++ };
+        for (var i = 0; i < RunSink.MaxCollided; i++)
+        {
+            sink.Result("T" + i, passed: false, 1.0, "address already in use");
+            sink.Result("T" + i, passed: false, 1.0, "address already in use"); // another row of the same test
+        }
+        await Assert.That((sink.Failed, sink.HasCollided, bailed)).IsEqualTo((0, true, 0));
+
+        sink.Result("last", passed: false, 1.0, "address already in use");
+
+        await Assert.That((sink.Failed, sink.FirstFailedUid, bailed)).IsEqualTo((1, "last", 1));
+    }
+
+    [Test]
+    public async Task A_collision_counts_at_once_unless_the_run_tolerates_it()
+    {
+        var sink = new RunSink();
+        sink.Result("T", passed: false, 1.0, "address already in use");
+
+        await Assert.That((sink.Failed, sink.HasCollided)).IsEqualTo((1, false));
+    }
+
+    // Two rows of one test: the one that passed must not answer for the one that collided.
+    [Test]
+    public async Task A_run_that_continues_another_keeps_its_passes_but_not_the_tests_that_collided()
+    {
+        var requested = new HashSet<string> { "A", "B" };
+        var first = new RunSink { TolerateCollisions = true, Requested = requested };
+        first.Result("A", passed: true, 1.0, null);
+        first.Result("A", passed: false, 1.0, "address already in use");
+        first.Result("B", passed: true, 1.0, null);
+        await Assert.That(first.Unanswered(requested)).IsEquivalentTo(["A"]);
+
+        var second = new RunSink { Requested = requested };
+        second.Continue(first);
+        await Assert.That(second.AccountedTests).IsEqualTo(1);
+        second.Result("A", passed: true, 1.0, null);
+
+        await Assert.That((second.AccountedTests, second.TestMillis)).IsEqualTo((2, 4.0));
+    }
 }

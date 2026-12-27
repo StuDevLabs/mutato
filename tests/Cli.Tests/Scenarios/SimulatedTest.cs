@@ -1,3 +1,5 @@
+using Mutato.Cli;
+
 namespace Cli.Tests.Scenarios;
 
 /// <summary>Where a simulated test finds itself when it runs: what a real test's result can depend on.</summary>
@@ -36,17 +38,17 @@ internal abstract record TestEnd(string Said)
 
     /// <summary>A failed assertion.</summary>
     /// <param name="CachedBy">The mutant under which the exception it fails on was first thrown and cached.</param>
-    /// <param name="Snapshot">The snapshot file its message names.</param>
+    /// <param name="On">What its message says another process can have caused: a snapshot file, or a port in use.</param>
     /// <param name="Deadline">A woven deadline threw, rather than an assertion.</param>
     /// <param name="WorkerLeaves">A sibling test didn't stop once this one failed, so the worker ends itself.</param>
     public sealed record Fails(
         string Message,
         SimulatedMutant? CachedBy = null,
-        string? Snapshot = null,
+        string? On = null,
         bool Deadline = false,
         bool WorkerLeaves = false) : TestEnd("failed"
             + (CachedBy is { } by ? $" on a failure cached under {by.Name}" : "")
-            + (Snapshot is { } file ? $" on {file}" : "")
+            + (On is { } what ? $" on {what}" : "")
             + (Deadline ? " at a deadline" : "")
             + (WorkerLeaves ? ", and the worker left" : ""));
 
@@ -67,7 +69,8 @@ internal abstract record TestEnd(string Said)
     public sealed record Overstays() : TestEnd("overstayed");
 
     /// <summary>It takes the process down.</summary>
-    public sealed record Crashes(int ExitCode) : TestEnd($"crashed the worker ({ExitCode})");
+    /// <param name="Stderr">The process's last words.</param>
+    public sealed record Crashes(int ExitCode, string? Stderr = null) : TestEnd($"crashed the worker ({ExitCode})");
 }
 
 /// <summary>When a worker crashes over something a test left running in it, once that test's run was answered.</summary>
@@ -156,7 +159,10 @@ internal sealed class SimulatedTest(string name)
         On(when, new TestEnd.Fails("The type initializer threw an exception", CachedBy: earlier));
 
     public SimulatedTest FailsOnSnapshot(string file, Func<Situation, bool> when) =>
-        On(when, new TestEnd.Fails($"{file} doesn't match", Snapshot: file));
+        On(when, new TestEnd.Fails($"{file} doesn't match", On: file));
+
+    public SimulatedTest FailsOnPort(Func<Situation, bool> when) =>
+        On(when, new TestEnd.Fails("address already in use", On: Collisions.Port));
 
     public SimulatedTest FailsAtDeadline(Func<Situation, bool> when) =>
         On(when, new TestEnd.Fails("the wait was cancelled", Deadline: true));
@@ -178,6 +184,10 @@ internal sealed class SimulatedTest(string name)
 
     public SimulatedTest Crashes(Func<Situation, bool> when, int exitCode = 134) =>
         On(when, new TestEnd.Crashes(exitCode));
+
+    /// <summary>A server on a thread of its own finds its port taken, which no test sees.</summary>
+    public SimulatedTest CrashesOnPort(Func<Situation, bool> when) =>
+        On(when, new TestEnd.Crashes(134, "Unhandled exception. System.InvalidOperationException: bind failed"));
 
     /// <summary>However it ends, it leaves something running that crashes the worker after the run.</summary>
     public SimulatedTest CrashesItsWorkerLater(Func<Situation, bool> when, LateCrash crash = LateCrash.BeforeNextRun)

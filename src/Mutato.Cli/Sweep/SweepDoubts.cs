@@ -10,13 +10,13 @@ internal sealed class SweepDoubts
     /// <summary>Kills held back as no verdict yet, by mutant id: see <see cref="HeldKill"/>.</summary>
     public readonly ConcurrentDictionary<int, HeldKill> HeldForAlone = new();
 
-    /// <summary>Kills whose failure named a snapshot file, provisional until decided alone. By mutant id, one entry
+    /// <summary>Kills whose failure named a snapshot file or a port in use, provisional until decided alone. By mutant id, one entry
     /// each, so a later reading of a mutant (the shared-failure recheck) replaces its earlier one.</summary>
-    public readonly ConcurrentDictionary<int, SnapshotKill> SnapshotKills = new();
+    public readonly ConcurrentDictionary<int, CollisionKill> CollisionKills = new();
 
-    /// <summary>Snapshot kills a later pass withdrew, kept for what they saw: which tests wrote which files, for the
+    /// <summary>Collision kills a later pass withdrew, kept for what they saw: which tests wrote which files, for the
     /// snapshot survivors' recheck. No longer kills to re-decide.</summary>
-    public readonly ConcurrentBag<SnapshotKill> SnapshotWithdrawn = [];
+    public readonly ConcurrentBag<CollisionKill> CollisionWithdrawn = [];
 
     /// <summary>Kills taken as read whose failure turned out suspect: see <see cref="Coverage.SharedFailures{T}"/>.
     /// </summary>
@@ -31,7 +31,7 @@ internal sealed class SweepDoubts
     public void Withdraw(int mutantId)
     {
         HeldForAlone.TryRemove(mutantId, out _);
-        SnapshotKills.TryRemove(mutantId, out _);
+        CollisionKills.TryRemove(mutantId, out _);
         Unread.TryRemove(mutantId, out _);
     }
 }

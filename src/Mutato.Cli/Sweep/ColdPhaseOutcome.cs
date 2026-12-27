@@ -19,8 +19,8 @@ internal sealed class ColdPhaseOutcome
     /// <summary>Green fail-fast cold runs whose summary showed the whole suite passed, so they
     /// needed no re-run.</summary>
     public int CountConfirmed => countConfirmed;
-    /// <summary>Cold kills whose failure named a snapshot file: provisional until decided alone.</summary>
-    public readonly ConcurrentBag<SnapshotKill> SnapshotKills = new();
+    /// <summary>Cold kills whose failure named a snapshot file or a port in use: provisional until decided alone.</summary>
+    public readonly ConcurrentBag<CollisionKill> CollisionKills = new();
     public void CountStalled() => Interlocked.Increment(ref stalled);
     public void CountDeadline() => Interlocked.Increment(ref deadline);
     public void CountBailRecheck(string why)
@@ -51,9 +51,9 @@ internal sealed class ColdPhaseOutcome
             {
                 all.BailRecheckReasons.AddOrUpdate(why, n, (_, had) => had + n);
             }
-            foreach (var kill in p.SnapshotKills)
+            foreach (var kill in p.CollisionKills)
             {
-                all.SnapshotKills.Add(kill);
+                all.CollisionKills.Add(kill);
             }
             foreach (var (id, ran) in p.Ran)
             {
