@@ -184,7 +184,7 @@ public class LateSecondPassTests
 
         await s.Says("""
             worker 1: Other → Unrelated passed
-            worker 2: Table → Unrelated passed without running the mutant's code
+            worker 2: Table → Fills_table passed, Unrelated passed without running the mutant's code
             Table: survived (fresh worker, a first-touch survivor left warm read a second time with its file's tests)
             Other: survived (warm lane)
             """);

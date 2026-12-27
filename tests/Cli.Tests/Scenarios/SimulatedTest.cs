@@ -73,6 +73,16 @@ internal abstract record TestEnd(string Said)
     public sealed record Crashes(int ExitCode, string? Stderr = null) : TestEnd($"crashed the worker ({ExitCode})");
 }
 
+/// <summary>When a worker crashes over something a test left running in it, once that test's run was answered.</summary>
+public enum LateCrash : byte
+{
+    /// <summary>It is gone before it is asked for another run.</summary>
+    BeforeNextRun,
+
+    /// <summary>It still takes the next run, and crashes before a test of it starts.</summary>
+    AsNextRunStarts,
+}
+
 /// <summary>A mutant of a scenario, and what routing and earlier runs say of it.</summary>
 internal sealed class SimulatedMutant(string name, Mutant mutant)
 {
@@ -119,6 +129,7 @@ internal sealed class SimulatedMutant(string name, Mutant mutant)
 internal sealed class SimulatedTest(string name)
 {
     private readonly List<(Func<Situation, bool> When, TestEnd End)> behaviours = [];
+    private readonly List<(Func<Situation, bool> When, LateCrash Crash)> lateCrashes = [];
 
     public string Name => name;
     public HashSet<SimulatedMutant> Covered
@@ -177,6 +188,16 @@ internal sealed class SimulatedTest(string name)
     /// <summary>A server on a thread of its own finds its port taken, which no test sees.</summary>
     public SimulatedTest CrashesOnPort(Func<Situation, bool> when) =>
         On(when, new TestEnd.Crashes(134, "Unhandled exception. System.InvalidOperationException: bind failed"));
+
+    /// <summary>However it ends, it leaves something running that crashes the worker after the run.</summary>
+    public SimulatedTest CrashesItsWorkerLater(Func<Situation, bool> when, LateCrash crash = LateCrash.BeforeNextRun)
+    {
+        lateCrashes.Add((when, crash));
+        return this;
+    }
+
+    public LateCrash? Leaves(Situation at) =>
+        lateCrashes.Where(c => c.When(at)).Select(c => (LateCrash?)c.Crash).FirstOrDefault();
 
     public TestEnd Run(Situation at) =>
         behaviours.FirstOrDefault(b => b.When(at)).End ?? new TestEnd.Passes(Reached: Covers(at.Mutant));

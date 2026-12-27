@@ -487,17 +487,24 @@ internal sealed partial class WarmSweep
                         continue;
                     }
 
-                    worker ??= await pool.StartAsync(new WorkerStart("alone")
+                    var reused = worker is not null;
+                    worker ??= await StartFor(m);
+                    var run = await RunAsync(worker, m, uid);
+                    if (reused && run is { Sent: false })
                     {
-                        ActiveMutant = freshWorkers ? m.Id : null
-                    });
-                    if (worker is null)
+                        // Gone since the run before this one, which says nothing of this mutant.
+                        worker!.Kill("worker-gone");
+                        worker = await StartFor(m);
+                        run = await RunAsync(worker, m, uid);
+                    }
+
+                    if (worker is null || run is null)
                     {
                         results.NoAnswer[m.Id] = 0;
                         continue;
                     }
 
-                    var r = await RunOnAsync(worker, m.Id, [uid], TracePhase, lane + 1, alone: uid);
+                    var r = run.Answer;
                     if (r is { } failed && r.FailedByItself && !lingering)
                     {
                         results.Killers[m.Id] = (failed.KilledBy ?? uid, failed.Detail);
@@ -522,9 +529,16 @@ internal sealed partial class WarmSweep
             }
             worker?.Kill("alone-done");
             worker?.ExitCodeWithin(AloneExitWaitMs);
+
+            async Task<WorkerRun?> RunAsync(IWorker? on, Mutant m, string uid) => on is null
+                ? null
+                : await RunOnAsync(on, m.Id, budget.For([uid]), TracePhase, lane + 1, alone: uid);
         }));
 
         return results;
+
+        Task<IWorker?> StartFor(Mutant m) =>
+            pool.StartAsync(new WorkerStart("alone") { ActiveMutant = freshWorkers ? m.Id : null });
     }
 
     /// <summary>One group per set of tests and files that overlap. A mutant can change the name a test

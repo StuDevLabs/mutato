@@ -833,13 +833,20 @@ internal sealed class Worker : IWorker
     /// <inheritdoc/>
     public async Task<WorkerRun> RunAsync(RunCommand command, int setUpMs)
     {
-        var sent = false;
-        RunResult? answer = null;
         try
         {
             await SendAsync(RunCommand.Format(command.MutantId, command.TimeoutMs, command.InactivityMs,
                 command.EnvelopeCeiling, command.Tests, command.SkippedInBaseline, command.CleanReplay));
-            sent = true;
+        }
+        catch (Exception e) when (e is IOException or ObjectDisposedException)
+        {
+            // It ended after the run before this one, so nothing here is this run's.
+            return new WorkerRun(null, Sent: false);
+        }
+
+        RunResult? answer = null;
+        try
+        {
             var reply = $"RES {command.MutantId} ";
             var budget = AnswerBudgetMs(command);
             answer = RunResult.Parse(ReportsProgress
@@ -849,12 +856,11 @@ internal sealed class Worker : IWorker
         }
         catch (Exception e) when (e is IOException or ObjectDisposedException)
         {
-            // The worker died mid-flight (a broken pipe on the send, or its stdout closed): a mutant that crashed the
-            // host, or a host killed from outside. No answer, rather than a fault that ends the whole sweep.
+            // The worker died mid-flight (its stdout closed): a mutant that crashed the host, or a host killed from
+            // outside. No answer, rather than a fault that ends the whole sweep.
         }
 
-        // A failed send reads nothing, so what is handed on here is what the run before it left.
-        return new WorkerRun(answer, sent)
+        return new WorkerRun(answer)
         {
             TestStarted = lastRunStarted,
             EndedIdle = lastRunEndedIdle,

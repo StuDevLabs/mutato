@@ -40,6 +40,13 @@ internal sealed class SimulatedSuite : IWorkerPool
     /// <summary>Whether a run started with this mutant gets stuck in the suite's own set-up, before any test.</summary>
     public Func<SimulatedMutant?, bool> SetUpHangs = _ => false;
 
+    /// <summary>Whether a run started with this mutant crashes the worker in the suite's own set-up, before any
+    /// test.</summary>
+    public Func<SimulatedMutant?, bool> SetUpCrashes = _ => false;
+
+    /// <summary>Whether the worker of this number starts, and then dies before it is asked for a run.</summary>
+    public Func<int, bool> DiesOnceReady = _ => false;
+
     public IReadOnlyCollection<SimulatedTest> Tests => tests.Values;
 
     public IReadOnlyCollection<SimulatedMutant> Mutants => mutants.Values;
@@ -79,12 +86,15 @@ internal sealed class SimulatedSuite : IWorkerPool
 
     private sealed class Worker(SimulatedSuite suite, int number, string name) : IWorker
     {
+        private const int Abort = 128 + 6;
+
         private readonly List<(SimulatedMutant? Mutant, string Test)> ran = [];
         private int runs, sequence;
         private long heldMb = WorkerMb;
         private TimeSpan busy;
-        private int? exitCode;
         private string? stderr;
+        private int? exitCode = suite.DiesOnceReady(number) ? Abort : null;
+        private LateCrash? toCome;
 
         public int TraceId => number;
 
@@ -113,11 +123,23 @@ internal sealed class SimulatedSuite : IWorkerPool
                 return Task.FromResult(new WorkerRun(null) { EndedIdle = true, IdleMs = setUpMs + command.TimeoutMs });
             }
 
+            if (toCome is LateCrash.AsNextRunStarts || suite.SetUpCrashes(mutant))
+            {
+                Say($"{NameOf(command.MutantId)} → the worker crashed before any test started");
+                exitCode = Abort;
+                return Task.FromResult(new WorkerRun(null) { EndedIdle = true });
+            }
+
             var due = new List<Action>();
             var run = Answer(command, mutant, [.. command.Tests.Select(t => t.Uid)], due);
             foreach (var then in due)
             {
                 then();
+            }
+
+            if (toCome is LateCrash.BeforeNextRun)
+            {
+                exitCode ??= Abort;
             }
 
             return Task.FromResult(run);
@@ -135,11 +157,12 @@ internal sealed class SimulatedSuite : IWorkerPool
                 var at = new Situation(mutant, [.. ran], first, Alone: uids.Length == 1, attempt);
                 var end = test.Run(at);
                 ends.Add((uid, end));
-                ran.Add((mutant, uid));
+                toCome ??= test.Leaves(at);
                 due.AddRange(suite.hooks.Where(h => h.When(at)).Select(h => h.Do));
                 suite.hooks.RemoveAll(h => due.Contains(h.Do));
                 if (end is not TestEnd.IsMissing)
                 {
+                    ran.Add((mutant, uid));
                     heldMb += test.LeavesMb;
                     Take(test.Ms);
                 }
@@ -178,11 +201,13 @@ internal sealed class SimulatedSuite : IWorkerPool
                     }
                     else if (command.CleanReplay && mutant is not null && fails is { CachedBy: null, Deadline: false })
                     {
+                        var began = suite.Clock.GetTimestamp();
                         var replay = Answer(command with { MutantId = 0, CleanReplay = false }, null, [last], due);
                         result = result with
                         {
                             CleanReplay = new CleanReplayOutcome(
-                                replay.Answer is { Failed: 0, Cancelled: false, Ran: 1 }, 0),
+                                replay.Answer is { Failed: 0, Cancelled: false, Ran: 1 },
+                                suite.Clock.GetElapsedTime(began).TotalMilliseconds),
                         };
                     }
 

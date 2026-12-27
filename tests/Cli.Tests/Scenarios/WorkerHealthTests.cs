@@ -78,4 +78,71 @@ public class WorkerHealthTests
             Victim: unscored
             """);
     }
+
+    [Test]
+    [Arguments(LateCrash.BeforeNextRun, "the worker was gone")]
+    [Arguments(LateCrash.AsNextRunStarts, "the worker crashed before any test started")]
+    public async Task A_worker_that_dies_after_a_mutants_run_decides_nothing_about_the_next(LateCrash crash, string how)
+    {
+        var s = new SweepScenario();
+        var breaker = s.Mutant("Breaker");
+        var next = s.Mutant("Next");
+        s.Test("Leaves_a_thread").Covers(breaker).CrashesItsWorkerLater(when: run => run.Is(breaker), crash);
+        s.Test("Passes").Covers(next);
+
+        await s.Reads($"""
+            worker 1: Breaker → Leaves_a_thread passed
+            worker 1: Next → {how}
+            worker 2: Next → Passes passed
+            Breaker: survived (warm lane)
+            Next: survived (fresh worker, read again after its worker died before any of its tests ran)
+            """);
+    }
+
+    [Test]
+    public async Task A_mutant_that_crashes_the_suites_set_up_in_a_fresh_worker_too_is_killed()
+    {
+        var s = new SweepScenario();
+        var first = s.Mutant("First");
+        var breaker = s.Mutant("Breaker");
+        s.Suite.SetUpCrashes = m => m == breaker;
+        s.Test("Passes").Covers(first, breaker);
+
+        await s.Reads("""
+            worker 1: First → Passes passed
+            worker 1: Breaker → the worker crashed before any test started
+            worker 2: Breaker → the worker crashed before any test started
+            First: survived (warm lane)
+            Breaker: killed, hard-killed past its budget (fresh worker, read again after its worker died before any of its tests ran)
+            """);
+    }
+
+    [Test]
+    public async Task The_first_mutant_of_a_worker_that_crashes_the_suites_set_up_is_killed_at_once()
+    {
+        var s = new SweepScenario();
+        var breaker = s.Mutant("Breaker");
+        s.Suite.SetUpCrashes = m => m == breaker;
+        s.Test("Passes").Covers(breaker);
+
+        await s.Reads("""
+            worker 1: Breaker → the worker crashed before any test started
+            Breaker: killed, hard-killed past its budget (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task When_workers_die_before_they_run_anything_the_mutant_stays_unscored()
+    {
+        var s = new SweepScenario();
+        s.Suite.DiesOnceReady = _ => true;
+        var guard = s.Mutant("Guard");
+        s.Test("Rejects_null").Covers(guard);
+
+        await s.Reads("""
+            worker 1: Guard → the worker was gone
+            worker 2: Guard → the worker was gone
+            Guard: unscored
+            """);
+    }
 }

@@ -268,6 +268,29 @@ public class SnapshotKillTests
             Hidden: killed by Matches_snapshot (cold run, run again alone after passing a test that writes a snapshot file)
             """);
     }
+
+    [Test]
+    public async Task One_whose_worker_died_after_the_kill_read_alone_before_it_is_read_alone_in_another()
+    {
+        var s = new SweepScenario();
+        var guard = s.Mutant("Guard");
+        var trim = s.Mutant("Trim");
+        s.Test("Matches_snapshot").Covers(guard, trim)
+            .FailsOnSnapshot("Out.received.txt", when: run => !run.Unmutated)
+            .CrashesItsWorkerLater(when: run => run.Is(guard) && run.Attempt == 2);
+
+        await s.ReadsToTheEnd("""
+            worker 1: Guard → Matches_snapshot failed on Out.received.txt
+            worker 1: no mutant → Matches_snapshot passed
+            worker 1: Trim → Matches_snapshot failed on Out.received.txt
+            worker 1: no mutant → Matches_snapshot passed
+            worker 2: Guard → Matches_snapshot failed on Out.received.txt
+            worker 2: Trim → the worker was gone
+            worker 3: Trim → Matches_snapshot failed on Out.received.txt
+            Guard: killed by Matches_snapshot (warm lane), to be read again alone
+            Trim: killed by Matches_snapshot (warm lane), to be read again alone
+            """);
+    }
 }
 
 /// <summary>Kills on a port another process may have had.</summary>

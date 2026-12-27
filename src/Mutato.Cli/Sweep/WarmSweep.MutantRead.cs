@@ -129,8 +129,8 @@ internal sealed partial class WarmSweep
             // Cleared inside RunGatedAsync if the passed-count gate retries in the same worker.
             path = path with { FirstInWorker = lane.IsFresh };
             SizeBefore();
-            res = await RunGatedAsync(cleanReplay: CanInlineReplayFirst(path.FirstInWorker));
-            if (!await RedoCarriedFailureAsync())
+            if (!await ReadAsync(cleanReplay: CanInlineReplayFirst(path.FirstInWorker), first: true)
+                || !await RedoCarriedFailureAsync())
             {
                 return AfterRead.EndLane;
             }
@@ -290,6 +290,46 @@ internal sealed partial class WarmSweep
             return result;
         }
 
+        // One reading of the mutant: its tests' run in this worker, or in a new one when this one ended before any of them
+        // started. What ran there before did that, not this mutant: a thread it left behind crashed the process, or the
+        // machine killed it. False when no new worker started or that one was gone too, and the mutant stays unscored.
+        // first: the mutant's first reading, the only one in a worker others may have run in. Every later one has a worker
+        // to itself, where a crash before the first test is the mutant's own.
+        private async Task<bool> ReadAsync(bool cleanReplay, bool retryUnderRun = true, bool first = false)
+        {
+            var ranBefore = first && !path.FirstInWorker;
+            res = await RunGatedAsync(retryUnderRun, cleanReplay);
+            if (sweep.abort.IsCancellationRequested || !EndedBeforeItsTests(ranBefore))
+            {
+                return true;
+            }
+
+            await RefuseOnHostErrorAsync();
+            if (!await MoveToFreshWorkerAsync("worker-gone"))
+            {
+                return false;
+            }
+
+            path = path with { FirstInWorker = first || path.FirstInWorker, AfterWorkerDied = true };
+            res = await RunGatedAsync(retryUnderRun, CanInlineReplayFresh());
+            if (lastRun.Sent)
+            {
+                return true;
+            }
+
+            lane.Worker.Kill("worker-gone");
+            sweep.ledger.Record(m.Id, MutantStatus.Pending, ReadMs);
+            span?.Stop();
+            return false;
+        }
+
+        // Known for sure when the worker didn't take the run; otherwise only from one that reports progress.
+        private bool EndedBeforeItsTests(bool ranBefore) =>
+            res is null
+            && (!lastRun.Sent
+                || (ranBefore && lane.Worker.ReportsProgress && !lastRun.TestStarted
+                    && lane.Worker.ExitCodeWithin(WarmKills.CrashExitWaitMs) is not null));
+
         // Passed-count gate: before trusting a would-be Survivor, the
         // covering tests must actually have run. A completed zero-failure run that
         // matched fewer tests than covered the mutant is re-run ONCE for a definitive
@@ -397,7 +437,11 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
+            if (!await ReadAsync(cleanReplay: CanInlineReplayFresh()))
+            {
+                return false;
+            }
+
             if (res.AllPassed(tests.Count))
             {
                 Interlocked.Increment(ref sweep.Reads.Redecided.CarriedOverturned);
@@ -434,7 +478,11 @@ internal sealed partial class WarmSweep
 
             RunKillerFirst();
 
-            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
+            if (!await ReadAsync(cleanReplay: CanInlineReplayFresh()))
+            {
+                return false;
+            }
+
             if (res.NothingFailed)
             {
                 Interlocked.Increment(ref sweep.Reads.History.SurvivorsOverturned);
@@ -514,7 +562,11 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync(retryUnderRun: !FileRead, cleanReplay: CanInlineReplayFresh());
+            if (!await ReadAsync(cleanReplay: CanInlineReplayFresh(), retryUnderRun: !FileRead))
+            {
+                return false;
+            }
+
             if ((UnreachedRecheck || FirstTouchRead) && res.NothingFailed && res is { Reach.NeverRan: true })
             {
                 Interlocked.Increment(ref FirstTouchRead ? ref sweep.Reads.FirstTouch.Never
@@ -551,7 +603,11 @@ internal sealed partial class WarmSweep
 
             RunKillerFirst();
 
-            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
+            if (!await ReadAsync(cleanReplay: CanInlineReplayFresh()))
+            {
+                return false;
+            }
+
             return true;
         }
 
@@ -607,7 +663,11 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
+            if (!await ReadAsync(cleanReplay: CanInlineReplayFresh()))
+            {
+                return false;
+            }
+
             switch (KillTrust.After(res, tests.Count))
             {
                 case AfterReplay.InDoubt when sweep.CanSendCold && !sweep.auditPass:
@@ -793,7 +853,11 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
-            res = await RunGatedAsync(cleanReplay: CanInlineReplayFresh());
+            if (!await ReadAsync(cleanReplay: CanInlineReplayFresh()))
+            {
+                return false;
+            }
+
             if (res.AllPassed(tests.Count))
             {
                 Interlocked.Increment(ref sweep.Reads.Redecided.SharedOverturned);

@@ -194,7 +194,7 @@ internal sealed class SweepScenario
         swept = new SweptSuite(suite, new CapturingUi(), Coverage(), TimeoutSec: 10, WallMs: suite.Tests.Sum(t => t.Ms),
             ledger, stop.Token);
         return new WarmSweep(swept, [.. suite.Mutants.Where(m => !m.Reused && !m.Cold).Select(m => m.Mutant)],
-            SweepKind.Scoring, priors)
+            SweepKind.Scoring, priors, fileSiblings: [.. suite.Mutants.Where(m => !m.Cold).Select(m => m.Mutant)])
         {
             SharedFailuresOn = ChecksRepeatedFailures,
             FirstTouchLeftWarm = Those(m => m.FirstTouchLeftWarm),
@@ -204,7 +204,12 @@ internal sealed class SweepScenario
 
     private CoverageData Coverage() => new(
         suite.Mutants.ToDictionary(m => m.Id,
-            m => suite.Tests.Where(t => t.Covered.Contains(m)).Select(t => t.Name).ToArray()),
+            m => suite
+                .Tests
+                .Where(t => t.Covered.Contains(m))
+                .Select(t => t.Name)
+                .Concat(m.WarmFirst ? [CoverageMap.Sentinel] : [])
+                .ToArray()),
         suite.Tests.ToDictionary(t => t.Name, t => t.Ms),
         [])
     {
