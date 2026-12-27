@@ -110,6 +110,8 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Verdicts/MutantDecision.cs",
         "src/Mutato.Cli/Verdicts/RecheckPlan.cs",
         "src/Mutato.Cli/Verdicts/Readings.cs",
+        "src/Mutato.Cli/Verdicts/ReadingPath.cs",
+        "src/Mutato.Cli/Verdicts/KillTrust.cs",
         "src/Mutato.Cli/Verdicts/ColdDecision.cs",
     ];
 

@@ -66,6 +66,32 @@ public class KillTrustTests
     }
 
     [Test]
+    public async Task One_that_breaks_the_fresh_worker_it_was_moved_to_is_killed_and_the_next_mutant_gets_another()
+    {
+        var s = new SweepScenario();
+        var breaker = s.Mutant("Breaker");
+        var alsoBreaks = s.Mutant("Also_breaks");
+        var next = s.Mutant("Next");
+        s.Test("Fills_cache").Covers(breaker);
+        s.Test("Reads_cache").Covers(alsoBreaks, next)
+            .Fails(when: run => run.Is(alsoBreaks) || run.After(breaker) || run.After(alsoBreaks));
+
+        await s.Reads("""
+            worker 1: Breaker → Fills_cache passed
+            worker 1: Also_breaks → Reads_cache failed
+            worker 1: no mutant → Reads_cache failed
+            worker 2: Also_breaks → Reads_cache failed
+            worker 2: no mutant → Reads_cache failed
+            worker 3: no mutant → Reads_cache passed
+            worker 3: no mutant → Reads_cache passed
+            worker 3: Next → Reads_cache passed
+            Breaker: survived (warm lane)
+            Also_breaks: killed by Reads_cache (fresh worker, re-decided after its failing test failed again with no mutant active)
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
     public async Task A_test_that_never_passes_alone_is_not_replayed_again()
     {
         var s = new SweepScenario();

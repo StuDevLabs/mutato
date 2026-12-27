@@ -744,14 +744,10 @@ internal sealed partial class WarmSweep
         {
             return (Alone.NotTried, null);
         }
-        return r.IsCleanKill && r.Killer is { } by
-            ? (Alone.Killed, (by, r.Value.Detail))
+        return r is { } run && r.IsCleanKill && r.Killer is { } by
+            ? (Alone.Killed, (by, run.Detail))
             : (Alone.NoKill, null);
     }
-
-    /// <summary>A kill whose first failure came after a woven guard threw: the deadline, not an assertion,
-    /// ended its run. The worker says so (RunResult.GuardKill), because not every host names the exception
-    /// type in its failure text.</summary>
 
     /// <summary>Whether <paramref name="uids"/>, run in order in a worker of their own with no mutant active, all
     /// passed, and the first test that failed when one did. Neither when the run gave no such answer.</summary>
