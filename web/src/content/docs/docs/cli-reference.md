@@ -264,7 +264,7 @@ without `--since` are excused nothing.
 | `MUTATO_NO_GITHUB_SUMMARY` | When set, disables appending the mutation summary to the GitHub Actions job summary. |
 | `MUTATO_NO_ARTIFACT_UPLOAD` | When set, disables automatic HTML report artifact upload in GitHub Actions even when the runtime token is exported. |
 | `MUTATO_NO_PR_ARTIFACTS` | When set, disables publishing reports to the GitHub pull request Artifacts tab even when `GITHUB_TOKEN` is set. |
-| `MUTATO_NO_GITHUB_ANNOTATIONS` | When set, disables GitHub Actions line annotations for surviving mutants. |
+| `MUTATO_GITHUB_ANNOTATIONS` | When set to `1`, a run in GitHub Actions annotates the lines that have surviving mutants. Off by default. |
 
 For bug reports and performance investigation, `MUTATO_TRACE=<file>` writes a
 JSON-lines run trace; see [Troubleshooting](/docs/troubleshooting/#collecting-diagnostics-for-a-bug-report).

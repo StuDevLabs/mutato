@@ -124,5 +124,5 @@ Run `mutato --gui` to open a native [Rune](https://github.com/anomalyco/rune) wi
 
 ## GitHub Actions and detached runs
 
-- **GitHub Actions** — Inside GitHub Actions, Mutato automatically writes a job summary with the score, outcome counts, linked surviving mutants, and a per-file table, and supports uploading the single-file HTML report as a PR artifact and posting inline survivor annotations. See [Running in CI](/docs/ci/).
+- **GitHub Actions** — Inside GitHub Actions, Mutato automatically writes a job summary with the score, outcome counts, linked surviving mutants, and a per-file table, and supports uploading the single-file HTML report as a PR artifact and, if you turn them on, inline survivor annotations. See [Running in CI](/docs/ci/).
 - **Detached and agent runs** — `mutato run --detach` writes structured state, logs, reports, and `.mutato/runs/<id>/results.json` so you or a coding agent can inspect results with `mutato status`, `mutato survivors`, and `mutato mutant <handle>`. See [Using with coding agents](/docs/agents/).

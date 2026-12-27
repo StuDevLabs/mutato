@@ -277,7 +277,6 @@ public class SinceScopeTests
         {
             ["GITHUB_ACTIONS"] = "true",
             ["GITHUB_EVENT_NAME"] = eventName,
-            ["MUTATO_NO_GITHUB_ANNOTATIONS"] = "1",
         };
 
         var pullRequest = Mutate(dir, new Dictionary<string, string>(Job("pull_request"))
