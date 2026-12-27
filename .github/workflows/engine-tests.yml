@@ -93,9 +93,43 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           echo "macOS nightly: run=$run ($reason)" | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Main pushes only: did the engine suite already pass on exactly these files? Merging an
+  # up-to-date PR gives main the tree its last PR run tested (45 of 52 pushes in the 11 days to
+  # 2026-12-27). The report job leaves an artifact named after each tree the engine suite passed
+  # on; if this tree has one, the engine job is skipped. The other suites still run on every
+  # push, since a PR may have skipped some of them. Any trouble in here leaves the output
+  # empty, and the engine suite runs.
+  tested:
+    if: github.event_name == 'push'
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      engine: ${{ steps.look.outputs.engine }}
+    steps:
+      - name: Look for an engine pass on this tree
+        id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          # Only runs of this repo's own branches count, not a fork's.
+          # $ENV in the single-quoted --jq filter is jq's, not the shell's.
+          # shellcheck disable=SC2016
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=engine-passed-$tree" \
+            --jq '[.artifacts[] | select(.expired | not) | .workflow_run | select(.head_repository_id == .repository_id)][0].id // ""')
+          if [ -n "$run" ]; then
+            echo "engine=passed" >> "$GITHUB_OUTPUT"
+            echo "Engine suite skipped: it passed on this tree in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No engine pass recorded for tree $tree."
+          fi
+
   # The suites run as two jobs side by side, merged by a third. Engine.Tests is the long
   # pole (~11 of a 16 min serial run on the 4-vCPU runner) and the only suite that needs the
-  # fixtures restored, so it gets a job and a bigger runner of its own; the rewriter, F# and
+  # fixtures restored, so it gets runners of its own; the rewriter, F# and
   # CLI suites (~3.5 min together, no fixtures) fit inside its wall on a second runner.
   #
   # The platform list is shared by all three jobs. macOS runs nightly (scheduled, Linux
@@ -116,24 +150,26 @@ jobs:
   # one job, since every extra macOS runner repeats that setup at 20x the Linux minute and
   # nobody waits on the nightly.
   engine:
-    name: engine (${{ matrix.platform }}${{ matrix.platform == 'linux' && format(', {0}/2', matrix.shard) || '' }})
-    needs: macos-gate
+    name: engine (${{ matrix.platform }}${{ matrix.platform == 'linux' && format(', {0}/3', matrix.shard) || '' }})
+    needs: [macos-gate, tested]
     # The gate only runs on the nightly, so every other event sees it skipped.
-    if: ${{ !cancelled() && (needs.macos-gate.result == 'skipped' || needs.macos-gate.outputs.run == 'true') }}
+    if: ${{ !cancelled() && (needs.macos-gate.result == 'skipped' || needs.macos-gate.outputs.run == 'true') && needs.tested.outputs.engine != 'passed' }}
     strategy:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(github.event_name == 'schedule' && '["macos"]' || github.event_name == 'workflow_dispatch' && '["linux", "macos"]' || '["linux"]') }}
-        # One entry per Linux shard. Keep this list, ENGINE_SHARDS below and the "/2" in the
+        # One entry per Linux shard. Keep this list, ENGINE_SHARDS below and the "/3" in the
         # job name in sync.
-        shard: [1, 2]
+        shard: [1, 2, 3]
         exclude:
           - platform: macos
             shard: 2
+          - platform: macos
+            shard: 3
     runs-on: ${{ matrix.platform == 'macos' && 'depot-macos-latest' || 'depot-ubuntu-latest-4' }}
     timeout-minutes: 30
     env:
-      ENGINE_SHARDS: ${{ matrix.platform == 'linux' && 2 || 1 }}
+      ENGINE_SHARDS: ${{ matrix.platform == 'linux' && 3 || 1 }}
       ENGINE_SHARD: ${{ matrix.shard }}
       # TUnit writes an HTML report + a JSON sidecar per suite. Suites that are separate
       # STEPS of one job can't share a summary block (GitHub closes a step's summary file
@@ -196,29 +232,13 @@ jobs:
             done
             exit $rc' _ {}
 
-      # Shards split the suite by test class: the *Tests classes declared in
-      # tests/Engine.Tests, sorted, dealt round-robin (on the 2026-12-09 timings that splits
-      # 1,997 s of tests 1,047/949 s; 3 ways, 663/718/616). The last shard takes every class
-      # NOT dealt to the others rather than its own list, so a class this grep misses (an
-      # indented one, or one not named *Tests) still runs there instead of nowhere.
+      # Shards split the suite by test class, balanced on the times in scripts/ci/engine-times.txt.
+      # They go stale slowly; the script's header says how to refresh them.
       - name: Pick this shard's test classes
         if: env.ENGINE_SHARDS != '1'
         run: |
-          mapfile -t classes < <(grep -ho '^\(public \|internal \)\?\(sealed \|static \|abstract \|partial \)*class [A-Za-z0-9_]*Tests\b' tests/Engine.Tests/*.cs \
-            | awk '{print $NF}' | LC_ALL=C sort -u)
-          mine=() others=()
-          for i in "${!classes[@]}"; do
-            k=$(( i % ENGINE_SHARDS + 1 ))
-            [ "$k" = "$ENGINE_SHARDS" ] && continue
-            if [ "$k" = "$ENGINE_SHARD" ]; then mine+=("(${classes[$i]})"); else others+=("(!${classes[$i]})"); fi
-          done
-          if [ "$ENGINE_SHARD" = "$ENGINE_SHARDS" ]; then
-            # Every class dealt to an earlier shard is in "others" here.
-            filter=$(IFS='&'; echo "/*/*/${others[*]}/*")
-          else
-            filter=$(IFS='|'; echo "/*/*/${mine[*]}/*")
-          fi
-          echo "Shard $ENGINE_SHARD/$ENGINE_SHARDS: $filter"
+          filter=$(python3 scripts/ci/engine_shard.py filter "$ENGINE_SHARD" "$ENGINE_SHARDS")
+          echo "$filter"
           echo "ENGINE_FILTER=$filter" >> "$GITHUB_ENV"
 
       # TUnit runs on Microsoft.Testing.Platform: the test projects are executable
@@ -264,6 +284,19 @@ jobs:
       TUNIT_DISABLE_ARTIFACT_UPLOAD: true
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The merge commit and its parents, for the diff below.
+          fetch-depth: 2
+
+      # A pull request runs only the rewriter, F# and agent suites its files can affect; the CLI
+      # suite always runs. Every other event, main pushes included, runs all four, so a
+      # suite skipped here by mistake still goes red on main.
+      - name: Pick the suites this change affects
+        id: pick
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+          scripts/ci/suites-to-run.sh < "$RUNNER_TEMP/changed.txt" | tee -a "$GITHUB_OUTPUT"
 
       - uses: actions/setup-dotnet@v6
         with:
@@ -273,6 +306,7 @@ jobs:
       # The rewriter suite first: in-process over the linked rewrite core, seconds not
       # minutes, and it fails fastest on operator/schemata regressions.
       - name: Rewriter suite
+        if: ${{ steps.pick.outputs.rewriter != 'false' }}
         run: dotnet run --project tests/Rewriter.Tests/Rewriter.Tests.csproj -c Debug
 
       # The F# twin of the rewriter suite: snippets through the real RewriteCore, each
@@ -282,7 +316,7 @@ jobs:
       # new fixtures off class-level [NotInParallel] — that left this runner at one core
       # for 3/4 of a 6-7 min step.
       - name: F# rewriter suite
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.pick.outputs.fsc != 'false' }}
         run: dotnet run --project tests/FscRewriter.Tests/FscRewriter.Tests.csproj -c Debug
 
       # CLI unit suite: in-process over the CLI's internal pure pieces (ColdBudget.For,
@@ -293,7 +327,7 @@ jobs:
 
       # Worker unit suite: the warm loop and the hosts' pure pieces, in-process over the agent.
       - name: Agent unit suite
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.pick.outputs.agent != 'false' }}
         run: dotnet run --project tests/Agent.Tests/Agent.Tests.csproj -c Debug
 
       - name: Upload report sidecars
@@ -360,6 +394,23 @@ jobs:
           path: ${{ env.REPORT_DIR }}/${{ env.MERGED_REPORT }}
           archive: false
           if-no-files-found: ignore
+
+      # What the tested job looks for. Every job of a run checks out the same commit, so this
+      # checkout's tree is the one the engine jobs ran on.
+      - name: Name the tree the engine suite passed on
+        if: ${{ !cancelled() && matrix.platform == 'linux' && needs.engine.result == 'success' }}
+        run: |
+          tree=$(git rev-parse HEAD:)
+          echo "$tree" > "$RUNNER_TEMP/engine-passed.txt"
+          echo "TESTED_TREE=$tree" >> "$GITHUB_ENV"
+
+      - name: Record the engine pass
+        if: ${{ !cancelled() && env.TESTED_TREE != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-passed-${{ env.TESTED_TREE }}
+          path: ${{ runner.temp }}/engine-passed.txt
+          retention-days: 14
 
   # Mutato on its own sample, as a user's workflow runs it (web/src/content/docs/docs/ci.md): the run's section of
   # this job's summary, the HTML report uploaded as an artifact, and on a pull request both reports on its Artifacts
