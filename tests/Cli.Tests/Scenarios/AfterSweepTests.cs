@@ -328,9 +328,46 @@ public class UnstableTestTests
             worker 5: no mutant → Calls_service failed
             worker 6: Next → Calls_service passed, Reads_table passed
             worker 7: Table → Fills_table passed, Reads_table failed
-            worker 8, started with Guard: Guard → Calls_service failed
-            worker 9: no mutant → Calls_service failed
+            worker 8: no mutant → Fills_table passed, Reads_table passed
+            worker 9, started with Guard: Guard → Calls_service failed
+            worker 10: no mutant → Calls_service failed
             Table: killed by Reads_table (fresh worker, re-decided without a test that also fails with no mutant active)
+            Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
+            Next: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task A_test_that_fails_without_the_one_left_out_does_not_kill_it()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var guard = s.Mutant("Guard");
+        var next = s.Mutant("Next");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Calls_service", ms: 2).Covers(guard, next)
+            .Fails(when: run => run.Is(guard) || (run.Is(table) && run.Attempt == 1), "service unavailable")
+            .Fails(when: run => run.Unmutated && run.Attempt is not (1 or 2 or 5), "service unavailable");
+        s.Test("Needs_service", ms: 3).Covers(next).Fails(when: run => !run.After("Calls_service"));
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Calls_service failed
+            worker 2: no mutant → Calls_service passed
+            worker 3: no mutant → Fills_table passed, Calls_service passed, Needs_service passed
+            worker 2: Guard → Calls_service failed
+            worker 2: no mutant → Calls_service failed
+            worker 4: Guard → Calls_service failed
+            worker 4: no mutant → Calls_service failed
+            worker 5: no mutant → Calls_service passed
+            worker 5: no mutant → Calls_service failed
+            worker 6: Next → Calls_service passed, Needs_service passed
+            worker 7: Table → Fills_table passed, Needs_service failed
+            worker 8: no mutant → Fills_table passed, Needs_service failed
+            worker 9, started with Guard: Guard → Calls_service failed
+            worker 10: no mutant → Calls_service failed
+            Table: killed by Calls_service (fresh worker, a first-touch survivor left warm read a second time with its file's tests), unconfirmed
             Guard: killed by Calls_service (fresh worker, re-decided after its failing test failed again with no mutant active), unconfirmed
             Next: survived (warm lane)
             """);
@@ -477,6 +514,45 @@ public class SnapshotKillTests
             worker 8: Other → Shared passed
             Table: killed by Reads_table (warm lane, re-decided alone after failing on something test processes share), to be read again alone
             Other: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task Only_the_first_touch_one_left_takes_a_fresh_worker()
+    {
+        var s = new SweepScenario();
+        var table = s.Mutant("Table");
+        var one = s.Mutant("One");
+        var two = s.Mutant("Two");
+        var three = s.Mutant("Three");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(table);
+        s.Test("Shared", ms: 2).Covers(one, two, three)
+            .FailsOnSnapshot("Out.received.txt", when: run => !run.Unmutated && run.Attempt == 1);
+
+        await s.ReadsToTheEnd("""
+            worker 1: Table → Fills_table passed
+            worker 2: Table → Fills_table passed, Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 3: no mutant → Fills_table passed, Shared passed
+            worker 2: One → Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 2: Two → Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 2: Three → Shared failed on Out.received.txt
+            worker 2: no mutant → Shared passed
+            worker 4: Table → Shared passed without running the mutant's code
+            worker 4: One → Shared passed
+            worker 4: Two → Shared passed
+            worker 4: Three → Shared passed
+            worker 5: Table → Fills_table passed, Shared passed without running the mutant's code
+            worker 6: One → Shared passed
+            worker 6: Two → Shared passed
+            worker 6: Three → Shared passed
+            Table: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            One: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Two: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
+            Three: survived (warm lane, re-decided alone after failing on something test processes share), to be read again alone
             """);
     }
 }

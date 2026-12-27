@@ -338,18 +338,19 @@ internal static class HistoryReuse
             var (route, covering) = RunHistory.ObservedAs(routeOf.GetValueOrDefault(m.Id), coveringOf(m),
                 wentCold.Contains(m.Id), coldCoveringOf(m));
             HistoryEntry now;
-            if (v.Status == MutantStatus.Timeout || (v.Status == MutantStatus.Killed && v.Inferred))
+            // Rests on tests outside its covering key, so an edit to one wouldn't tell: no test is kept for it, and no hang.
+            var unnamed = unnamedKills?.Contains(m.Id) == true;
+            if (!unnamed && (v.Status == MutantStatus.Timeout || (v.Status == MutantStatus.Killed && v.Inferred)))
             {
                 now = new HistoryEntry(HistoryVerdict.Hung, Route: route, Covering: covering,
                     HangOverrun: v.Overrun);
             }
-            else if (v.Status == MutantStatus.Killed)
+            else if (v.Status is MutantStatus.Killed or MutantStatus.Timeout)
             {
                 // A warm kill decided with the clean replay off names no test: nothing checked that the worker didn't
                 // cause it, so a later run must neither reuse it nor skip its replay.
-                // A first-touch read's kill rests on its file's tests, outside its covering key: it keeps no test either.
                 uint? killer = v.KilledBy is { } uid && (WarmSweep.CleanReplayOn || route != HistoryRoute.Warm)
-                    && unnamedKills?.Contains(m.Id) != true
+                    && !unnamed
                     ? RunHistory.NameHash(names.NameOf(uid))
                     : null;
                 // A killer that didn't kill alone stays marked until another test takes its place: a new killer hasn't

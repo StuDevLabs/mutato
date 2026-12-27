@@ -371,6 +371,27 @@ internal static class Rechecks
                     sweep.Doubts.CollisionKills[id] = kill;
                 }
                 sweep.TakeTimeouts(recheck);
+
+                // One of a file's tests can need what the ones left out set up, and fail without them whatever the
+                // mutant does. Such a kill counts only if the same tests pass with no mutant active.
+                var fileKills = warm
+                    .Where(m => sweep.Doubts.FileReads.ContainsKey(m.Id) && !Doubtful(others[m.Id])
+                        && others.StatusOf(m.Id) is MutantStatus.Killed or MutantStatus.Timeout)
+                    .ToList();
+                var clean = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+                await InFreshWorkersAsync(fileKills.DistinctBy(TestList).ToList(), async m =>
+                {
+                    if (await RunAsync(0, rest.Map[m.Id], SweepTags.UnstableTestControl) is { Failed: 0 })
+                    {
+                        clean.TryAdd(TestList(m), 0);
+                    }
+                });
+                foreach (var m in fileKills.Where(m => !clean.ContainsKey(TestList(m))))
+                {
+                    others.Record(m.Id, MutantStatus.Pending);
+                }
+
+                string TestList(Mutant m) => string.Join('\n', rest.Map[m.Id]);
             }
 
             await InFreshWorkersAsync(cold, async pair =>
@@ -589,17 +610,25 @@ internal static class Rechecks
         {
             // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
             var priors = new SweepPriors { WarmFirst = after.Priors.WarmFirst, OffFlow = after.Priors.OffFlow };
-            var recheck = new WarmSweep(suite with { Coverage = sweep.Doubts.AsRead(suite.Coverage) }, warmLeft,
-                SweepKind.CollisionRecheck, priors)
+            var asRead = suite with { Coverage = sweep.Doubts.AsRead(suite.Coverage) };
+            // A file read needs a fresh worker too: an earlier mutant would have filled the cache it is read for.
+            var rechecks = warmLeft.GroupBy(m => onPort || sweep.Doubts.FileReads.ContainsKey(m.Id))
+                .Select(g => new WarmSweep(asRead, [.. g], SweepKind.CollisionRecheck, priors)
+                {
+                    TracePhase = phase,
+                    FreshWorkers = g.Key,
+                }).ToList();
+            foreach (var recheck in rechecks)
             {
-                TracePhase = phase,
-                // A file read needs one too: an earlier mutant would have filled the cache it is read for.
-                FreshWorkers = onPort || warmLeft.Any(m => sweep.Doubts.FileReads.ContainsKey(m.Id)),
-            };
-            await recheck.RunAsync(1);
-            sweep.TakeTimeouts(recheck);
+                await recheck.RunAsync(1);
+                sweep.TakeTimeouts(recheck);
+            }
+
             warmTime = suite.Time.GetElapsedTime(began);
-            await RunOwedColdAsync(recheck, after);
+            foreach (var recheck in rechecks)
+            {
+                await RunOwedColdAsync(recheck, after);
+            }
         }
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a

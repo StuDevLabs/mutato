@@ -866,6 +866,30 @@ public class RunHistoryTests
     }
 
     [Test]
+    public async Task A_hang_that_rests_on_its_files_tests_is_kept_as_a_kill_no_run_reuses()
+    {
+        List<Mutant> catalog = [At(1, "a.cs", 1, 1, 2), At(2, "a.cs", 2, 1, 2)];
+        var history = new LoadedHistory(
+            "",
+            new RunHistory(),
+            catalog.ToDictionary(m => m.Id, m => (ulong)m.Id),
+            [],
+            "");
+        var ledger = new VerdictLedger();
+        ledger.Record(1, MutantStatus.Timeout);
+        ledger.Record(2, MutantStatus.Timeout);
+
+        var observed = HistoryReuse.ObserveVerdicts(history, catalog, ledger.Snapshot(catalog),
+            new TestNames(new Dictionary<string, string>()), new Dictionary<int, HistoryRoute>(), _ => 0,
+            new Dictionary<int, byte>(), new HashSet<int>(), _ => null, new HashSet<int>(), _ => 0, new HashSet<int>(),
+            unnamedKills: new HashSet<int> { 2 });
+
+        await Assert.That(observed[1].Entry.Verdict).IsEqualTo(HistoryVerdict.Hung);
+        await Assert.That(observed[2].Entry.Verdict).IsEqualTo(HistoryVerdict.Killed);
+        await Assert.That(observed[2].Entry.Killer).IsNull();
+    }
+
+    [Test]
     public async Task A_recorded_name_resolves_to_this_runs_uids()
     {
         var names = new TestNames(new Dictionary<string, string>
