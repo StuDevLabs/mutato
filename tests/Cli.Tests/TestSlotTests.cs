@@ -4,8 +4,14 @@ using Mutato.Cli.Infra;
 namespace Cli.Tests;
 
 /// <summary>What each live test process has to itself: a number and a temp directory.</summary>
+// The key of the tests that run mutato in this process, whose end deletes the directory every slot's is in.
+[NotInParallel("setup-log")]
 public class TestSlotTests
 {
+    // A developer's own setting would leave the slots without a directory.
+    [Before(Class)]
+    public static void OwnTempDirectories() => Environment.SetEnvironmentVariable("MUTATO_SHARED_TEMP", null);
+
     [Test]
     public async Task Live_slots_share_neither_number_nor_temp_directory_and_a_released_one_leaves_nothing()
     {
@@ -19,6 +25,18 @@ public class TestSlotTests
 
         await Assert.That(Directory.Exists(b.Temp)).IsFalse();
         await Assert.That(Directory.Exists(a.Temp)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_kept_slot_is_not_given_out_again()
+    {
+        var kept = TestSlot.Take();
+        kept.Keep();
+        kept.Dispose();
+        using var next = TestSlot.Take();
+
+        await Assert.That(next.Number).IsNotEqualTo(kept.Number);
+        await Assert.That(Directory.Exists(kept.Temp)).IsTrue();
     }
 
     [Test]

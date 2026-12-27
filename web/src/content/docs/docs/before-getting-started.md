@@ -264,10 +264,11 @@ tests out of mutation runs.
 
 ## Give parallel workers their own ports
 
-Mutato runs your suite in several processes at once. Each gets its own copy of
-the output folder and its own temporary directory, but they all share the
-machine's ports. A test that listens on a fixed port fails when another worker
-is running it too.
+Mutato runs your suite in several processes at once. Each gets its own temporary
+directory, and
+[its own output folder where the suite writes there](/docs/troubleshooting/#flaky-verdicts-or-tests-failing-on-the-second-baseline-pass),
+but they all share the machine's ports. A test that listens on a fixed port
+fails when another worker is running it too.
 
 Let the system pick a free port by listening on port 0. Where a test needs a
 known port, offset it by `MUTATO_WORKER_ID`, a number from 1 that no other live

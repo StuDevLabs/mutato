@@ -565,7 +565,7 @@ internal static class Rechecks
                 (warmFirstIds, owedCold.Writer),
                 // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
                 offFlowIds)
-            { TracePhase = phase };
+            { TracePhase = phase, FreshWorkers = onPort };
             await recheck.RunAsync(1);
             sweep.TakeTimeouts(recheck);
         }

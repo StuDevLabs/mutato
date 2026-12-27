@@ -247,7 +247,7 @@ internal sealed partial class WarmSweep
         // before it: a lane's first worker is, any later one is replaced first.
         private async Task<bool> StartInFreshWorkerIfDueAsync()
         {
-            if (!FreshWorkerEach(sweep.sweepKind) || lane.IsFresh
+            if (!sweep.FreshEach || lane.IsFresh
                 || await MoveToFreshWorkerAsync(sweep.SweepTag))
             {
                 return true;

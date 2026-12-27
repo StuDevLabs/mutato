@@ -159,13 +159,13 @@ internal static class ColdOneShot
         long lastResult = Clock.NowMs(time);
         var inflight = new ConcurrentDictionary<string, byte>();
         RunSink sink = null!;
-        var collisions = new List<(string Uid, string? Detail)>();
+        var collisions = new List<(string Uid, string? Detail, string On)>();
 
         void WriteCollisions()
         {
             lock (collisions)
             {
-                foreach (var (uid, detail) in collisions)
+                foreach (var (uid, detail, _) in collisions)
                 {
                     stderr.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
                 }
@@ -181,8 +181,8 @@ internal static class ColdOneShot
                 {
                     lock (collisions)
                     {
-                        collisions.Add((uid, detail));
-                        var ports = collisions.Count(c => Collisions.IsPort(c.Detail));
+                        collisions.Add((uid, detail, collision));
+                        var ports = collisions.Count(c => c.On == Collisions.Port);
                         if (ports < PortFailureLimit && collisions.Count - ports < SnapshotFailureLimit)
                         {
                             return;

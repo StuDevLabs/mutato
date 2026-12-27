@@ -84,6 +84,10 @@ internal sealed class TestSlot : IDisposable
         }
     }
 
+    /// <summary>Never frees the slot: its process was killed and hasn't exited, so it may still use both the number's
+    /// ports and the directory, which is deleted with the run's others.</summary>
+    public void Keep() => Interlocked.Exchange(ref released, 1);
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref released, 1) != 0)

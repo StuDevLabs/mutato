@@ -56,6 +56,8 @@ internal static class ColdSweep
         //
         // Bound on draining a child's stdout/stderr after the tree-kill (see below).
         const int PipeDrainGraceMs = 5_000;
+        // How long a killed process gets to exit before its slot is given up on.
+        const int ExitWaitMs = 10_000;
 
         // Fail-fast for the bare cold exec, resolved once. Empty for a ColdViaWorker host: that path
         // launches our own cold worker and never sees these args, so asking the directory would
@@ -346,6 +348,18 @@ internal static class ColdSweep
                         cp.Kill(entireProcessTree: true);
                     }
                     catch { }
+                    // The kill is a signal: until the process exits, its slot and its ports are still in use.
+                    try
+                    {
+                        using var exitWait = new CancellationTokenSource(
+                            TimeSpan.FromMilliseconds(ExitWaitMs),
+                            pool.Time);
+                        await cp.WaitForExitAsync(exitWait.Token);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        slot.Keep();
+                    }
                     await Task.WhenAny(
                         Task.WhenAll(so, se),
                         Task.Delay(TimeSpan.FromMilliseconds(PipeDrainGraceMs), pool.Time));
