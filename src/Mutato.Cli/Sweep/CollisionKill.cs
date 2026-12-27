@@ -4,11 +4,12 @@ namespace Mutato.Cli.Sweep;
 
 /// <summary>A kill that may be another test process's doing (<see cref="Collisions"/>), and so isn't settled yet.
 /// <see cref="Failures"/> are the tests that failed that way and what each collided on; empty when the run couldn't
-/// name them (a bare exec). <see cref="SuiteFinished"/> says every other test in the run passed.</summary>
-internal sealed record CollisionKill(Mutant M, IReadOnlyList<(string Uid, string On)> Failures, bool SuiteFinished)
+/// name them (a bare exec, or a crash, which <see cref="PortCrash"/> says was over a port). <see cref="SuiteFinished"/> says every other test in the run passed.</summary>
+internal sealed record CollisionKill(Mutant M, IReadOnlyList<(string Uid, string On)> Failures, bool SuiteFinished,
+    bool PortCrash = false)
 {
-    /// <summary>A test found a port taken.</summary>
-    public bool OnPort => Failures.Any(f => f.On == Collisions.Port);
+    /// <summary>A test, or a server that took the process down with it, found a port taken.</summary>
+    public bool OnPort => PortCrash || Failures.Any(f => f.On == Collisions.Port);
 
     /// <summary>A test failed on a snapshot file, which can pass a test as well as fail one.</summary>
     public bool OnFile => Failures.Any(f => f.On != Collisions.Port);

@@ -49,6 +49,15 @@ internal static class Machine
         }
     }
 
+    // A server that binds on its own thread, where a taken port ends the process and fails no test.
+    public static string OverPortOnAThread()
+    {
+        var server = new Thread(() => OverPort());
+        server.Start();
+        server.Join();
+        return All();
+    }
+
     public static string OverTempFile()
     {
         var file = Path.Combine(Path.GetTempPath(), "port-collision-fixture.txt");

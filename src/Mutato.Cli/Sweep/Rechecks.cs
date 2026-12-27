@@ -552,7 +552,7 @@ internal static class Rechecks
         var owedCold = Channel.CreateUnbounded<Mutant>();
         if (warmLeft.Count > 0)
         {
-            await new WarmSweep(
+            var recheck = new WarmSweep(
                 pool,
                 ui,
                 coverage,
@@ -565,8 +565,9 @@ internal static class Rechecks
                 (warmFirstIds, owedCold.Writer),
                 // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
                 offFlowIds)
-            { TracePhase = phase }
-                .RunAsync(1);
+            { TracePhase = phase };
+            await recheck.RunAsync(1);
+            sweep.TakeTimeouts(recheck);
         }
 
         owedCold.Writer.Complete();

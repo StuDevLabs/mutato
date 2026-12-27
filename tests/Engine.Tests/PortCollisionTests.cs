@@ -68,6 +68,24 @@ public class PortCollisionTests
             .Because("each one's temp directory goes with it\n" + all);
     }
 
+    // A taken port that crashes the worker names no test and leaves no message but the process's last words.
+    [Test]
+    public async Task A_worker_another_process_crashed_is_no_kill()
+    {
+        var (r, mutants, _) = Mutate("port-collision-crash", "Crash.Tests", null, "--host", "xunit");
+        var all = string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged;
+
+        await Assert.That(r.TimedOut).IsFalse().Because(all);
+        await Assert.That(r.ExitCode).IsEqualTo(0).Because(all);
+        await Assert.That(r.StdOut).Contains("collisions:").Because("the fixture has to collide\n" + all);
+        await Assert.That(mutants.Count(m => Equivalent.Contains(m.Replacement))).IsEqualTo(Equivalent.Length)
+            .Because(all);
+        await Assert.That(mutants.Where(m => Equivalent.Contains(m.Replacement) && m.Status != "Survived")).IsEmpty()
+            .Because(all);
+        await Assert.That(mutants.Where(m => m.Replacement.StartsWith("n <= ", StringComparison.Ordinal)
+            && m.Status != "Killed")).IsEmpty().Because(all);
+    }
+
     // The control that proves the fixture bites. If nothing is falsely killed here, the test above has
     // stopped exercising a collision.
     [Test]

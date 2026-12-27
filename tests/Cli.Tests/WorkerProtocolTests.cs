@@ -209,6 +209,7 @@ public class WorkerProtocolTests
     [Arguments("SocketException (98): Address already in use", true)] // Linux, macOS
     [Arguments("Only one usage of each socket address (protocol/network address/port) is normally permitted.", true)] // Windows
     [Arguments("Failed to listen on prefix 'http://+:80/' because it conflicts with an existing registration on the machine.", true)]
+    [Arguments("Unhandled exception. System.InvalidOperationException: bind failed", true)] // a server's own bind(2)
     [Arguments("cleanup failure — IOException: address already in use", false)] // charged to an unrelated test
     [Arguments("Assert.Equal() Failure: the address is already taken", false)]
     [Arguments(null, false)]

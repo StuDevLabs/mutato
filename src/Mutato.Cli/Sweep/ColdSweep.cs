@@ -250,6 +250,7 @@ internal static class ColdSweep
                     (string Uid, string? Detail, string? Collision)? killer = null;
                     var collisions = new List<(string Uid, string On)>();
                     var suiteFinished = false;
+                    var portTaken = false;
                     (int Passed, int Failed)? testsRun = null;
                     string? stallLine = null;
                     string? hostError = null;
@@ -260,6 +261,13 @@ internal static class ColdSweep
                             string? line;
                             while ((line = await cp.StandardError.ReadLineAsync()) is not null)
                             {
+                                if (Collisions.IsPort(line))
+                                {
+                                    lock (killerGate)
+                                    {
+                                        portTaken = true;
+                                    }
+                                }
                                 if (ColdVerdict.ParseKilledBy(line) is { } k)
                                 {
                                     lock (killerGate)
@@ -359,11 +367,13 @@ internal static class ColdSweep
                     // its kill stays attributed to the exit code alone.
                     (string Uid, string? Detail, string? Collision)? named;
                     CollisionKill? namedCollisions;
+                    bool portCrash;
                     (int Passed, int Failed)? ran;
                     string? stalled;
                     lock (killerGate)
                     {
                         named = killer;
+                        portCrash = portTaken && killer is null && Collisions.Enabled;
                         (ran, stalled) = (testsRun, stallLine);
                         namedCollisions = collisions.Count > 0
                             ? new CollisionKill(m, collisions.ToList(), suiteFinished)
@@ -421,8 +431,8 @@ internal static class ColdSweep
                             // Unreadable output names nobody; the kill stands on the exit code.
                         }
                     }
-                    return (verdict, printed
-                        ? new CollisionKill(m, [], SuiteFinished: false)
+                    return (verdict, printed || (portCrash && verdict.Unnamed)
+                        ? new CollisionKill(m, [], SuiteFinished: false, PortCrash: portCrash)
                         : null);
                 }
 

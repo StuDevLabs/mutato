@@ -15,6 +15,10 @@ namespace Mutato.Cli;
 /// A mutant that really leaves a port open fails there too, and stays killed.
 /// </para>
 /// <para>
+/// A server that binds on a thread of its own fails no test: the exception ends the process. A worker that crashed
+/// saying so is read again after the sweep too.
+/// </para>
+/// <para>
 /// Two servers that open a port for sharing (<c>SO_REUSEPORT</c>) collide without either failing: a test is answered by
 /// the other process's server, and fails on what it said. Nothing in the message shows that, so only a suite that keeps
 /// its ports apart is safe from it, by the number each process has (<c>MUTATO_WORKER_ID</c>).
@@ -32,6 +36,8 @@ internal static class Collisions
         "address already in use",
         "Only one usage of each socket address",
         "conflicts with an existing registration on the machine",
+        // What a server that calls bind(2) itself says, without the system's reason.
+        "bind failed",
     ];
 
     /// <summary>The same switch that turns off <see cref="SuiteQuirks"/>, for the same A/B use.</summary>
