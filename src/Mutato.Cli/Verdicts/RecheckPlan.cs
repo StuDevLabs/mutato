@@ -102,14 +102,14 @@ internal static class RecheckPlan
     /// <summary>Whether a reading is a kill the history saw before, by the same test: a second read would only repeat
     /// it.</summary>
     public static bool SeenBefore(RunResult? res, MutantPriors p) =>
-        res is { Failed: > 0, Cancelled: false, KilledBy: { } by } && p.TrustsKillBy(by);
+        res.Killer is { } by && p.TrustsKillBy(by);
 
     /// <summary>The fresh-worker read a reading that isn't a clean pass (a kill, a timeout, no answer) gets.
     /// <paramref name="ranFresh"/> is whether the retained reading already ran first in a fresh worker, where nothing
     /// ran before it.</summary>
     public static KillReread ForKill(RunResult? res, MutantPriors p, bool carried, bool ranFresh, bool aborting)
     {
-        if (carried || ranFresh || aborting || res is { Failed: 0, Cancelled: false })
+        if (carried || ranFresh || aborting || res.NothingFailed)
         {
             return KillReread.None;
         }
@@ -141,7 +141,7 @@ internal static class RecheckPlan
         Func<string[]> fileTests, bool firstTouchShelved = false)
     {
         var none = new SurvivorPlan(SurvivorRead.None, null, false, false);
-        if (carried || p.WarmFirst || res is not { Failed: 0, Cancelled: false } pass || pass.UnderRan(coveringTests))
+        if (carried || p.WarmFirst || !res.AllPassed(coveringTests) || res is not { } pass)
         {
             return none;
         }

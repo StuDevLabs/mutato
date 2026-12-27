@@ -220,8 +220,8 @@ public class MutantDecisionTests
     {
         var named = new RunResult(1, 0, 1, Cancelled: false, Detail: $"{nameof(MutationTimeoutException)}: waited");
 
-        await Assert.That(MutantDecision.IsDeadlineKill(named)).IsTrue();
-        await Assert.That(MutantDecision.IsDeadlineKill(Failed)).IsFalse();
+        await Assert.That(named.IsDeadlineKill).IsTrue();
+        await Assert.That(Failed.IsDeadlineKill).IsFalse();
         await Assert.That(Settle(Reading(named, contended: false)).Verdict.DeadlineEnded).IsTrue();
     }
 

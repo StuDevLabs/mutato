@@ -123,7 +123,7 @@ internal sealed partial class WarmSweep
     private async Task<bool> FileRunsCleanAsync(string[] uids, Activity? span)
     {
         var (started, result) = await RunFreshAsync(0, uids, "first-touch-read-control", span);
-        return started && result is { Failed: 0, Cancelled: false } r && !r.UnderRan(uids.Length);
+        return started && result.AllPassed(uids.Length);
     }
 
     private static string FileOf(Mutant m) => m.Source?.File ?? m.DeclaringType;
@@ -484,15 +484,12 @@ internal sealed partial class WarmSweep
                     }
 
                     var r = await RunOnAsync(worker, m.Id, [uid], TracePhase, lane + 1, alone: uid);
-                    if (r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } failed
-                        && failed.Detail?.Contains(
-                            nameof(MutationTimeoutException),
-                            StringComparison.Ordinal) != true)
+                    if (r is { } failed && r.FailedByItself)
                     {
                         results.Killers[m.Id] = (failed.KilledBy ?? uid, failed.Detail);
                         results.Failed[m.Id] = 0;
                     }
-                    else if (r is not { Failed: 0, Cancelled: false } passed || passed.UnderRan(1))
+                    else if (!r.AllPassed(1))
                     {
                         // Out of budget proves nothing: a first run has all its JIT to do.
                         results.NoAnswer[m.Id] = 0;
@@ -627,7 +624,7 @@ internal sealed partial class WarmSweep
                 span?.SetTag("probe", "not tried");
                 return null;
             }
-            if (!IsCleanKill(r) || r!.Value.KilledBy is not { } by)
+            if (!r.IsCleanKill || r.Killer is not { } by)
             {
                 break;
             }
@@ -747,7 +744,7 @@ internal sealed partial class WarmSweep
         {
             return (Alone.NotTried, null);
         }
-        return IsCleanKill(r) && r!.Value.KilledBy is { } by
+        return r.IsCleanKill && r.Killer is { } by
             ? (Alone.Killed, (by, r.Value.Detail))
             : (Alone.NoKill, null);
     }
@@ -778,12 +775,6 @@ internal sealed partial class WarmSweep
         return (r.Failed == 0, r.KilledBy);
     }
 
-    // Not a guard kill: the worker's mark covers the hosts whose failure text carries only the
-    // exception's message, and the text check the rest.
-    internal static bool IsCleanKill(RunResult? r) =>
-        r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, SnapshotFile: null, GuardKill: false } k
-        && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true;
-
     /// <summary>Null when no worker started to check it. The control worker gets the same start bound as the try
     /// it vouches for: it runs while that try holds a probe slot, ahead of the cold run that decides if it gives
     /// up.</summary>
@@ -796,7 +787,7 @@ internal sealed partial class WarmSweep
             return null;
         }
 
-        var ok = r is { Failed: 0, Cancelled: false } p && !p.UnderRan(uids.Length);
+        var ok = r.AllPassed(uids.Length);
         if (!ok)
         {
             Interlocked.Increment(ref Reads.Cold.KillersUntrusted);
@@ -828,7 +819,7 @@ internal sealed partial class WarmSweep
 
             // A run that matched nothing is a false too: the replay sends the same test the same way, so it can
             // never pass there either, and each kill by it would cost two fresh workers for nothing.
-            if (r is not { Failed: 0 } || r.UnderRan(1))
+            if (!result.AllPassed(1))
             {
                 return false;
             }
@@ -906,8 +897,7 @@ internal sealed partial class WarmSweep
                         Volatile.Write(ref unstarted, true);
                         return;
                     }
-                    if (one is { Failed: 0, Cancelled: false } passed
-                        && !passed.UnderRan(1))
+                    if (one.AllPassed(1))
                     {
                         lock (alone)
                         {
@@ -939,8 +929,7 @@ internal sealed partial class WarmSweep
         }
 
         var (_, all) = await RunFreshAsync(0, together, "snapshot-control", TracePhase);
-        return all is { Failed: 0, Cancelled: false } clean
-            && !clean.UnderRan(together.Length)
+        return all.AllPassed(together.Length)
             ? (alone, together)
             : (alone, []);
     }
@@ -988,8 +977,7 @@ internal sealed partial class WarmSweep
             }
 
             var r = await RunOnAsync(worker, m.Id, uids, TracePhase, alone: why);
-            return (false, r is { Failed: > 0, Cancelled: false, CarriedFrom: 0, GuardKill: false } k
-                && k.Detail?.Contains(nameof(MutationTimeoutException), StringComparison.Ordinal) != true
+            return (false, r is { } k && r.FailedByItself
                 ? (k.KilledBy ?? uids[0], k.Detail)
                 : null);
         }
@@ -1012,16 +1000,13 @@ internal sealed partial class WarmSweep
     private async Task<RunResult?> RunOnAsync(IWorker worker, int mutantId, string[] uids, Activity? parent,
         int lane = 0, string? alone = null)
     {
-        var tmo = budget.AdaptiveMs(uids);
-        return (await RunOnAsync(worker, mutantId, tmo, budget.InactivityMs(uids), budget.EnvelopeCeiling(uids),
-            budget.PerTestBudgets(uids, tmo), parent, lane, alone)).Answer;
+        return (await RunOnAsync(worker, mutantId, budget.For(uids), parent, lane, alone)).Answer;
     }
 
     /// <summary>One run of <paramref name="tests"/> in <paramref name="worker"/> with <paramref name="mutantId"/>
     /// active (0: none), traced under <paramref name="parent"/>.</summary>
-    private async Task<WorkerRun> RunOnAsync(IWorker worker, int mutantId, int tmo, int inact, int envelope,
-        (string Uid, int BudgetMs)[] tests, Activity? parent, int lane = 0, string? alone = null,
-        bool cleanReplay = false)
+    private async Task<WorkerRun> RunOnAsync(IWorker worker, int mutantId, BudgetedTests tests, Activity? parent,
+        int lane = 0, string? alone = null, bool cleanReplay = false)
     {
         var span = RunTrace.WarmRun(parent, mutantId, lane, worker);
         span?.SetTag("alone", alone);
@@ -1030,7 +1015,8 @@ internal sealed partial class WarmSweep
             laneWorkers[lane] = worker;
         }
 
-        var run = await worker.RunAsync(new RunCommand(mutantId, tmo, inact, envelope, tests)
+        var run = await worker.RunAsync(new RunCommand(mutantId, tests.TimeoutMs, tests.InactivityMs, tests.EnvelopeCeiling,
+            tests.Tests)
         {
             SkippedInBaseline = baseline.Skipped,
             CleanReplay = cleanReplay,

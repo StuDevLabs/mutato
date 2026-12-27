@@ -372,11 +372,11 @@ internal static class Rechecks
         }
 
         // A run that answered: a test failed on its own, or every one of them passed.
-        async Task<RunResult?> RunAsync(int mutant, string[] tests, string why) =>
-            await sweep.RunFreshAsync(mutant, tests, why, phase, after.ColdBudget) is { Result: { } r }
-                && (WarmSweep.IsCleanKill(r) || (r is { Failed: 0, Cancelled: false } && !r.UnderRan(tests.Length)))
-                ? r
-                : null;
+        async Task<RunResult?> RunAsync(int mutant, string[] tests, string why)
+        {
+            var (_, run) = await sweep.RunFreshAsync(mutant, tests, why, phase, after.ColdBudget);
+            return run.IsCleanKill || run.AllPassed(tests.Length) ? run : null;
+        }
     }
 
     // Which of `failed` are unstable. Each has failed alone with no mutant active, and never passed.
