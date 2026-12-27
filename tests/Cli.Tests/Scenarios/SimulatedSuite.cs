@@ -134,11 +134,11 @@ internal sealed class SimulatedSuite : IWorkerPool
                 var at = new Situation(mutant, [.. ran], first, Alone: uids.Length == 1, attempt);
                 var end = test.Run(at);
                 ends.Add((uid, end));
-                ran.Add((mutant, uid));
                 due.AddRange(suite.hooks.Where(h => h.When(at)).Select(h => h.Do));
                 suite.hooks.RemoveAll(h => due.Contains(h.Do));
                 if (end is not TestEnd.IsMissing)
                 {
+                    ran.Add((mutant, uid));
                     heldMb += test.LeavesMb;
                     Take(test.Ms);
                 }
@@ -177,11 +177,13 @@ internal sealed class SimulatedSuite : IWorkerPool
                     }
                     else if (command.CleanReplay && mutant is not null && fails is { CachedBy: null, Deadline: false })
                     {
+                        var began = suite.Clock.GetTimestamp();
                         var replay = Answer(command with { MutantId = 0, CleanReplay = false }, null, [last], due);
                         result = result with
                         {
                             CleanReplay = new CleanReplayOutcome(
-                                replay.Answer is { Failed: 0, Cancelled: false, Ran: 1 }, 0),
+                                replay.Answer is { Failed: 0, Cancelled: false, Ran: 1 },
+                                suite.Clock.GetElapsedTime(began).TotalMilliseconds),
                         };
                     }
 
