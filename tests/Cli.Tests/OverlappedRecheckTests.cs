@@ -309,7 +309,8 @@ public class OverlappedRecheckTests
         }
     }
 
-    [Test, NotInParallel("gui-session")]
+    // Alone: a line any other test prints would land in the session's feed.
+    [Test, NotInParallel]
     public async Task GuiRunUi_closes_overlapped_recheck_phase_separately_from_coverage()
     {
         var dir = Directory.CreateTempSubdirectory("mutato-overlap-gui-");
