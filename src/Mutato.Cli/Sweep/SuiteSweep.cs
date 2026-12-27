@@ -493,18 +493,18 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         await Rechecks.UnstableTestsAsync(sweep, pool, ui, coverage, plan, baseline, coldBudget, ledger,
             warmCovered, cold, coldAlone, TimeSpan.FromSeconds(Math.Max(60, soFar.TotalSeconds)), abort.Token, run);
 
-        // 4f. Kills that name a snapshot file may be another process's doing. Everything that could
-        // have collided has finished, so decide them again (see SnapshotFiles).
+        // 4f. Kills that name a snapshot file or a port in use may be another process's doing. Everything that could
+        // have collided has finished, so decide them again (see Collisions).
         var verifyInMemoryOnly = baseline.Quirks.Any(q => q.Quirk == QuirkSwitches.VerifyUniquePrefix
             && q.Outcome == QuirkOutcome.Applied
             && q.Detail.Contains("(in-memory compare)", StringComparison.Ordinal))
             && !SnapshotFiles.HasOtherApprovalAssembly(testDir)
             && SnapshotFiles.VerifiedChanges(suite.SnapshotRoot, suite.VerifiedBefore).Count == 0;
-        await Rechecks.SnapshotKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
+        await Rechecks.CollisionKillsAsync(sweep, coldOutcome, pool, ui, coverage, plan, baseline.SuiteWallMs, baseline.Passed,
             effHost, tests, testDir, coldAdmission, coldBudget, ledger, route, plan.Time.GetElapsedTime(runBegan), warmFirstIds,
             offFlow.Select(m => m.Id).ToHashSet(), warmCovered, cold, eta, coldAlone, abort.Token, run,
             verifyInMemoryOnly);
-        if (SnapshotFiles.RecheckEnabled && SnapshotFiles.RemoveLeftovers(
+        if (Collisions.Enabled && SnapshotFiles.RemoveLeftovers(
                 suite.SnapshotRoot,
                 suite.SnapshotsBefore) is > 0 and var removed)
         {
@@ -568,7 +568,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             if (!sweep.QueuedByRecheck.ContainsKey(m.Id))
             {
                 sweep.HeldForAlone.TryRemove(m.Id, out _);
-                sweep.SnapshotKills.TryRemove(m.Id, out _);
+                sweep.CollisionKills.TryRemove(m.Id, out _);
                 sweep.Unread.TryRemove(m.Id, out _);
                 if (!abort.IsCancellationRequested)
                 {

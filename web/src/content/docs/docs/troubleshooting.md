@@ -148,10 +148,18 @@ repeatedly in parallel:
   run explicitly with `--recheck`.
 - **Shared file paths across parallel workers**: Mutato isolates each worker in
   its own copy of the output folder whenever the coverage pass writes there
-  (under `--host mtp`, Mutato cannot move the folder and warns instead). Tests
-  that write to a fixed path *outside* the output folder — such as a hardcoded
-  name in `/tmp` or `%TEMP%` — still collide across workers. Give each test a
-  unique temporary directory.
+  (under `--host mtp`, Mutato cannot move the folder and warns instead). Each
+  test process also gets its own temporary directory, so a fixed name under
+  `Path.GetTempPath()` is safe. A path written out in full, such as
+  `/tmp/my-tests`, or one in the source tree still collides across workers.
+- **Tests that depend on the system's temporary directory**: a baseline that
+  fails only under Mutato because a test expects `Path.GetTempPath()` to be a
+  particular folder, or files another program left there, passes with
+  `MUTATO_SHARED_TEMP=1`. Every worker then shares the system's directory.
+- **Ports in use**: a test that fails with "address already in use" is run again,
+  and a kill that still names a port is decided again after the sweep, with
+  nothing else running. If the run reports many of those, let each worker
+  [use its own ports](/docs/before-getting-started/#give-parallel-workers-their-own-ports).
 - **Audit for cross-mutant leakage**: pass `--audit-percent 25` to re-decide 25%
   of warm mutants in a different lane composition and report any verdict that
   flips. See [Trusting the score](/docs/trusting-the-score/).

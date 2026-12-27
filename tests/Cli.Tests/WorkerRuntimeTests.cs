@@ -98,7 +98,8 @@ public class WorkerRuntimeTests
         var config = InvariantTests.Replace("10.0.0", version);
         var tests = Suite(dir, config);
         using var pool = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null, TimeProvider.System);
-        var args = pool.ColdRunPsi(pool.Folder.Original).ArgumentList.ToList();
+        using var slot = TestSlot.Take();
+        var args = pool.ColdRunPsi(pool.Folder.Original, slot).ArgumentList.ToList();
 
         await Assert.That(WorkerPool.OlderThanAgent(JsonNode.Parse(config)!.AsObject())).IsEqualTo(rolls);
         await Assert.That(string.Join(' ', args.Take(args.IndexOf(tests) + 1)))
@@ -171,9 +172,11 @@ public class WorkerRuntimeTests
             dev,
             """{ "runtimeOptions": { "configProperties": { "System.StartupHookProvider.IsSupported": true } } }""");
         await Assert.That(WorkerPool.HooksOff(tests)).IsFalse();
+        using var slot = TestSlot.Take();
         using (var debug = new WorkerPool(tests, Path.Combine(dir, "Mutato.Cli.dll"), null, null, TimeProvider.System))
         {
-            await Assert.That(debug.ColdRunPsi(debug.Folder.Original).ArgumentList).DoesNotContain("--runtimeconfig");
+            await Assert.That(debug.ColdRunPsi(debug.Folder.Original, slot).ArgumentList).DoesNotContain(
+                "--runtimeconfig");
         }
 
         File.Delete(dev);
@@ -186,7 +189,7 @@ public class WorkerRuntimeTests
             null,
             TimeProvider.System))
         {
-            var args = release.ColdRunPsi(release.Folder.Original).ArgumentList.ToList();
+            var args = release.ColdRunPsi(release.Folder.Original, slot).ArgumentList.ToList();
             copy = args[args.IndexOf("--runtimeconfig") + 1];
             await Assert.That(args.IndexOf("--runtimeconfig")).IsLessThan(args.IndexOf(tests));
             await Assert.That(Path.GetFileName(copy)).IsEqualTo(

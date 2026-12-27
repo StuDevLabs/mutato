@@ -124,6 +124,17 @@ process has run in. **Warm workers** share one copy unless the coverage pass saw
 then each gets its own. A fresh process is a clean slate on disk as well as in memory.
 _Avoid_: sandbox, isolated folder
 
+**Test slot**:
+What one live test process has to itself besides its **folder copy**: a number from 1 that no other live one has, in
+`MUTATO_WORKER_ID`, and a temp directory, in `TMPDIR`, `TMP` and `TEMP`. Both go when the process exits.
+_Avoid_: worker index (cold one-shots and the coverage pass have one too)
+
+**Collision**:
+A test failing because another test process holds something the machine has one of: a `.received.` file or a port. A
+warm worker runs a test that found its port taken again itself; a kill that still names one is provisional, and is
+decided again after the sweep with nothing else running.
+_Avoid_: conflict, interference
+
 **Precompiled suite**:
 The tests' output folder after crossgen2 has compiled its assemblies to native code (ReadyToRun), between the
 build and the coverage pass. Every warm worker and cold one-shot of the run then starts from that code instead of

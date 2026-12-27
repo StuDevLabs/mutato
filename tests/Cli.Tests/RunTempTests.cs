@@ -163,4 +163,17 @@ public class RunTempTests
         await Assert.That(psi.Environment[EnvKnobs.RunTemp.Name])
             .StartsWith(Path.Combine(Path.GetTempPath(), RunTemp.Prefix));
     }
+
+    [Test]
+    public async Task A_test_processes_directory_is_new_each_time_and_goes_with_the_runs()
+    {
+        var run = RunTemp.Create(root);
+        var (first, second) = (run.NewDirectory(_ => true), run.NewDirectory(_ => true));
+
+        await Assert.That(first).IsNotNull().And.IsNotEqualTo(second);
+        await Assert.That(Directory.Exists(first) && Directory.Exists(second)).IsTrue();
+        await Assert.That(run.NewDirectory(_ => false)).IsNull();
+        run.Dispose();
+        await Assert.That(Directory.Exists(first)).IsFalse();
+    }
 }

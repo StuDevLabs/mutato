@@ -1319,10 +1319,10 @@ internal sealed partial class WarmSweep
                     TraceVerdict(status, settlement.Trace, r.Passed, r.Failed,
                         requeued: settlement.Kind == Settled.Scored && span is not null && r.Cancelled
                         && !sweep.requeuedOnce.ContainsKey(m.Id));
-                    if (settlement.SnapshotKill)
+                    if (settlement.CollisionKill)
                     {
-                        sweep.SnapshotKills[m.Id] = new SnapshotKill(m,
-                            r.KilledBy is { } uid ? [(uid, r.SnapshotFile!)] : [], SuiteFinished: false);
+                        sweep.CollisionKills[m.Id] = new CollisionKill(m,
+                            r.KilledBy is { } uid ? [(uid, r.Collision!)] : [], SuiteFinished: false);
                     }
 
                     break;

@@ -73,7 +73,7 @@ public class SnapshotCollisionTests
         var all = string.Join("\n", mutants.Select(m => m.ToString())) + "\n" + r.Merged;
 
         await Assert.That(r.TimedOut).IsFalse().Because(all);
-        await Assert.That(r.StdOut).DoesNotContain("snapshots :");
+        await Assert.That(r.StdOut).DoesNotContain("snapshots :").And.DoesNotContain("collisions:");
         await Assert.That(mutants.Count(m => Equivalent.Contains(m.Replacement) && m.Status == "Killed"))
             .IsGreaterThan(0)
             .Because(all);

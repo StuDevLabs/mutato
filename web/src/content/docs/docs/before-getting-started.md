@@ -262,6 +262,33 @@ Block instead of spinning (`ManualResetEventSlim.Wait`,
 `SemaphoreSlim.WaitAsync`, awaiting a task), and keep parallel stress and load
 tests out of mutation runs.
 
+## Give parallel workers their own ports
+
+Mutato runs your suite in several processes at once. Each gets its own copy of
+the output folder and its own temporary directory, but they all share the
+machine's ports. A test that listens on a fixed port fails when another worker
+is running it too.
+
+Let the system pick a free port by listening on port 0. Where a test needs a
+known port, offset it by `MUTATO_WORKER_ID`, a number from 1 that no other live
+test process of the run has:
+
+```csharp
+var worker = int.Parse(Environment.GetEnvironmentVariable("MUTATO_WORKER_ID") ?? "0");
+var port = 20000 + worker * 100;
+```
+
+The same number keeps database names or container names apart. It isn't set
+outside Mutato, and a number is reused once its process has exited.
+
+If a suite does neither, Mutato runs a test again when its port was taken, and
+decides any kill that still names a port once more at the end, with nothing else
+running. That costs time on every collision, and it only works where the test
+says "address already in use". A server that opens its port for sharing
+(`SO_REUSEPORT`) gets no such error: two workers listen on one port, and a test
+can be answered by the other worker's mutated server. Only separate ports keep
+that from killing mutants that should survive.
+
 ## Snapshot tests (Verify)
 
 [Verify](https://github.com/VerifyTests/Verify) just works on **33.9.0 or

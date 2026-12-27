@@ -29,6 +29,78 @@ internal sealed class RunSink : IMutatoRunSink
     private readonly HashSet<string> passedTests = new(StringComparer.Ordinal);
     private readonly HashSet<string> skippedTests = new(StringComparer.Ordinal);
 
+    /// <summary>Tests that may fail on a taken port before one counts as a failure. A mutant that fails this many has
+    /// probably left the port open itself, and the rest of its tests would only say so again.</summary>
+    public const int MaxCollided = 25;
+    /// <summary>Set, a test that found its port taken (<see cref="Collisions.IsPort"/>) is no failure yet: the run goes
+    /// on, and <see cref="Unanswered"/> names it to be run again.</summary>
+    public bool TolerateCollisions;
+    private readonly Dictionary<string, string?> collided = new(StringComparer.Ordinal);
+
+    /// <summary>Whether a test found its port taken, and that hasn't been counted as a failure.</summary>
+    public bool HasCollided
+    {
+        get
+        {
+            lock (this)
+            {
+                return collided.Count > 0;
+            }
+        }
+    }
+
+    /// <summary>Those of <paramref name="uids"/> to run again after a collision: the tests that collided, and any the
+    /// framework didn't get to because it stopped at the first one.</summary>
+    public string[] Unanswered(IEnumerable<string> uids)
+    {
+        lock (this)
+        {
+            return uids.Where(u => collided.ContainsKey(u) || (!passedTests.Contains(u) && !skippedTests.Contains(u)))
+                .ToArray();
+        }
+    }
+
+    /// <summary>Takes over what <paramref name="earlier"/> counted, all but the tests that collided, which this run is
+    /// to answer for.</summary>
+    public void Continue(RunSink earlier)
+    {
+        lock (earlier)
+        {
+            Passed = earlier.Passed;
+            Skipped = earlier.Skipped;
+            TestMillis = earlier.TestMillis;
+            passedTests.UnionWith(earlier.passedTests.Where(u => !earlier.collided.ContainsKey(u)));
+            skippedTests.UnionWith(earlier.skippedTests);
+        }
+    }
+
+    /// <summary>Counts the collisions as the failures they still are, once running those tests again hasn't helped.
+    /// </summary>
+    public void CountCollisions()
+    {
+        lock (this)
+        {
+            foreach (var (uid, detail) in collided)
+            {
+                Fail(uid, detail);
+            }
+            collided.Clear();
+        }
+    }
+
+    // Under the lock. Whether it is the run's first failure.
+    private bool Fail(string uid, string? detail)
+    {
+        if (++Failed > 1)
+        {
+            return false;
+        }
+
+        FirstFailedUid = uid;
+        FirstFailDetail = detail;
+        return true;
+    }
+
     /// <summary>The requested tests with at least one passing result, each counted once however many rows it
     /// has.</summary>
     public int PassedTests
@@ -164,7 +236,7 @@ internal sealed class RunSink : IMutatoRunSink
         failDetail = failDetail is null
             ? null
             : TestText.EscapeLoneSurrogates(TestText.StripTerminalEscapes(failDetail));
-        bool firstFailure;
+        bool firstFailure = false, tolerated = false;
         lock (this)
         {
             if (passed)
@@ -175,9 +247,15 @@ internal sealed class RunSink : IMutatoRunSink
                     PassesByTest[uid] = PassesByTest.GetValueOrDefault(uid) + 1;
                 }
             }
+            else if (TolerateCollisions && Failed == 0 && Collisions.IsPort(failDetail)
+                     && (collided.ContainsKey(uid) || collided.Count < MaxCollided))
+            {
+                collided[uid] = failDetail;
+                tolerated = true;
+            }
             else
             {
-                Failed++;
+                firstFailure = Fail(uid, failDetail);
             }
 
             if (Verdicts is not null)
@@ -190,12 +268,6 @@ internal sealed class RunSink : IMutatoRunSink
                 passedTests.Add(uid);
             }
 
-            firstFailure = !passed && Failed == 1;
-            if (firstFailure)
-            {
-                FirstFailedUid = uid;
-                FirstFailDetail = failDetail;
-            }
             if (millis >= 0)
             {
                 CaseMillis[uid] = CaseMillis.GetValueOrDefault(uid) + millis;
@@ -218,7 +290,7 @@ internal sealed class RunSink : IMutatoRunSink
         {
             OnFirstFailure?.Invoke();
         }
-        if (!passed)
+        if (!passed && !tolerated)
         {
             OnFailure?.Invoke(uid, failDetail);
         }

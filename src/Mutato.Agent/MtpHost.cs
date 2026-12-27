@@ -209,7 +209,7 @@ internal sealed class MtpHost : ITestHost
 
             if (rc is not (0 or TestsFailed or TestSessionAborted or ZeroTests)
                 && !(wholeSuite && rc == MinimumExpectedTestsNotMet)
-                || (rc == TestsFailed && sink.Failed == 0))
+                || (rc == TestsFailed && sink.Failed == 0 && !sink.HasCollided))
             {
                 throw new InvalidOperationException(
                     $"The MSTest MTP runner exited with code {rc} without a usable result.");

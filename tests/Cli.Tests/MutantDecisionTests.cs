@@ -210,12 +210,12 @@ public class MutantDecisionTests
     [Test]
     public async Task A_kill_naming_a_snapshot_goes_to_the_snapshot_recheck_from_side_by_side_sweeps()
     {
-        var snap = Failed with { SnapshotFile = "a.verified.txt" };
+        var snap = Failed with { Collision = "a.verified.txt" };
 
-        await Assert.That(Settle(Reading(snap)).SnapshotKill).IsTrue();
-        await Assert.That(Settle(Reading(snap, SweepKind.SharedFailureRecheck)).SnapshotKill).IsTrue();
-        await Assert.That(Settle(Reading(snap, SweepKind.SnapshotRecheck)).SnapshotKill).IsFalse();
-        await Assert.That(Settle(Reading(Failed)).SnapshotKill).IsFalse();
+        await Assert.That(Settle(Reading(snap)).CollisionKill).IsTrue();
+        await Assert.That(Settle(Reading(snap, SweepKind.SharedFailureRecheck)).CollisionKill).IsTrue();
+        await Assert.That(Settle(Reading(snap, SweepKind.CollisionRecheck)).CollisionKill).IsFalse();
+        await Assert.That(Settle(Reading(Failed)).CollisionKill).IsFalse();
     }
 
     [Test]

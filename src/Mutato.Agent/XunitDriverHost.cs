@@ -106,6 +106,10 @@ internal static class ColdOneShot
     /// a mutant that fails this many has probably broken them for real.</summary>
     private const int SnapshotFailureLimit = 3;
 
+    /// <summary>The same for tests that found a port taken, as many as a warm run lets by: a suite that starts a server
+    /// per test and counts ports up can meet another process's several times over in one run.</summary>
+    private const int PortFailureLimit = RunSink.MaxCollided;
+
     /// <summary>What has to happen before the test assembly loads.</summary>
     public static void Prepare()
     {
@@ -145,8 +149,8 @@ internal static class ColdOneShot
         //     resilience library's full suite it feeds the retry strategies, and a mutant that would
         //     die at once grinds on to the hard kill.
         //
-        // The exception is a failure that names a snapshot file: it may be another process's doing
-        // (SnapshotFiles), and stopping there would mean a whole suite again to find out what the rest
+        // The exception is a failure that names a snapshot file or a port in use: it may be another process's doing
+        // (Collisions), and stopping there would mean a whole suite again to find out what the rest
         // of it does. So the run goes on and lists those failures for the orchestrator to re-decide,
         // unless enough pile up that the mutant has plainly broken something.
         // The process's own stderr, held from here: a framework may swap Console.Error for its output capture
@@ -155,13 +159,13 @@ internal static class ColdOneShot
         long lastResult = Clock.NowMs(time);
         var inflight = new ConcurrentDictionary<string, byte>();
         RunSink sink = null!;
-        var snapshotFailures = new List<(string Uid, string? Detail)>();
+        var collisions = new List<(string Uid, string? Detail)>();
 
-        void WriteSnapshotFailures()
+        void WriteCollisions()
         {
-            lock (snapshotFailures)
+            lock (collisions)
             {
-                foreach (var (uid, detail) in snapshotFailures)
+                foreach (var (uid, detail) in collisions)
                 {
                     stderr.WriteLine(ColdVerdict.FormatKilledBy(uid, detail));
                 }
@@ -172,13 +176,14 @@ internal static class ColdOneShot
         {
             OnFailure = (uid, detail) =>
             {
-                var snapshot = SnapshotFiles.RecheckEnabled && SnapshotFiles.NameIn(detail) is not null;
-                if (snapshot)
+                var collision = Collisions.Enabled ? Collisions.NameIn(detail) : null;
+                if (collision is not null)
                 {
-                    lock (snapshotFailures)
+                    lock (collisions)
                     {
-                        snapshotFailures.Add((uid, detail));
-                        if (snapshotFailures.Count < SnapshotFailureLimit)
+                        collisions.Add((uid, detail));
+                        var ports = collisions.Count(c => Collisions.IsPort(c.Detail));
+                        if (ports < PortFailureLimit && collisions.Count - ports < SnapshotFailureLimit)
                         {
                             return;
                         }
@@ -188,9 +193,9 @@ internal static class ColdOneShot
                 try
                 {
                     stderr.WriteLine("mutato: cold verdict — killed by " + (detail ?? "a failing test"));
-                    if (snapshot)
+                    if (collision is not null)
                     {
-                        WriteSnapshotFailures();
+                        WriteCollisions();
                     }
                     else
                     {
@@ -258,11 +263,11 @@ internal static class ColdOneShot
 
         stderr.WriteLine(ColdVerdict.FormatTestsRun(sink.Passed, sink.Failed));
 
-        // Reached for a failing mutant only when every failure named a snapshot file. Any other
+        // Reached for a failing mutant only when every failure could be another process's doing. Any other
         // failure exits the process in OnFailure.
         if (sink.Failed > 0)
         {
-            WriteSnapshotFailures();
+            WriteCollisions();
             if (!cancelled)
             {
                 stderr.WriteLine(ColdVerdict.SuiteFinishedLine);

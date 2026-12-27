@@ -73,7 +73,7 @@ internal static class VerdictReason
                 _ when requeued => "warm lane, re-scored after a cooperative timeout",
                 _ => kind switch
                 {
-                    SweepKind.SnapshotRecheck => "warm lane, re-decided alone after failing on a snapshot file",
+                    SweepKind.CollisionRecheck => "warm lane, re-decided alone after failing on something test processes share",
                     SweepKind.AloneRescore =>
                         "warm lane, re-scored alone after a timeout kill beside other lanes or before any test started",
                     _ => "warm lane",

@@ -87,7 +87,7 @@ public class UnmutatedRunsTests
     public async Task A_failure_that_names_a_snapshot_file_says_nothing()
     {
         var runs = new UnmutatedRuns();
-        var collided = new RunResult(0, 0, 1, false, "t", "t — differs", SnapshotFile: "T.received.txt");
+        var collided = new RunResult(0, 0, 1, false, "t", "t — differs", Collision: "T.received.txt");
         runs.Record("t", passed: true, null);
         runs.Record("t", collided);
         runs.ReplayFailed("t", collided);

@@ -369,7 +369,8 @@ internal sealed class WorkerPool : IDisposable
         // A folder the caller passes stays the caller's to remove; one taken here goes with the worker.
         var owned = folder is null;
         folder ??= Folder.For(lane);
-        var psi = WorkerPsi(folder.Tests);
+        var slot = TestSlot.Take();
+        var psi = WorkerPsi(folder.Tests, slot);
         if (activeMutant is { } id)
         {
             psi.Environment["MUTANT_ACTIVE_ID"] = id.ToString();
@@ -379,22 +380,25 @@ internal sealed class WorkerPool : IDisposable
             }
         }
 
-        // The worker's copy goes once it has exited, however it ends.
-        var wp = new Process { StartInfo = psi, EnableRaisingEvents = owned };
-        if (owned)
+        // The worker's copy and its slot go once it has exited, however it ends.
+        void Release()
         {
-            wp.Exited += (_, _) => folder.Dispose();
+            slot.Dispose();
+            if (owned)
+            {
+                folder.Dispose();
+            }
         }
+
+        var wp = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        wp.Exited += (_, _) => Release();
         try
         {
             wp.Start();
         }
         catch
         {
-            if (owned)
-            {
-                folder.Dispose();
-            }
+            Release();
             throw;
         }
         span?.SetTag("pid", wp.Id);
@@ -485,15 +489,15 @@ internal sealed class WorkerPool : IDisposable
     /// <summary>The cold-phase one-shot recipe, for the hosts whose <see cref="TestHostInfo.ColdViaWorker"/> is set:
     /// the normal worker spawn plus --cold-run, which runs the (class-scoped) suite once and exits with the verdict.
     /// Caller sets MUTANT_ACTIVE_ID.</summary>
-    internal ProcessStartInfo ColdRunPsi(OutputFolderCopy folder)
+    internal ProcessStartInfo ColdRunPsi(OutputFolderCopy folder, TestSlot slot)
     {
-        var psi = WorkerPsi(folder.Tests, cold: true);
+        var psi = WorkerPsi(folder.Tests, slot, cold: true);
         psi.RedirectStandardInput = false; // the one-shot reads no commands
         return psi;
     }
 
     /// <param name="tests">The tests' assembly in the folder the process starts in (<see cref="OutputFolder"/>).</param>
-    ProcessStartInfo WorkerPsi(string tests, bool cold = false)
+    ProcessStartInfo WorkerPsi(string tests, TestSlot slot, bool cold = false)
     {
         var psi = new ProcessStartInfo("dotnet")
         {
@@ -502,6 +506,8 @@ internal sealed class WorkerPool : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false
         };
+        // Before the run settings' own variables, which stand over it.
+        slot.ApplyTo(psi);
         var args = new List<string> { "--test-assembly", tests };
         if (spawnHost is { } h)
         {
