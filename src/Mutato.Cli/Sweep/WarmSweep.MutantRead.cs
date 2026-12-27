@@ -261,7 +261,7 @@ internal sealed partial class WarmSweep
         // Request an inline clean-replay on the first warm reading only when a clean kill here would actually be
         // replayed (not re-read fresh first, not already trusted by history, and no covering test known unreplayable).
         private bool CanInlineReplayFirst(bool ranFresh) =>
-            CleanReplayOn && sweep.sweepKind == SweepKind.Scoring
+            CleanReplayOn && sweep.ChecksReadings
             && (ranFresh || (!priors.RereadKill && !priors.SurvivedLastRun))
             && ((ranFresh && priors.SurvivedLastRun)
                 || !priors.KillSeenBefore)
@@ -270,7 +270,7 @@ internal sealed partial class WarmSweep
         // Request an inline clean-replay on a fresh re-read whenever clean-replay is on and all covering tests are
         // replayable: a fresh kill is never skipped by history trust.
         private bool CanInlineReplayFresh() =>
-            CleanReplayOn && sweep.sweepKind == SweepKind.Scoring && AllReplayable();
+            CleanReplayOn && sweep.ChecksReadings && AllReplayable();
 
         // No RES (null) is hard-killed when the read settles, and the worker replaced.
         private async Task<RunResult?> RunOnceAsync(bool cleanReplay = false)
@@ -502,7 +502,7 @@ internal sealed partial class WarmSweep
                 sweep.FirstTouchReadAttempted.TryAdd(m.Id, 0);
             }
             var firstTouchShelved = priors.FirstTouchLeftWarm && sweep.firstTouchShelf.IsShelved(FileOf(m));
-            survivor = RecheckPlan.ForSurvivor(res, tests.Count, priors, sweep.sweepKind, path.CarriedFrom > 0, ranFresh,
+            survivor = RecheckPlan.ForSurvivor(res, tests.Count, priors, sweep.ChecksReadings, path.CarriedFrom > 0, ranFresh,
                 sweep.abort.IsCancellationRequested, UnreachedRecheckOn, FirstTouchReadOn, covering,
                 () => sweep.FileTests(m), firstTouchShelved);
             path = path with { Survivor = survivor.Read };
@@ -586,7 +586,7 @@ internal sealed partial class WarmSweep
             }
 
             var warmFirst = path.Reread == KillReread.WarmFirst;
-            if (warmFirst && CleanReplayOn && sweep.sweepKind == SweepKind.Scoring && res.ReplayableKiller is { } killer
+            if (warmFirst && CleanReplayOn && sweep.ChecksReadings && res.ReplayableKiller is { } killer
                 && CanReplay(killer))
             {
                 if (await ReplayCleanOrConsumeAsync(killer) && await ConfirmsWarmFirstKillAsync(killer))
@@ -616,7 +616,7 @@ internal sealed partial class WarmSweep
         // Clean replay (KillTrust.Replay): the kill's failing test runs again in this worker with no mutant active.
         private async Task<bool> ReplayKillerCleanAsync()
         {
-            if (replayPassed || !CleanReplayOn || sweep.abort.IsCancellationRequested)
+            if (replayPassed || !CleanReplayOn || !sweep.ChecksReadings || sweep.abort.IsCancellationRequested)
             {
                 return true;
             }
@@ -672,7 +672,7 @@ internal sealed partial class WarmSweep
 
             switch (KillTrust.After(res, tests.Count))
             {
-                case AfterReplay.InDoubt when sweep.CanSendCold && !sweep.auditPass:
+                case AfterReplay.InDoubt when sweep.CanSendCold:
                     cleanReplayToCold = true;
                     break;
                 case AfterReplay.InDoubt:
@@ -1352,6 +1352,12 @@ internal sealed partial class WarmSweep
                     vetting)));
             if (!await lane.ReplaceWorkerAsync(why, midMutant: false, ownFolder: vets))
             {
+                // No worker to ask in, most often since this was the lane's last mutant.
+                if (vets)
+                {
+                    sweep.Unmutated.LeaveUnasked(poisonedBy!);
+                }
+
                 return false;
             }
 

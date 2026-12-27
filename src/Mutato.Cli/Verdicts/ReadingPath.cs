@@ -118,7 +118,8 @@ internal sealed record ReadingPath(SweepKind Kind)
         {
             return VerdictReason.WithoutUnstableTest;
         }
-        if (CarriedFrom > 0)
+        // A survivor's read after it decided the mutant, unless that read was voided.
+        if (CarriedFrom > 0 && (!IsSurvivorRead || FileReadVoided))
         {
             return $"fresh worker, re-decided after a failure carried over from an earlier run of mutant #{CarriedFrom}";
         }

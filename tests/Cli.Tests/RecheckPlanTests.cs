@@ -17,9 +17,9 @@ public class RecheckPlanTests
         bool ranFresh = false, bool aborting = false) => RecheckPlan.ForKill(res, p, carried, ranFresh, aborting);
 
     private static SurvivorPlan ForSurvivor(RunResult? res, MutantPriors p = default,
-        SweepKind kind = SweepKind.Scoring, bool carried = false, bool ranFresh = false, bool aborting = false,
+        bool checks = true, bool carried = false, bool ranFresh = false, bool aborting = false,
         bool unreachedOn = true, bool firstTouchOn = true, string[]? file = null, bool firstTouchShelved = false) =>
-        RecheckPlan.ForSurvivor(res, coveringTests: 2, p, kind, carried, ranFresh, aborting, unreachedOn, firstTouchOn,
+        RecheckPlan.ForSurvivor(res, coveringTests: 2, p, checks, carried, ranFresh, aborting, unreachedOn, firstTouchOn,
             Own, () => file ?? throw new InvalidOperationException("the file's tests were asked for"),
             firstTouchShelved);
 
@@ -116,7 +116,7 @@ public class RecheckPlanTests
         var killed = new MutantPriors(KilledLastRun: true);
 
         await Assert.That(ForSurvivor(Passed, killed).Read).IsEqualTo(SurvivorRead.LastRunKill);
-        await Assert.That(ForSurvivor(Passed, killed, kind: SweepKind.AloneRescore).Read)
+        await Assert.That(ForSurvivor(Passed, killed, checks: false).Read)
             .IsEqualTo(SurvivorRead.LastRunKill);
         await Assert.That(ForSurvivor(Passed, killed, aborting: true).Read).IsEqualTo(SurvivorRead.None);
         await Assert.That(ForSurvivor(Passed, killed with { WarmFirst = true }).Read).IsEqualTo(SurvivorRead.None);
@@ -141,7 +141,7 @@ public class RecheckPlanTests
         await Assert.That(ForSurvivor(unreached).Read).IsEqualTo(SurvivorRead.Unreached);
         await Assert.That(ForSurvivor(unreached, unreachedOn: false)).IsEqualTo(Nothing with { Unread = true });
         // Not in another sweep. On the way out nothing will read it again, so the history must not take it.
-        await Assert.That(ForSurvivor(unreached, kind: SweepKind.AloneRescore)).IsEqualTo(Nothing);
+        await Assert.That(ForSurvivor(unreached, checks: false)).IsEqualTo(Nothing);
         await Assert.That(ForSurvivor(unreached, aborting: true)).IsEqualTo(Nothing with { Unread = true });
         // A last-run kill's read covers it.
         await Assert.That(ForSurvivor(unreached, new MutantPriors(KilledLastRun: true)).Read)
@@ -173,6 +173,19 @@ public class RecheckPlanTests
         await Assert.That(ForSurvivor(Passed, leftWarm, ranFresh: true, file: Own)).IsEqualTo(Nothing);
         await Assert.That(ForSurvivor(Passed, leftWarm, ranFresh: true, file: file).Read)
             .IsEqualTo(SurvivorRead.FirstTouch);
+    }
+
+    [Test]
+    public async Task A_survivor_re_decided_after_a_carried_failure_is_planned_as_one_first_read_in_a_fresh_worker()
+    {
+        var never = Passed with { Reach = new Reach(-1) };
+        var leftWarm = new MutantPriors(FirstTouchLeftWarm: true);
+
+        await Assert.That(ForSurvivor(Passed, carried: true)).IsEqualTo(Nothing);
+        await Assert.That(ForSurvivor(never, carried: true)).IsEqualTo(Nothing with { UnreachedFirstFresh = true });
+        await Assert.That(ForSurvivor(Passed, leftWarm, carried: true, file: ["T.A", "T.B", "T.C"]).Read)
+            .IsEqualTo(SurvivorRead.FirstTouch);
+        await Assert.That(ForSurvivor(Passed, leftWarm, carried: true, file: Own)).IsEqualTo(Nothing);
     }
 
     [Test]

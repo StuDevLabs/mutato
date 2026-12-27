@@ -35,6 +35,12 @@ internal sealed partial class WarmSweep
 
     private bool FreshEach => FreshWorkers || FreshWorkerEach(sweepKind);
 
+    /// <summary>Whether this sweep checks what an earlier mutant left in the worker before it takes a reading: a kill by
+    /// a clean replay, a survivor by whether its own code ran. The collision recheck does where its mutants share a
+    /// worker: a fresh one for each costs a suite with many of them far more than the few checks.</summary>
+    private bool ChecksReadings =>
+        sweepKind == SweepKind.Scoring || (sweepKind == SweepKind.CollisionRecheck && !FreshEach);
+
     // How long a killed worker gets to exit before the next one starts, where it has to run alone.
     private const int AloneExitWaitMs = 10_000;
 
@@ -466,8 +472,9 @@ internal sealed partial class WarmSweep
 
     /// <summary>Runs each named test by itself under its mutant. Tests that collide on one thing run
     /// one after another, so nothing here can collide. <paramref name="freshWorkers"/> makes the mutant
-    /// the first thing to touch its code, from before the suite is discovered. Each lane holds one worker at most, so this never has more
-    /// test processes alive than the sweep did.</summary>
+    /// the first thing to touch its code, from before the suite is discovered. Without it a worker goes on to the next
+    /// mutant, and an answer the ones before may have decided is asked for again in a new worker. Each lane holds one
+    /// worker at most, so this never has more test processes alive than the sweep did.</summary>
     public async Task<AloneResults> RunAloneAsync(IReadOnlyList<CollisionKill> kills, int lanes, bool freshWorkers,
         CancellationToken abort)
     {
@@ -478,6 +485,8 @@ internal sealed partial class WarmSweep
             IWorker? worker = null;
             // Set once a worker outlived its kill: it may still have a port, so no later failure here is certain.
             var lingering = false;
+            // What ran in this worker, in order.
+            var ranHere = new List<(int Id, string Uid)>();
             while (groups.TryDequeue(out var group))
             {
                 foreach (var (m, uid) in group)
@@ -488,14 +497,34 @@ internal sealed partial class WarmSweep
                     }
 
                     var reused = worker is not null;
+                    var afterOthers = ranHere.Exists(ran => ran.Id != m.Id);
                     worker ??= await StartFor(m);
                     var run = await RunAsync(worker, m, uid);
                     if (reused && run is { Sent: false })
                     {
                         // Gone since the run before this one, which says nothing of this mutant.
-                        worker!.Kill("worker-gone");
+                        Retire("worker-gone");
                         worker = await StartFor(m);
                         run = await RunAsync(worker, m, uid);
+                    }
+                    else if (afterOthers && await MayBeALeftoverAsync(run?.Answer, uid))
+                    {
+                        // What this mutant's own earlier tests left behind may be what fails this one, so they run
+                        // first in the new worker too. Before a pass that missed its code they may have filled the
+                        // cache, so that test runs without them.
+                        string[] again = run!.Answer.AllPassed(1)
+                            ? [uid]
+                            : [.. ranHere.Where(ran => ran.Id == m.Id).Select(ran => ran.Uid)];
+                        Retire("alone-leftover");
+                        worker = await StartFor(m);
+                        foreach (var next in again)
+                        {
+                            run = await RunAsync(worker, m, next);
+                            if (run?.Answer.FailedByItself == true)
+                            {
+                                break;
+                            }
+                        }
                     }
 
                     if (worker is null || run is null)
@@ -520,19 +549,51 @@ internal sealed partial class WarmSweep
                     // A worker that gave no answer, holds a cached failure, or exited on sibling overstay can't go on.
                     if (freshWorkers || r is null or { CarriedFrom: > 0 } or { WorkerExiting: true })
                     {
-                        worker.Kill("alone-done");
-                        // The kill is a signal: until the worker exits, it still has the ports its tests opened.
-                        lingering |= worker.ExitCodeWithin(AloneExitWaitMs) is null;
-                        worker = null;
+                        Retire("alone-done");
                     }
                 }
             }
-            worker?.Kill("alone-done");
-            worker?.ExitCodeWithin(AloneExitWaitMs);
+            Retire("alone-done");
 
-            async Task<WorkerRun?> RunAsync(IWorker? on, Mutant m, string uid) => on is null
-                ? null
-                : await RunOnAsync(on, m.Id, budget.For([uid]), TracePhase, lane + 1, alone: uid);
+            void Retire(string why)
+            {
+                worker?.Kill(why);
+                // The kill is a signal: until the worker exits, it still has the ports its tests opened.
+                lingering |= worker is not null && worker.ExitCodeWithin(AloneExitWaitMs) is null;
+                worker = null;
+                ranHere.Clear();
+            }
+
+            async Task<WorkerRun?> RunAsync(IWorker? on, Mutant m, string uid)
+            {
+                if (on is null)
+                {
+                    return null;
+                }
+
+                ranHere.Add((m.Id, uid));
+                return await RunOnAsync(on, m.Id, budget.For([uid]), TracePhase, lane + 1, alone: uid);
+            }
+
+            // Whether an earlier mutant in this worker may have decided the answer: a failure the test also gives with
+            // no mutant active, or that names an earlier run, and a pass that a filled cache kept from running the
+            // mutant's code.
+            async Task<bool> MayBeALeftoverAsync(RunResult? r, string uid)
+            {
+                if (r is { CarriedFrom: > 0 } || (r.AllPassed(1) && r is { Reach.UnreachedTests: not 0 }))
+                {
+                    return true;
+                }
+                if (!r.FailedByItself)
+                {
+                    return false;
+                }
+
+                // A worker on its way out runs nothing more, so nothing vouches for its failure.
+                return r is { WorkerExiting: true }
+                    || !(await RunOnAsync(worker!, 0, budget.For([uid]), TracePhase, lane + 1, alone: uid)).Answer
+                        .AllPassed(1);
+            }
         }));
 
         return results;

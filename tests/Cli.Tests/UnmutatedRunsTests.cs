@@ -45,6 +45,21 @@ public class UnmutatedRunsTests
     }
 
     [Test]
+    public async Task A_test_no_worker_was_left_to_ask_stays_unasked_until_it_fails_alone()
+    {
+        var runs = new UnmutatedRuns();
+        runs.LeaveUnasked("t");
+        await Assert.That(runs.Unasked()).IsEquivalentTo(["t"]);
+
+        // One pass leaves open whether it always does.
+        runs.Record("t", passed: true, null);
+        await Assert.That(runs.Unasked()).IsEquivalentTo(["t"]);
+
+        runs.Record("t", passed: false, "t — 429");
+        await Assert.That(runs.Unasked()).IsEmpty();
+    }
+
+    [Test]
     public async Task A_kill_counts_as_the_tests_own_failure_only_when_it_quotes_one()
     {
         var runs = new UnmutatedRuns();

@@ -155,6 +155,9 @@ internal static class Rechecks
     // How many unstable tests nothing had pointed at yet may fail the whole suite before the one being asked about does.
     private const int OtherUnstableTests = 5;
 
+    // How often a test the sweep had no worker left to ask is run alone: up, then down, is what an unstable one does.
+    private const int UnaskedRuns = 2;
+
     // How often a mutant is decided again after one more test of the class turned out to be in doubt.
     private const int UnstableRounds = 3;
 
@@ -181,13 +184,18 @@ internal static class Rechecks
             .Where(m => ledger[m.Id] is { Status: MutantStatus.Killed, Unconfirmed: false, KilledBy: not null }
                 && !sweep.Doubts.CollisionKills.ContainsKey(m.Id))
             .OrderBy(m => m.Id).ToList();
-        string[] onlyFailed =
+        var killedBy = kills.Select(m => ledger[m.Id].KilledBy!).ToHashSet(StringComparer.Ordinal);
+        string[] unasked = [.. unmutated.Unasked().Where(killedBy.Contains)];
+
+        string[] OnlyFailed() =>
         [
             .. kills.Where(m => unmutated.FailedTheSameWay(ledger[m.Id].KilledBy!, ledger[m.Id].Reason))
                 .Select(m => ledger[m.Id].KilledBy!).Distinct(StringComparer.Ordinal)
                 .Where(u => !unmutated.IsUnstable(u)),
         ];
-        if (abort.IsCancellationRequested || (onlyFailed.Length == 0 && unmutated.Unstable().Count == 0))
+
+        if (abort.IsCancellationRequested
+            || (unasked.Length == 0 && OnlyFailed().Length == 0 && unmutated.Unstable().Count == 0))
         {
             return;
         }
@@ -198,6 +206,15 @@ internal static class Rechecks
 
         using var phase = RunTrace.Phase(run, "unstable-test");
         sweep.TracePhase = phase;
+        foreach (var uid in unasked)
+        {
+            for (var i = 0; i < UnaskedRuns && !unmutated.IsUnstable(uid) && !Stop(); i++)
+            {
+                await sweep.PassesUnmutatedAsync([uid]);
+            }
+        }
+
+        var onlyFailed = OnlyFailed();
         await TellUnstableAsync(sweep, coverage, onlyFailed, Stop);
         var inDoubt = unmutated.Doubts(u => WarmTimeShare.ClassOf(u, coverage));
 

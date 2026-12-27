@@ -91,7 +91,8 @@ internal readonly record struct SurvivorPlan(
 /// <summary>
 /// Which rechecks a warm reading gets, decided from the reading and the mutant's priors. The lane runs them: a kill's
 /// re-read first (<see cref="ForKill"/>), then, on what that leaves, a survivor's fresh read (<see cref="ForSurvivor"/>).
-/// A reading carried over from an earlier mutant's failure was re-decided already and gets neither.
+/// A reading carried over from an earlier mutant's failure was re-decided in a fresh worker already: a kill there
+/// stands, and a survivor is planned as one first read there.
 /// </summary>
 internal static class RecheckPlan
 {
@@ -133,22 +134,23 @@ internal static class RecheckPlan
 
     /// <summary>The fresh read a warm survivor gets: <paramref name="res"/> is the reading after any kill re-read,
     /// <paramref name="ranFresh"/> whether the mutant's first read was in a fresh worker.</summary>
+    /// <param name="checksReadings">Whether the sweep checks if the mutant's own code ran.</param>
     /// <param name="ownTests">The tests covering the mutant.</param>
     /// <param name="fileTests">The tests covering a warm mutant in its file, asked only for a first-touch mutant.</param>
     /// <param name="firstTouchShelved">Whether first-touch reads are shelved for the mutant's file.</param>
-    public static SurvivorPlan ForSurvivor(RunResult? res, int coveringTests, MutantPriors p, SweepKind kind,
+    public static SurvivorPlan ForSurvivor(RunResult? res, int coveringTests, MutantPriors p, bool checksReadings,
         bool carried, bool ranFresh, bool aborting, bool unreachedRecheckOn, bool firstTouchReadOn, string[] ownTests,
         Func<string[]> fileTests, bool firstTouchShelved = false)
     {
         var none = new SurvivorPlan(SurvivorRead.None, null, false, false);
-        if (carried || p.WarmFirst || !res.AllPassed(coveringTests) || res is not { } pass)
+        if (p.WarmFirst || !res.AllPassed(coveringTests) || res is not { } pass)
         {
             return none;
         }
 
-        var lastRunKill = p.KilledLastRun && !aborting;
-        var scoring = kind == SweepKind.Scoring;
-        if (scoring && !p.FirstTouchLeftWarm && !lastRunKill)
+        ranFresh |= carried;
+        var lastRunKill = p.KilledLastRun && !aborting && !carried;
+        if (checksReadings && !p.FirstTouchLeftWarm && !lastRunKill)
         {
             if (!ranFresh && pass.Reach.UnreachedTests != 0)
             {
@@ -163,7 +165,7 @@ internal static class RecheckPlan
             }
         }
 
-        if (scoring && p.FirstTouchLeftWarm)
+        if (checksReadings && p.FirstTouchLeftWarm)
         {
             if (!firstTouchReadOn || aborting)
             {

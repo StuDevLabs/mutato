@@ -45,6 +45,26 @@ public class SurvivorTrustTests
     }
 
     [Test]
+    public async Task Nor_does_it_survive_there_after_a_failure_cached_under_an_earlier_mutant()
+    {
+        var s = new SweepScenario();
+        var first = s.Mutant("First");
+        var next = s.Mutant("Next");
+        s.Test("Uses_pattern").Covers(first, next)
+            .FailsOnFailureCachedBy(first, when: run => run.Is(next) && run.After(first))
+            .MissesTheMutant(when: run => run.Is(next));
+
+        await s.ReadsToTheEnd("""
+            worker 1: First → Uses_pattern passed
+            worker 1: Next → Uses_pattern failed on a failure cached under First
+            worker 2: Next → Uses_pattern passed without running the mutant's code
+            cold run: Next → Uses_pattern passed without running the mutant's code
+            First: survived (warm lane)
+            Next: survived (cold run)
+            """);
+    }
+
+    [Test]
     public async Task A_mutant_killed_last_run_survives_only_if_it_passes_in_a_fresh_worker_too()
     {
         var s = new SweepScenario();
@@ -197,6 +217,29 @@ public class FirstTouchTests
             worker 2: Other → Reads_table passed
             Table: survived (fresh worker, a first-touch survivor left warm read a second time with its file's tests)
             Other: survived (warm lane)
+            """);
+    }
+
+    [Test]
+    public async Task One_that_failed_on_an_earlier_mutants_leftover_is_still_read_with_its_files_tests()
+    {
+        var s = new SweepScenario();
+        var first = s.Mutant("First");
+        var table = s.Mutant("Table");
+        table.FirstTouchLeftWarm = true;
+        s.Test("Fills_table", ms: 1).Covers(first, table)
+            .FailsOnFailureCachedBy(first, when: run => run.Is(table) && run.After(first));
+        s.Test("Reads_table", ms: 2).Covers(first).Fails(when: run => run.Is(table));
+
+        await s.ReadsToTheEnd("""
+            worker 1: First → Fills_table passed, Reads_table passed
+            worker 1: Table → Fills_table failed on a failure cached under First
+            worker 2: Table → Fills_table passed
+            worker 3: Table → Fills_table passed, Reads_table failed
+            worker 3: no mutant → Reads_table passed
+            worker 4: no mutant → Fills_table passed, Reads_table passed
+            First: survived (warm lane)
+            Table: killed by Reads_table (fresh worker, a first-touch survivor left warm read a second time with its file's tests)
             """);
     }
 }

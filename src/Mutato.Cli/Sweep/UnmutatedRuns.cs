@@ -37,6 +37,7 @@ internal sealed partial class UnmutatedRuns
     }
 
     private readonly Dictionary<string, Test> tests = new(StringComparer.Ordinal);
+    private readonly HashSet<string> unasked = new(StringComparer.Ordinal);
     private readonly Lock gate = new();
 
     /// <inheritdoc cref="Record(string, bool, string?)"/>
@@ -128,6 +129,25 @@ internal sealed partial class UnmutatedRuns
         lock (gate)
         {
             return Of(uid) is { Failures.Count: 0, Tries: < MaxTries };
+        }
+    }
+
+    /// <summary>A test whose clean replay failed, and whether it passes alone in a fresh worker is yet to be asked.
+    /// </summary>
+    public void LeaveUnasked(string uid)
+    {
+        lock (gate)
+        {
+            unasked.Add(uid);
+        }
+    }
+
+    /// <summary>The tests <see cref="LeaveUnasked"/> left that have still only passed, or never been tried.</summary>
+    public IReadOnlyList<string> Unasked()
+    {
+        lock (gate)
+        {
+            return [.. unasked.Where(u => Of(u).Failures.Count == 0).Order(StringComparer.Ordinal)];
         }
     }
 
