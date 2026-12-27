@@ -278,8 +278,10 @@ var worker = int.Parse(Environment.GetEnvironmentVariable("MUTATO_WORKER_ID") ??
 var port = 20000 + worker * 100;
 ```
 
-The same number keeps database names or container names apart. It isn't set
-outside Mutato, and a number is reused once its process has exited.
+Stay below 32768: from there up, Linux hands ports to outgoing connections, and
+one of those can take yours. The same number keeps database or container names
+apart. It isn't set outside Mutato, and a number is reused once its process has
+exited.
 
 If a suite does neither, Mutato runs a test again when its port was taken, and
 decides any kill that still names a port once more at the end, with nothing else
