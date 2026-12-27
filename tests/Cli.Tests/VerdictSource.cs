@@ -43,6 +43,8 @@ internal static partial class VerdictSource
         "src/Mutato.VsTestDriver/",
         "src/Mutato.MtpDriver/",
         "src/Mutato.Cli/Sweep/WorkerPool.cs",
+        "src/Mutato.Cli/Sweep/IWorkerPool.cs",
+        "src/Mutato.Cli/Sweep/IWorker.cs",
         // The folder each test process starts in, and whether the suite writes into it.
         "src/Mutato.Cli/Build/OutputFolder.cs",
         "src/Mutato.Cli/Build/OutputFolderPrint.cs",

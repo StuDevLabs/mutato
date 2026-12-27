@@ -34,7 +34,7 @@ internal static class Rechecks
     /// from the same pool as the primary sweep's, so a claim the report makes about "this run"
     /// (the bind-recurrence banner, which counts pool-wide workers) has to see them too.</returns>
     public static async Task<(IsolationAudit? Audit, WarmRecycles Recycles)> IsolationAuditAsync(
-        WorkerPool pool, RunUi ui, CoverageData coverage,
+        IWorkerPool pool, RunUi ui, CoverageData coverage,
         List<Mutant> warmCovered, RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort,
         Activity? run, long laneCeilingBytes = 0, StrongBox<WarmSweep?>? laneSweep = null)
     {
@@ -80,7 +80,7 @@ internal static class Rechecks
 
     /// <summary>The kills taken as read whose failure turned out suspect (<see cref="SharedFailures{T}"/>), each
     /// decided again in a fresh worker, on no more lanes than the sweep ran.</summary>
-    public static async Task SharedFailuresAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
+    public static async Task SharedFailuresAsync(WarmSweep sweep, IWorkerPool pool, RunUi ui, CoverageData coverage,
         RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort, Activity? run)
     {
         var suspects = sweep.SharedSuspects
@@ -139,7 +139,7 @@ internal static class Rechecks
     /// second. All of it stops at <paramref name="limit"/>, but for warm runs already under way.
     /// </para>
     /// </summary>
-    public static async Task UnstableTestsAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
+    public static async Task UnstableTestsAsync(WarmSweep sweep, IWorkerPool pool, RunUi ui, CoverageData coverage,
         RunPlan plan, BaselineOutcome baseline, ColdBudget budget, VerdictLedger ledger,
         IReadOnlyList<Mutant> warmCovered, IReadOnlyList<Mutant> coldMutants, int freshSlots, TimeSpan limit,
         CancellationToken abort, Activity? run)
@@ -410,7 +410,7 @@ internal static class Rechecks
     /// each read again on one lane now that every lane and cold run is done, which decides it. Not when every warm run
     /// of the sweep was stuck in the suite's set-up: that run gives no score, and reading each again alone would
     /// only spend another set-up allowance apiece, so the held kills are scored as they were read.</summary>
-    public static async Task HeldAloneAsync(WarmSweep sweep, WorkerPool pool, RunUi ui, CoverageData coverage,
+    public static async Task HeldAloneAsync(WarmSweep sweep, IWorkerPool pool, RunUi ui, CoverageData coverage,
         RunPlan plan, double suiteWallMs, VerdictLedger ledger, CancellationToken abort, Activity? run)
     {
         var held = AloneRescore.MostDoubtfulFirst(sweep.HeldForAlone.Values, h => h.Spun, h => h.NoTest, h => h.Margin,

@@ -26,9 +26,6 @@ internal sealed partial class WarmSweep
     public static bool FreshWorkerEach(SweepKind kind) =>
         kind is SweepKind.SharedFailureRecheck or SweepKind.AloneRescore or SweepKind.UnstableTestRecheck;
 
-    // Outer read deadline = the budget the worker is already honouring + this grace.
-    private const int ResGraceMs = 1500;
-
     private string SweepTag => sweepKind switch
     {
         SweepKind.Audit => SweepTags.Audit,
@@ -46,7 +43,7 @@ internal sealed partial class WarmSweep
         get; set;
     }
 
-    private readonly WorkerPool pool;
+    private readonly IWorkerPool pool;
     private readonly RunUi ui;
     // Private per-sweep copy of the coverage map, covering tests sorted fastest-first: bail
     // ends a run at the first failure, and a cheap test kills just as dead as an expensive
@@ -386,7 +383,7 @@ internal sealed partial class WarmSweep
     } = new HashSet<int>();
 
     // The worker each lane last ran in, for the spin watch, and the sweep's own clock it samples on.
-    private readonly ConcurrentDictionary<int, Worker> laneWorkers = new();
+    private readonly ConcurrentDictionary<int, IWorker> laneWorkers = new();
     private readonly long sweepBegan;
     private int spinWarned;
 
@@ -479,7 +476,7 @@ internal sealed partial class WarmSweep
     public IReadOnlyList<WarmTimeShare.Group> TimeShareByClass(CoverageData coverage) =>
         WarmTimeShare.Top(covTests.Values, caseMs, budget.PerTestMs, u => WarmTimeShare.ClassOf(u, coverage));
 
-    public WarmSweep(WorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
+    public WarmSweep(IWorkerPool pool, RunUi ui, CoverageData coverage, List<Mutant> warmCovered, int timeoutSec,
         double suiteWallMs, CancellationToken abort, VerdictLedger ledger, SweepKind kind = SweepKind.Scoring,
         (IReadOnlySet<int> Ids, ChannelWriter<Mutant> Queue)? confirmCold = null,
         IReadOnlySet<int>? rereadKills = null,
@@ -599,7 +596,7 @@ internal sealed partial class WarmSweep
         var groups = new ConcurrentQueue<List<(Mutant M, string Uid)>>(GroupBySharedFile(kills));
         await Task.WhenAll(Enumerable.Range(0, lanes).Select(async lane =>
         {
-            Worker? worker = null;
+            IWorker? worker = null;
             while (groups.TryDequeue(out var group))
             {
                 foreach (var (m, uid) in group)
@@ -609,7 +606,10 @@ internal sealed partial class WarmSweep
                         continue;
                     }
 
-                    worker ??= await pool.SpawnAsync(freshWorkers ? m.Id : null, "alone");
+                    worker ??= await pool.StartAsync(new WorkerStart("alone")
+                    {
+                        ActiveMutant = freshWorkers ? m.Id : null
+                    });
                     if (worker is null)
                     {
                         results.NoAnswer[m.Id] = 0;
@@ -940,7 +940,7 @@ internal sealed partial class WarmSweep
     /// <summary>Runs <paramref name="uid"/> alone twice in <paramref name="worker"/> with no mutant active:
     /// true when both runs passed, false when one failed, null when the worker died, never answered or timed out.
     /// </summary>
-    private async Task<bool?> ReplaysCleanTwiceAsync(Worker worker, string uid, Activity? span)
+    private async Task<bool?> ReplaysCleanTwiceAsync(IWorker worker, string uid, Activity? span)
     {
         for (var i = 0; i < 2; i++)
         {
@@ -978,13 +978,15 @@ internal sealed partial class WarmSweep
     internal async Task<(bool Started, RunResult? Result)> RunFreshAsync(int mutantId, string[] uids, string why,
         Activity? span, ColdBudget? cold = null, bool coldTry = false)
     {
-        var worker = cold is { } c
-            ? await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why,
-                readyTimeoutMs: coldTry
-                    ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs)
-                    : c.HardKillMs,
-                deadlineMs: c.DeadlineMs, freshTry: coldTry)
-            : await pool.SpawnAsync(mutantId == 0 ? null : mutantId, why);
+        var worker = await pool.StartAsync(cold is { } c
+            ? new WorkerStart(why)
+            {
+                ActiveMutant = mutantId == 0 ? null : mutantId,
+                ReadyTimeoutMs = coldTry ? ColdProbePlan.ReadyTimeoutMs(pool.FirstReadyMs, c.HardKillMs) : c.HardKillMs,
+                DeadlineMs = c.DeadlineMs,
+                ColdTry = coldTry,
+            }
+            : new WorkerStart(why) { ActiveMutant = mutantId == 0 ? null : mutantId });
         if (worker is null)
         {
             return (false, null);
@@ -1093,7 +1095,12 @@ internal sealed partial class WarmSweep
         ColdBudget cold, SnapshotRunGate oneRun, Func<bool> stop)
     {
         const string why = "snapshot-survivor";
-        var worker = await pool.SpawnAsync(m.Id, why, readyTimeoutMs: cold.HardKillMs, deadlineMs: cold.DeadlineMs);
+        var worker = await pool.StartAsync(new WorkerStart(why)
+        {
+            ActiveMutant = m.Id,
+            ReadyTimeoutMs = cold.HardKillMs,
+            DeadlineMs = cold.DeadlineMs,
+        });
         if (worker is null)
         {
             return (false, null);
@@ -1133,18 +1140,19 @@ internal sealed partial class WarmSweep
         }
     }
 
-    /// <summary>One RUN of <paramref name="uids"/> on their own budgets, as the overload below.</summary>
-    private Task<RunResult?> RunOnAsync(Worker worker, int mutantId, string[] uids, Activity? parent, int lane = 0,
-        string? alone = null)
+    /// <summary>One run of <paramref name="uids"/> on their own budgets, as the overload below: its answer, or null when
+    /// the worker gave none.</summary>
+    private async Task<RunResult?> RunOnAsync(IWorker worker, int mutantId, string[] uids, Activity? parent,
+        int lane = 0, string? alone = null)
     {
         var tmo = budget.AdaptiveMs(uids);
-        return RunOnAsync(worker, mutantId, tmo, budget.InactivityMs(uids), budget.EnvelopeCeiling(uids),
-            budget.PerTestBudgets(uids, tmo), parent, lane, alone);
+        return (await RunOnAsync(worker, mutantId, tmo, budget.InactivityMs(uids), budget.EnvelopeCeiling(uids),
+            budget.PerTestBudgets(uids, tmo), parent, lane, alone)).Answer;
     }
 
-    /// <summary>One RUN of <paramref name="tests"/> in <paramref name="worker"/> with <paramref name="mutantId"/>
-    /// active (0: none), traced under <paramref name="parent"/>: its RES, or null when the worker gave none.</summary>
-    private async Task<RunResult?> RunOnAsync(Worker worker, int mutantId, int tmo, int inact, int envelope,
+    /// <summary>One run of <paramref name="tests"/> in <paramref name="worker"/> with <paramref name="mutantId"/>
+    /// active (0: none), traced under <paramref name="parent"/>.</summary>
+    private async Task<WorkerRun> RunOnAsync(IWorker worker, int mutantId, int tmo, int inact, int envelope,
         (string Uid, int BudgetMs)[] tests, Activity? parent, int lane = 0, string? alone = null,
         bool cleanReplay = false)
     {
@@ -1154,69 +1162,41 @@ internal sealed partial class WarmSweep
         {
             laneWorkers[lane] = worker;
         }
-        RunResult? result = null;
-        var sent = false;
-        try
-        {
-            await worker.SendAsync(RunCommand.Format(mutantId, tmo, inact, envelope, tests, baseline.Skipped,
-                cleanReplay: cleanReplay));
-            sent = true;
-            // When inline clean-replay is requested, the outer ceiling holds the deciding run plus up to three
-            // replay-phase steps (initial replay, fresh-thread clean control, and fresh-thread kill confirmation),
-            // each bounded by the inactivity window plus overstay grace.
-            var maxReplayStep = (inact > 0 ? Math.Min(tmo, inact) : tmo) + 500L;
-            var runBudget = cleanReplay ? (long)tmo + 3L * maxReplayStep : tmo;
-            var line = worker.Prg
-                // The worker's budget counts only the time a test runs, so the ceiling holds the suite's
-                // set-up as well.
-                ? await worker.ReadResRollingAsync($"RES {mutantId} ",
-                    (int)Math.Min((long)budget.SetupMs + runBudget + ResGraceMs, int.MaxValue),
-                    inact + ResGraceMs)
-                : await worker.ReadUntilAsync($"RES {mutantId} ",
-                    (int)Math.Min(runBudget + ResGraceMs, int.MaxValue)); // outer = budget + grace
-            result = RunResult.Parse(line);
-            CountRun(worker, mutantId, result is not null);
-            return result;
-        }
-        catch (Exception e) when (e is IOException or ObjectDisposedException)
-        {
-            // The worker died mid-flight (broken pipe on the RUN send, or its stdout closed) — a mutant that
-            // crashed the host, or a host killed out from under us. Treated exactly like a non-response, so the
-            // caller's null path decides, instead of an unhandled broken pipe aborting the whole sweep. Counted as
-            // a no-answer run only once the read began: a failed send leaves the last run's idle flag behind.
-            if (sent)
-            {
-                CountRun(worker, mutantId, answered: false);
-            }
 
-            return null;
-        }
-        finally
+        var run = await worker.RunAsync(new RunCommand(mutantId, tmo, inact, envelope, tests)
         {
-            if (span is not null && worker.Prg && sent)
+            SkippedInBaseline = baseline.Skipped,
+            CleanReplay = cleanReplay,
+        }, budget.SetupMs);
+        if (run.Sent)
+        {
+            CountRun(mutantId, run, worker.ReportsProgress);
+            if (span is not null && worker.ReportsProgress)
             {
-                span.SetTag("started", worker.LastRunStarted);
-                span.SetTag("idle_ms", worker.LastRunIdleMs);
+                span.SetTag("started", run.TestStarted);
+                span.SetTag("idle_ms", run.IdleMs);
             }
-            RunTrace.EndWarmRun(span, result);
         }
+
+        RunTrace.EndWarmRun(span, run.Answer);
+        return run;
     }
 
     // A warm run's outcome for the systemic guard: answered, or a no-answer run with no test running (its
     // last word idle, or none) or with one running. Only runs with a mutant active count: a control (mutant 0)
     // decides no verdict, so its answer must not vouch for mutant runs that all stalled in set-up.
-    private void CountRun(Worker worker, int mutantId, bool answered)
+    private void CountRun(int mutantId, WorkerRun run, bool reportsProgress)
     {
         if (mutantId == 0)
         {
             return;
         }
 
-        if (answered)
+        if (run.Answer is not null)
         {
             Interlocked.Increment(ref Runs.RunsAnswered);
         }
-        else if (worker.Prg && worker.LastRunEndedIdle)
+        else if (reportsProgress && run.EndedIdle)
         {
             Interlocked.Increment(ref Runs.SetupHardKills);
         }
@@ -1541,7 +1521,7 @@ internal sealed partial class WarmSweep
                 }
 
                 var lane = Interlocked.Read(ref largestLaneBytes);
-                var cold = Math.Max(Interlocked.Read(ref largestProcessBytes), pool.Cpu.LargestBytes());
+                var cold = Math.Max(Interlocked.Read(ref largestProcessBytes), pool.LargestProcessBytes());
                 Interlocked.Exchange(ref largestProcessBytes, cold);
                 var coldRuns = growth.ColdRuns;
                 mostColdRuns = Math.Max(mostColdRuns, coldRuns);
@@ -1596,7 +1576,7 @@ internal sealed partial class WarmSweep
     } = new();
 
     /// <returns>What the worker holds now; null once it has exited.</returns>
-    private long? MeasureLane(Worker worker, int lane)
+    private long? MeasureLane(IWorker worker, int lane)
     {
         if (worker.Usage() is not { } usage)
         {
@@ -1658,12 +1638,12 @@ internal sealed partial class WarmSweep
         WarmSweep sweep,
         int number,
         LaneGap gap,
-        Worker worker,
+        IWorker worker,
         LaneQueue<QueuedMutant>? laneQueue = null)
     {
         public int Number => number;
 
-        public Worker Worker
+        public IWorker Worker
         {
             get;
             private set;
@@ -1680,7 +1660,7 @@ internal sealed partial class WarmSweep
 
         /// <summary>The worker last read before a mutant: one not yet read is fresh, and says what a fresh lane
         /// holds.</summary>
-        public Worker? LastSized
+        public IWorker? LastSized
         {
             get;
             set;
@@ -1713,7 +1693,7 @@ internal sealed partial class WarmSweep
     /// folder no other process has run in even where lane workers share one. A swap mid-mutant always does,
     /// as does every swap on a sweep that gives each mutant a fresh worker (<see cref="FreshWorkerEach"/>).
     /// </param>
-    private async Task<Worker?> SwapWorkerAsync(Worker? worker, string why, LaneGap gap, int lane, bool midMutant,
+    private async Task<IWorker?> SwapWorkerAsync(IWorker? worker, string why, LaneGap gap, int lane, bool midMutant,
         bool ownFolder = false, LaneQueue<QueuedMutant>? laneQueue = null)
     {
         gap.Open();
@@ -1731,8 +1711,10 @@ internal sealed partial class WarmSweep
 
         try
         {
-            var next = await pool.SpawnAsync(why: why,
-                lane: !midMutant && !ownFolder && !FreshWorkerEach(sweepKind));
+            var next = await pool.StartAsync(new WorkerStart(why)
+            {
+                SharesLaneFolder = !midMutant && !ownFolder && !FreshWorkerEach(sweepKind),
+            });
             if (next is not null && worker is not null)
             {
                 Interlocked.Increment(ref Runs.Respawns);
@@ -1871,8 +1853,10 @@ internal sealed partial class WarmSweep
         }
 
         // A sweep that reads each mutant where nothing ran before it starts its lanes in copies of their own too.
-        var first = await pool.SpawnAsync(why: sweepKind == SweepKind.Scoring ? "lane" : SweepTag,
-            lane: !FreshWorkerEach(sweepKind));
+        var first = await pool.StartAsync(new WorkerStart(sweepKind == SweepKind.Scoring ? "lane" : SweepTag)
+        {
+            SharesLaneFolder = !FreshWorkerEach(sweepKind),
+        });
         if (first is null)
         {
             laneSpawnFailed = true;

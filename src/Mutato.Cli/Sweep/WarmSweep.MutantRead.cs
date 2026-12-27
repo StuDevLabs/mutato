@@ -64,7 +64,7 @@ internal sealed partial class WarmSweep
         // The worker the mutant runs in, what it held before, and what right after its last command there:
         // before any separate clean replay or fresh-worker move, so the pair comes from one process and from this
         // mutant's covering tests alone.
-        private Worker? sizedWorker;
+        private IWorker? sizedWorker;
         private (long Bytes, long PeakBytes)? sizeBefore, sizeAfter;
 
         // When the deciding run started. The drift watch measures that run alone, not the passed-count gate's
@@ -72,8 +72,9 @@ internal sealed partial class WarmSweep
         private long lastRunAt;
         private long lastRunMs;
 
-        // The reading the verdict is settled on: each recheck replaces it.
+        // The reading the verdict is settled on, and how the run that gave it ended: each recheck replaces them.
         private RunResult? res;
+        private WorkerRun lastRun = new(null, Sent: false);
 
         private int carriedFrom;
         private bool readingFresh;
@@ -289,8 +290,9 @@ internal sealed partial class WarmSweep
         // No RES (null) is hard-killed when the read settles, and the worker replaced.
         private async Task<RunResult?> RunOnceAsync(bool cleanReplay = false)
         {
-            var result = await sweep.RunOnAsync(lane.Worker, m.Id, tmo, inact, envelope, tests, span, lane.Number,
+            lastRun = await sweep.RunOnAsync(lane.Worker, m.Id, tmo, inact, envelope, tests, span, lane.Number,
                 cleanReplay: cleanReplay);
+            var result = lastRun.Answer;
             if (result is { CleanReplay: { } inline })
             {
                 // The drift watch times the deciding run alone: an inline replay after it isn't the worker slowing.
@@ -759,7 +761,7 @@ internal sealed partial class WarmSweep
                 one = [(killer, tmo)];
             }
 
-            var clean = await sweep.RunOnAsync(
+            var (clean, _) = await sweep.RunOnAsync(
                 lane.Worker,
                 0,
                 tmo,
@@ -807,7 +809,7 @@ internal sealed partial class WarmSweep
                 one = [(killer, tmo)];
             }
 
-            var confirm = await sweep.RunOnAsync(
+            var (confirm, _) = await sweep.RunOnAsync(
                 lane.Worker,
                 m.Id,
                 tmo,
@@ -1149,25 +1151,25 @@ internal sealed partial class WarmSweep
         {
             var worker = lane.Worker;
             var exitCode = worker.ExitCodeWithin(WarmKills.CrashExitWaitMs);
-            var ranMs = worker.Prg ? Math.Max(0, lastRunMs - worker.LastRunIdleMs) : lastRunMs;
+            var ranMs = worker.ReportsProgress ? Math.Max(0, lastRunMs - lastRun.IdleMs) : lastRunMs;
             // A run killed with no test running is measured by nothing: it was stuck in the suite's
             // set-up or teardown, which no budget counts, so the history can't reuse it as a hang. One
             // killed in a test is measured by the time its tests ran, as the worker's budget is.
-            var overrun = worker.Prg && worker.LastRunEndedIdle && exitCode is null
+            var overrun = worker.ReportsProgress && lastRun.EndedIdle && exitCode is null
                 ? 0
-                : WarmKills.HardKillOverrun(exitCode, worker.Prg, ranMs, tmo, inact,
+                : WarmKills.HardKillOverrun(exitCode, worker.ReportsProgress, ranMs, tmo, inact,
                     expectedMs, sweep.budget.TrySlowestMs(covering, out var slowestMs) ? slowestMs : null,
                     OverstayOverrun());
             // What a busy machine had to slow the run by to end it so: the overstaying test's own
             // margin when the worker named it, the run's otherwise.
-            var margin = exitCode == WorkerExit.Overstay && worker.LastRunOverstayed is { } named
+            var margin = exitCode == WorkerExit.Overstay && lastRun.Overstayed is { } named
                 && sweep.budget.TryOverstayOverrunOf(named, tmo, out var own)
                 ? own
                 : overrun;
             // No RES at all: which of crash, silence or budget ended it, as the overrun reads it.
             return new HardKill(exitCode,
-                WarmKills.HardKillCause(exitCode, worker.Prg, worker.LastRunEndedIdle, ranMs, tmo, inact,
-                    ResGraceMs), overrun, margin);
+                WarmKills.HardKillCause(exitCode, worker.ReportsProgress, lastRun.EndedIdle, ranMs, tmo, inact,
+                    WorkerRun.GraceMs), overrun, margin);
         }
 
         // A worker whose test runner refused to run stops the run: no reading of this mutant, or any other, can be
@@ -1206,7 +1208,7 @@ internal sealed partial class WarmSweep
 
             var unanswered = MutantDecision.SettleUnanswered(
                 new UnansweredReading(sweep.sweepKind, priors.WarmFirst, FreshReadFlags(),
-                    lane.Worker.Prg, lane.Worker.LastRunStarted, sweep.Runs.LanesMax > 1, path,
+                    lane.Worker.ReportsProgress, lastRun.TestStarted, sweep.Runs.LanesMax > 1, path,
                     ReadMs),
                 MeasureHardKill, BesideSpin);
             switch (unanswered.Kind)
@@ -1219,7 +1221,7 @@ internal sealed partial class WarmSweep
                 case Settled.Held:
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
                     sweep.HeldForAlone[m.Id] = new HeldKill(m, envelope, unanswered.NoTest, unanswered.Margin,
-                        unanswered.HeldKill, Hard: true, unanswered.Spun, lane.Worker.LastRunOverstayed);
+                        unanswered.HeldKill, Hard: true, unanswered.Spun, lastRun.Overstayed);
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
                     break;
                 case Settled.NoTestTwice:
@@ -1258,7 +1260,7 @@ internal sealed partial class WarmSweep
             Interlocked.Add(ref sweep.Runs.WarmMs, ReadMs);
             var settlement = MutantDecision.Settle(
                 new WarmReading(r, tests.Length, sweep.sweepKind, priors.WarmFirst, FreshReadFlags(),
-                    cleanReplayToCold, lane.Worker.Prg, lane.Worker.LastRunStarted,
+                    cleanReplayToCold, lane.Worker.ReportsProgress, lastRun.TestStarted,
                     sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.Runs.LanesMax > 1,
                     path, tmo, ReadMs,
                     WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()), leftOut),
