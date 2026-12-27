@@ -174,7 +174,9 @@ internal sealed partial class WarmSweep
                 return AfterRead.EndLane;
             }
 
-            return await SettleAsync();
+            // The next read starts a worker of its own, so the lane goes on even when this one ended its worker.
+            await SettleAsync();
+            return AfterRead.NextMutant;
         }
 
         private bool NarrowedStands() =>
@@ -1140,7 +1142,7 @@ internal sealed partial class WarmSweep
                 case Settled.Held:
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
                     sweep.Doubts.HeldForAlone[m.Id] = new HeldKill(m, tests.EnvelopeCeiling, unanswered.NoTest, unanswered.Margin,
-                        unanswered.HeldKill, Hard: true, unanswered.Spun, lastRun.Overstayed);
+                        unanswered.HeldKill, Hard: true, tests.Uids, unanswered.Spun, lastRun.Overstayed);
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
                     break;
                 case Settled.NoTestTwice:
@@ -1214,7 +1216,7 @@ internal sealed partial class WarmSweep
                 case Settled.Held:
                     sweep.ledger.Record(m.Id, settlement.Verdict);
                     sweep.Doubts.HeldForAlone[m.Id] = new HeldKill(m, tests.EnvelopeCeiling, NoTest: false, settlement.Margin, settlement.HeldKill,
-                        Hard: false, settlement.Spun, r.KilledBy);
+                        Hard: false, tests.Uids, settlement.Spun, r.KilledBy);
                     TraceVerdict(status, settlement.Trace, r.Passed, r.Failed);
                     break;
                 default:

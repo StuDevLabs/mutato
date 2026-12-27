@@ -330,9 +330,9 @@ public class AloneRescoreTests
         var killed = new Verdict(MutantStatus.Killed, 100, "timeout");
         HeldKill[] held =
         [
-            new(m1, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: true, TriggerTest: "SlowTrigger"),
-            new(m2, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: false, TriggerTest: null),
-            new(m3, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: true, TriggerTest: ""),
+            new(m1, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: true, Tests: [], TriggerTest: "SlowTrigger"),
+            new(m2, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: false, Tests: [], TriggerTest: null),
+            new(m3, Envelope: 1000, NoTest: false, Margin: 4, killed, Hard: true, Tests: [], TriggerTest: ""),
         ];
 
         var order = Rechecks.AloneTestOrder(held);

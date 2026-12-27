@@ -211,4 +211,83 @@ public class LateSecondPassTests
 
         await Assert.That(s.StatusOf(guard)).IsEqualTo(MutantStatus.Pending);
     }
+
+    [Test]
+    public async Task A_timeout_it_sends_to_a_cold_run_is_decided_there_though_it_was_requeued()
+    {
+        var s = new SweepScenario();
+        var squeezed = s.Mutant("Squeezed");
+        s.Test("Runs").Covers(squeezed).TimesOut(when: run => run.Is(squeezed) && run.Attempt == 1);
+        s.Suite.AfterRun(run => run.Is(squeezed), () => s.Sweep.NotifyRecheck(
+            [squeezed.Mutant],
+            None,
+            failedIdempotence: false));
+
+        await s.Reads("""
+            worker 1: Squeezed → Runs timed out
+            worker 1: Squeezed → Runs passed
+            Squeezed: left to a cold run
+            """);
+    }
+
+    [Test]
+    public async Task A_requeued_timeout_it_reroutes_during_its_second_reading_is_left_to_the_cold_run()
+    {
+        var s = new SweepScenario();
+        var squeezed = s.Mutant("Squeezed");
+        s.Test("Runs").Covers(squeezed).TimesOut(when: run => run.Is(squeezed) && run.Attempt == 1);
+        s.Suite.AfterRun(run => run.Is(squeezed) && run.Attempt == 2, () => s.Sweep.NotifyRecheck(
+            [squeezed.Mutant],
+            None,
+            failedIdempotence: false));
+
+        await s.Reads("""
+            worker 1: Squeezed → Runs timed out
+            worker 1: Squeezed → Runs passed
+            Squeezed: left to a cold run
+            """);
+    }
+
+    [Test]
+    public async Task A_late_first_touch_read_that_ends_its_worker_leaves_the_rest_to_be_read()
+    {
+        var s = new SweepScenario();
+        var crash = s.Mutant("Crash");
+        var table = s.Mutant("Table");
+        var other = s.Mutant("Other");
+        s.Test("Fills_crash", ms: 1).Covers(crash);
+        s.Test("Fills_table", ms: 2).Covers(table);
+        s.Test("Reads_table").Covers(other)
+            .Crashes(when: run => run.Is(crash))
+            .Fails(when: run => run.Is(table));
+        await s.Sweep.RunAsync(1);
+
+        s.Sweep.SetFirstTouchLeftWarm(new HashSet<int> { crash.Id, table.Id });
+        await s.Sweep.ReadLateFirstTouchAsync([crash.Mutant, table.Mutant], workers: 1);
+
+        await Assert.That(s.StatusOf(crash)).IsEqualTo(MutantStatus.Pending);
+        await Assert.That(s.StatusOf(table)).IsEqualTo(MutantStatus.Killed);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_late_first_touch_read_never_made_is_made_next_run(bool stopped)
+    {
+        var s = new SweepScenario();
+        s.Suite.WorkersThatStart = 1;
+        var one = s.Mutant("One");
+        var two = s.Mutant("Two");
+        s.Test("Checks").Covers(one, two);
+        await s.Sweep.RunAsync(1);
+        if (stopped)
+        {
+            s.Stop();
+        }
+
+        s.Sweep.SetFirstTouchLeftWarm(new HashSet<int> { one.Id, two.Id });
+        await s.Sweep.ReadLateFirstTouchAsync([one.Mutant, two.Mutant], workers: 1);
+
+        await Assert.That(s.Sweep.Doubts.Unread.ContainsKey(two.Id)).IsTrue();
+    }
 }

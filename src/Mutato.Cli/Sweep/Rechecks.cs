@@ -24,7 +24,7 @@ internal static class Rechecks
     public static async Task AfterSweepAsync(WarmSweep sweep, SweptSuite suite, AfterSweep after, Activity? run)
     {
         await HeldAloneAsync(sweep, suite, run);
-        await SharedFailuresAsync(sweep, suite, run);
+        await SharedFailuresAsync(sweep, suite, after, run);
         await UnstableTestsAsync(sweep, suite, after, run);
         await SnapshotKillsAsync(sweep, suite, after, run);
     }
@@ -84,8 +84,9 @@ internal static class Rechecks
     private const int ColdRecheckSlots = 4;
 
     /// <summary>The kills taken as read whose failure turned out suspect (<see cref="SharedFailures{T}"/>), each
-    /// decided again in a fresh worker, on no more lanes than the sweep ran.</summary>
-    private static async Task SharedFailuresAsync(WarmSweep sweep, SweptSuite suite, Activity? run)
+    /// decided again in a fresh worker, on no more lanes than the sweep ran. A warm-first mutant that passes there still
+    /// owes the cold run its survivors get.</summary>
+    private static async Task SharedFailuresAsync(WarmSweep sweep, SweptSuite suite, AfterSweep after, Activity? run)
     {
         var ledger = suite.Ledger;
         var suspects = sweep.Doubts.SharedSuspects
@@ -105,7 +106,10 @@ internal static class Rechecks
         }
 
         using var phase = RunTrace.Phase(run, "shared-failure");
-        var recheck = new WarmSweep(suite, suspects, SweepKind.SharedFailureRecheck) { TracePhase = phase };
+        sweep.TracePhase = phase;
+        var recheck = new WarmSweep(suite, suspects, SweepKind.SharedFailureRecheck,
+            new SweepPriors { WarmFirst = after.Priors.WarmFirst })
+        { TracePhase = phase };
         await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, suspects.Count));
         // Its kills that named a snapshot file are decided again with the sweep's, after this.
         foreach (var (id, kill) in recheck.Doubts.SnapshotKills)
@@ -114,11 +118,35 @@ internal static class Rechecks
         }
         // And its timeouts are the run's, for the summary's timeout totals and hard-kill breakdown.
         sweep.TakeTimeouts(recheck);
+        await RunOwedColdAsync(recheck, after);
         var survived = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Survived);
         var left = suspects.Count(m => ledger.StatusOf(m.Id) == MutantStatus.Pending);
         suite.Ui.Note($"  note      : {suspects.Count - left} kill(s) taken as read before their failure turned out suspect, "
             + $"re-decided in a fresh worker; {survived} of them survived there"
             + (left > 0 ? $"; {left} not re-decided (the run stopped first), left unscored." : "."));
+    }
+
+    // The cold runs a recheck's warm-first survivors owe, one at a time: a kill there gets no further recheck, so it
+    // mustn't be able to collide on a .received. file.
+    private static async Task RunOwedColdAsync(WarmSweep recheck, AfterSweep after)
+    {
+        var owed = new List<Mutant>();
+        while (recheck.Cold.Queue.TryRead(out var m))
+        {
+            owed.Add(m);
+        }
+
+        if (owed.Count == 0)
+        {
+            return;
+        }
+
+        var outcome = await after.RunCold(owed, 1, after.Route);
+        // A cold run decided these, so the reports don't mark them first touch.
+        foreach (var id in outcome.Ran.Keys)
+        {
+            after.ColdOutcome.Ran[id] = true;
+        }
     }
 
     // How often the unstable tests are run again with a mutant they alone killed, and without it.
@@ -219,7 +247,8 @@ internal static class Rechecks
                 }
                 else if (v.Status == MutantStatus.Survived)
                 {
-                    alone.Add((m, [.. TestsOf(m).Where(leftOut.Contains)]));
+                    // Its killer too, which doesn't cover it when a first-touch read ran its file's tests.
+                    alone.Add((m, [.. TestsOf(m).Where(leftOut.Contains).Union([ledger[m.Id].KilledBy!])]));
                 }
             }
             undecided = again;
@@ -442,7 +471,9 @@ internal static class Rechecks
         var kinds = new AloneRescoreTally(held.Count, noTest, 0, 0, 0, 0, 0, TimedOut: timedOut, Spun: spun).Kinds;
         ui.Note($"  alone     : re-scoring {held.Count} kill(s) on one lane with nothing else running — {kinds}, "
             + "beside other lanes …");
-        var rescore = new WarmSweep(suite, held.Select(h => h.M).ToList(), SweepKind.AloneRescore,
+        var asRead = held.ToDictionary(h => h.M.Id, h => h.Tests.ToArray());
+        var rescore = new WarmSweep(suite with { Coverage = suite.Coverage with { Map = asRead } }, held.Select(
+            h => h.M).ToList(), SweepKind.AloneRescore,
             new SweepPriors { KnownKillers = AloneTestOrder(held) })
         {
             TracePhase = phase,
@@ -541,31 +572,18 @@ internal static class Rechecks
         // can collide. A failure settles the kill, and most are real. What's left of the warm kills may
         // still fail another covering test, on one lane.
         var warmAlone = await sweep.RunAloneAsync(warm, after.Lanes, freshWorkers: false, abort);
+        var warmTime = suite.Time.GetElapsedTime(began);
         var warmLeft = warm.Where(k => !warmAlone.Failed.ContainsKey(k.M.Id)).Select(k => k.M).ToList();
         // A warm-first mutant is only through its named tests here. The recheck treats it as the
         // scoring sweep does: unscored until a cold run has replayed what ran outside a test.
-        var owedCold = new List<Mutant>();
         if (warmLeft.Count > 0)
         {
             // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
             var priors = new SweepPriors { WarmFirst = after.Priors.WarmFirst, OffFlow = after.Priors.OffFlow };
             var recheck = new WarmSweep(suite, warmLeft, SweepKind.SnapshotRecheck, priors) { TracePhase = phase };
             await recheck.RunAsync(1);
-            while (recheck.Cold.Queue.TryRead(out var m))
-            {
-                owedCold.Add(m);
-            }
-        }
-
-        var warmTime = suite.Time.GetElapsedTime(began);
-
-        // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
-        // .received. file the way the ones being re-decided here did.
-        var owed = await after.RunCold(owedCold, 1, after.Route);
-        // A cold run decided these, so the reports don't mark them first touch.
-        foreach (var id in owed.Ran.Keys)
-        {
-            after.ColdOutcome.Ran[id] = true;
+            warmTime = suite.Time.GetElapsedTime(began);
+            await RunOwedColdAsync(recheck, after);
         }
 
         // Cold kills need a fresh worker, where the mutant is the first thing to touch its code. If a

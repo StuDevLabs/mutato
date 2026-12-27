@@ -9,10 +9,11 @@ namespace Mutato.Cli.Sweep;
 /// unknown), the kill it would have scored, unconfirmed if the re-score stops before it, whether that was a
 /// hard kill (<paramref name="Hard"/>) or a timeout the worker answered (cooperative, or a deadline guard's),
 /// whether another lane's worker spun the CPU while it ran (<paramref name="Spun"/>, <see cref="SpinWatch"/>), and
-/// the covering test that overstayed or hit the deadline (<paramref name="TriggerTest"/>), if named, so the alone
-/// re-score runs it first.</summary>
+/// the test that overstayed or hit the deadline (<paramref name="TriggerTest"/>), if named, so the alone
+/// re-score runs it first, and the tests the run was asked for (<paramref name="Tests"/>), which the re-score runs again:
+/// a first-touch read's are its file's, and the test that killed the mutant may not cover it.</summary>
 internal sealed record HeldKill(Mutant M, int Envelope, bool NoTest, int Margin, Verdict Killed, bool Hard,
-    bool Spun = false, string? TriggerTest = null);
+    IReadOnlyList<string> Tests, bool Spun = false, string? TriggerTest = null);
 
 /// <summary>What running failed tests alone showed, by mutant id. A mutant in neither set had every
 /// test pass.</summary>
