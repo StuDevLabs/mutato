@@ -78,8 +78,7 @@ internal sealed partial class WarmSweep
 
     private readonly CancellationToken abort;
     private readonly SweepPriors priors;
-    // Where the mutants a cold run must decide go. Null for a sweep with none to send there.
-    private readonly ChannelWriter<Mutant>? coldQueue;
+    private readonly bool sendsCold;
     // Where this sweep's verdicts land. The run's ledger for the scoring pass; the audit
     // pass records into its own, so re-deciding a mutant never disturbs a reported verdict.
     private readonly VerdictLedger ledger;
@@ -138,10 +137,6 @@ internal sealed partial class WarmSweep
         .OrderBy(u => caseMs.GetValueOrDefault(u))
         .ToArray());
 
-    /// <summary>The mutants a fresh read sent on to a cold full-suite run: the history records them as cold,
-    /// since the whole suite decided them.</summary>
-    public readonly ConcurrentDictionary<int, byte> KillRecheckCold = new();
-
     /// <summary>MUTATO_KILL_RECHECK_CONTROL=fail takes every fresh read's kill as unvouched for, so it goes on to a
     /// cold run: for fixtures, whose tests can't fail alone on cue; never a real run's setting.</summary>
     private static readonly bool KillRecheckControlFails =
@@ -153,9 +148,6 @@ internal sealed partial class WarmSweep
     // killer: the verdict stands and the worker is replaced before the next mutant inherits it.
     // MUTATO_CLEAN_REPLAY=0 turns it off.
     public static readonly bool CleanReplayOn = EnvKnobs.CleanReplay.Value != "0";
-    /// <summary>The mutants <see cref="FreshReadStats.CleanReplays.ToCold"/> counts: the whole suite decides them, so the cold
-    /// phase tries no test of theirs alone first.</summary>
-    public readonly ConcurrentDictionary<int, byte> CleanReplayCold = new();
     /// <summary>Whether a test's replay can speak for a worker: checked once, the first time a replay fails after a
     /// kill decided in a fresh worker, by running the test twice alone in the replacement worker with no mutant
     /// active. A test that fails there (it needs a sibling's setup, or fails on a second run in one process) would
@@ -163,11 +155,6 @@ internal sealed partial class WarmSweep
     private readonly ConcurrentDictionary<string, bool> replayable = new(StringComparer.Ordinal);
     /// <summary>Mutants whose known killer didn't kill alone, for the history to stop trying.</summary>
     public readonly ConcurrentDictionary<int, byte> KnownKillerMissed = new();
-    /// <summary>Survivors the unreached recheck or the first-touch read would have read again but didn't
-    /// settle: it was off, shelved for that file, the run aborted first, or the read was voided. The history leaves
-    /// them unrecorded, so a later run reads them rather than reusing a verdict that tested nothing.</summary>
-    public readonly ConcurrentDictionary<int, byte> Unread = new();
-
     /// <summary>How the runs went, frozen into a <see cref="SweepStats"/> by <see cref="Stats"/>.</summary>
     public WarmRunStats Runs;
 
@@ -182,8 +169,8 @@ internal sealed partial class WarmSweep
     public long LaneCeilingBytes;
 
     private int memoryRecycleWarned;
-    // The watch for a failure repeated word for word (Reads.Redecided.Shared). SharedSuspects: kills taken as read
-    // whose failure turned out suspect, for the recheck.
+    // The watch for a failure repeated word for word (Reads.Redecided.Shared). Doubts.SharedSuspects: kills taken
+    // as read whose failure turned out suspect, for the recheck.
     private readonly SharedFailures<Mutant> sharedFailures = new();
 
     /// <summary>Whether this sweep checks repeated failures (<see cref="SharedFailureRecheck.OnFor"/>); set for the
@@ -193,12 +180,6 @@ internal sealed partial class WarmSweep
         get; init;
     }
 
-    // The mutants this sweep has already claimed for a warm lane (1), rerouted cold by a late recheck (2), or
-    // settled in a warm lane so a late recheck can enqueue them cold immediately (3).
-    private const int ClaimWarm = 1;
-    private const int ClaimCold = 2;
-    private const int ClaimWarmDone = 3;
-    private readonly ConcurrentDictionary<int, int> mutantClaim = new();
     // Deduplicates mutants promoted into the fresh-preferring queue while their original entry remains in queue.
     // Keyed by (mutantId, attempt) so a timeout requeue (attempt + 1) at the tail cannot be started early by a stale
     // attempt-0 entry still sitting ahead in the main queue.
@@ -207,17 +188,14 @@ internal sealed partial class WarmSweep
     private readonly ConcurrentDictionary<string, byte> poisonedFiles = new(StringComparer.Ordinal);
     private readonly HashSet<int> waitingIds = new();
 
-    /// <summary>Mutants this sweep deferred to the cold phase (warm-first, unreached, first-touch read, clean replay,
-    /// or kill recheck).</summary>
-    public readonly ConcurrentDictionary<int, ColdReason> SentToCold = new();
+    /// <summary>What it left in doubt, for the passes after it.</summary>
+    public readonly SweepDoubts Doubts = new();
 
-    /// <summary>Mutants an overlapped recheck claimed and queued cold mid-sweep before any warm lane started them.
-    /// </summary>
-    public readonly ConcurrentDictionary<int, byte> QueuedByRecheck = new();
+    /// <summary>The mutants it leaves to a cold run, and who sent each.</summary>
+    public readonly ColdHandover Cold;
 
-    /// <summary>Mutants an overlapped recheck rerouted cold (mid-sweep or after warm drain), so post-sweep warm
-    /// rechecks leave them to their cold run.</summary>
-    public readonly ConcurrentDictionary<int, byte> ReroutedCold = new();
+    // Whether a reading can still be left to a cold run.
+    private bool CanSendCold => sendsCold && !abort.IsCancellationRequested;
 
     /// <summary>Mutants whose warm read already saw them in <see cref="FirstTouchLeftWarm"/>.</summary>
     public readonly ConcurrentDictionary<int, byte> FirstTouchReadAttempted = new();
@@ -238,116 +216,34 @@ internal sealed partial class WarmSweep
     // Warm mutants in this sweep by id, for mid-sweep widening if an overlapped recheck finds the suite non-idempotent.
     private readonly Dictionary<int, Mutant> warmById;
 
-    // Guards mid-sweep recheck notifications against running concurrently with or after the sweep closes coldQueue.
-    private readonly Lock recheckNotifyLock = new();
-    private bool recheckNotifyClosed;
-
-    /// <summary>Stops mid-sweep recheck notifications before <c>coldQueue</c> is completed, waiting for any in-flight
-    /// <see cref="NotifyRecheck"/> call to finish.</summary>
-    public void CloseRecheckNotifications()
-    {
-        lock (recheckNotifyLock)
-        {
-            recheckNotifyClosed = true;
-        }
-    }
-
-    /// <summary>Applies an overlapped recheck's findings while the warm sweep is still running: skips untaken
-    /// first-touch mutants and sends them straight to the cold queue, arms <see cref="FirstTouchLeftWarm"/> for
-    /// remaining warm reads, and widens narrowed survivors if the suite is not idempotent.</summary>
+    /// <summary>Applies an overlapped recheck's findings while the warm sweep is still running: hands the mutants it
+    /// rerouted to the cold phase, arms <see cref="FirstTouchLeftWarm"/> for the reads still to come, and widens
+    /// narrowed survivors if the suite is not idempotent.</summary>
     public void NotifyRecheck(IReadOnlyList<Mutant> reroutedCold, IReadOnlySet<int> leftWarm, bool failedIdempotence)
     {
-        lock (recheckNotifyLock)
+        firstTouchLeftWarm = leftWarm;
+        if (failedIdempotence)
         {
-            if (recheckNotifyClosed)
+            foreach (var id in NarrowedTests.Keys)
             {
-                return;
-            }
-            firstTouchLeftWarm = leftWarm;
-            if (failedIdempotence && NarrowedTests.Count > 0)
-            {
-                foreach (var id in NarrowedTests.Keys)
+                if (warmById.TryGetValue(id, out var m))
                 {
-                    if (warmById.TryGetValue(id, out var m))
-                    {
-                        Widen(m);
-                    }
-                }
-            }
-            foreach (var m in reroutedCold)
-            {
-                ReroutedCold.TryAdd(m.Id, 0);
-                if (!abort.IsCancellationRequested && coldQueue is not null && covTests.ContainsKey(m.Id))
-                {
-                    var claimedCold = mutantClaim.TryAdd(m.Id, ClaimCold);
-                    var alreadyDone = !claimedCold && mutantClaim.TryGetValue(m.Id, out var st)
-                        && st == ClaimWarmDone && !SentToCold.ContainsKey(m.Id);
-                    if ((claimedCold || alreadyDone) && QueuedByRecheck.TryAdd(m.Id, 0))
-                    {
-                        if (alreadyDone)
-                        {
-                            HeldForAlone.TryRemove(m.Id, out _);
-                            SnapshotKills.TryRemove(m.Id, out _);
-                            Unread.TryRemove(m.Id, out _);
-                            ledger.Record(m.Id, MutantStatus.Pending);
-                        }
-                        if (!auditPass)
-                        {
-                            ui.ColdQueued(m);
-                        }
-                        coldQueue.TryWrite(m);
-                    }
+                    Widen(m);
                 }
             }
         }
-    }
 
-    /// <summary>Claims <paramref name="mutantId"/> for a warm lane unless an overlapped recheck already routed it
-    /// straight to the cold queue.</summary>
-    internal bool ClaimForWarm(int mutantId) => mutantClaim.GetOrAdd(mutantId, ClaimWarm) != ClaimCold;
-
-    /// <summary>Marks <paramref name="m"/>'s warm read complete so a late overlapped recheck can enqueue it cold
-    /// immediately rather than waiting until the warm sweep drains; if the recheck already flagged it, enqueues it
-    /// now.</summary>
-    internal void MarkWarmFinished(Mutant m)
-    {
-        lock (recheckNotifyLock)
+        foreach (var m in reroutedCold)
         {
-            mutantClaim[m.Id] = ClaimWarmDone;
-            if (!recheckNotifyClosed && !abort.IsCancellationRequested && coldQueue is not null
-                && ReroutedCold.ContainsKey(m.Id) && !SentToCold.ContainsKey(m.Id)
-                && QueuedByRecheck.TryAdd(m.Id, 0))
-            {
-                HeldForAlone.TryRemove(m.Id, out _);
-                SnapshotKills.TryRemove(m.Id, out _);
-                Unread.TryRemove(m.Id, out _);
-                ledger.Record(m.Id, MutantStatus.Pending);
-                if (!auditPass)
-                {
-                    ui.ColdQueued(m);
-                }
-                coldQueue.TryWrite(m);
-            }
+            Cold.Reroute(m, readHere: covTests.ContainsKey(m.Id));
         }
     }
-    public readonly ConcurrentBag<Mutant> SharedSuspects = new();
+
     private int recycleWarned, requeueWarned, carriedWarned;
     // Requeue-ONCE bookkeeping, sweep-wide rather than per worker: a mutant that coop-times
     // out gets exactly one confirmation rerun, wherever it lands next.
     private readonly ConcurrentDictionary<int, byte> requeuedOnce = new();
-    /// <summary>Kills whose failure named a snapshot file: provisional until decided alone.</summary>
-    /// <summary>By mutant id: one entry each, so a later sweep's reading of a mutant (the shared-failure recheck)
-    /// replaces its earlier one.</summary>
-    public readonly ConcurrentDictionary<int, SnapshotKill> SnapshotKills = new();
-
-    /// <summary>Snapshot kills the shared-failure recheck withdrew, kept for what they saw: which tests wrote
-    /// which files, for the snapshot survivors' recheck. No longer kills to re-decide.</summary>
-    public readonly ConcurrentBag<SnapshotKill> SnapshotWithdrawn = new();
     public readonly ConcurrentBag<(Mutant m, int ceiling)> HardKills = new();
-
-    /// <summary>Timeout kills this sweep held back as no verdict, by mutant id, for a reading alone once the sweep is
-    /// over (<see cref="AloneRescore"/>).</summary>
-    public readonly ConcurrentDictionary<int, HeldKill> HeldForAlone = new();
 
     /// <summary>The lanes whose worker spun the CPU, and when: set on the scoring sweep, which samples each
     /// lane's worker while it runs. Null: not watched.</summary>
@@ -384,7 +280,7 @@ internal sealed partial class WarmSweep
     /// <summary>The mutants this sweep never took from its queue: what the alone re-score left once it stopped.</summary>
     public IReadOnlyCollection<Mutant> Untaken => queue.Untaken.Select(q => q.Mutant).ToList();
 
-    /// <summary>How the alone re-score of <see cref="HeldForAlone"/> came out.</summary>
+    /// <summary>How the alone re-score of <see cref="SweepDoubts.HeldForAlone"/> came out.</summary>
     public AloneRescoreTally AloneTally;
 
     /// <summary>What became of the kills that rested on a test that also fails with no mutant active.</summary>
@@ -458,15 +354,12 @@ internal sealed partial class WarmSweep
         WarmTimeShare.Top(covTests.Values, caseMs, budget.PerTestMs, u => WarmTimeShare.ClassOf(u, coverage));
 
     /// <param name="mutants">The mutants it reads.</param>
-    /// <param name="coldQueue">Where a mutant goes that only a cold run can decide; null for a sweep that sends
-    /// none.</param>
     /// <param name="fileSiblings">The mutants whose tests a first-touch read borrows for its file, where that is more
     /// than <paramref name="mutants"/>.</param>
     public WarmSweep(SweptSuite suite, IReadOnlyList<Mutant> mutants, SweepKind kind = SweepKind.Scoring,
-        SweepPriors? priors = null, ChannelWriter<Mutant>? coldQueue = null, IReadOnlyList<Mutant>? fileSiblings = null)
+        SweepPriors? priors = null, IReadOnlyList<Mutant>? fileSiblings = null)
     {
         this.priors = priors ??= SweepPriors.None;
-        this.coldQueue = coldQueue;
         pool = suite.Pool;
         ui = suite.Ui;
         abort = suite.Abort;
@@ -474,6 +367,11 @@ internal sealed partial class WarmSweep
         sweepBegan = pool.Time.GetTimestamp();
         sweepKind = kind;
         auditPass = kind != SweepKind.Scoring;
+        sendsCold = kind is SweepKind.Scoring or SweepKind.SnapshotRecheck;
+        Cold = new ColdHandover(ledger, Doubts, auditPass ? null : ui, (why, n) => Interlocked.Add(
+            ref ColdCounter(why),
+            n),
+            abort);
         var coverage = suite.Coverage;
         budget = new SweepBudget(coverage.CaseMs, coverage.CaseEnvelope, suite.TimeoutSec, suite.WallMs,
             coverage.SetUp);
@@ -1240,7 +1138,7 @@ internal sealed partial class WarmSweep
             return;
         }
 
-        foreach (var note in Reads.Redecided.Notes(SharedSuspects.Count,
+        foreach (var note in Reads.Redecided.Notes(Doubts.SharedSuspects.Count,
                      sharedFailures.Stopped ? SharedFailures<Mutant>.StopAfter : null))
         {
             ui.Note(note);
@@ -1697,38 +1595,6 @@ internal sealed partial class WarmSweep
         }
     }
 
-    /// <summary>Leaves <paramref name="m"/> Pending for the cold phase, whose full-suite run decides it, and counts
-    /// it under <paramref name="why"/>. Recorded before the enqueue, so the only writer that can follow is that
-    /// cold run, and a Ctrl-C leaves it unscored. A <paramref name="coldVerdict"/> is recorded in the history as
-    /// cold (<see cref="KillRecheckCold"/>).</summary>
-    internal void DeferToCold(Mutant m, long elapsedMs, ColdReason why, bool coldVerdict)
-    {
-        ledger.Record(m.Id, MutantStatus.Pending, elapsedMs);
-        Interlocked.Increment(ref ColdCounter(why));
-        SentToCold.TryAdd(m.Id, why);
-        if (coldVerdict)
-        {
-            KillRecheckCold.TryAdd(m.Id, 0);
-        }
-
-        if (!auditPass)
-        {
-            ui.ColdQueued(m);
-        }
-
-        coldQueue!.TryWrite(m);
-    }
-
-    /// <summary>Takes <paramref name="id"/> out of the count <see cref="DeferToCold"/> put it in, once the second pass
-    /// routed it cold: a cold run is counted once, by what routed it.</summary>
-    public void UncountSentToCold(int id)
-    {
-        if (SentToCold.TryGetValue(id, out var why))
-        {
-            Interlocked.Decrement(ref ColdCounter(why));
-        }
-    }
-
     /// <summary>The counter a mutant sent on to a cold run for <paramref name="why"/> is added to.</summary>
     private ref int ColdCounter(ColdReason why)
     {
@@ -1780,7 +1646,7 @@ internal sealed partial class WarmSweep
             if (!warmById.ContainsKey(other.Id)
                 || waitingIds.Contains(other.Id)
                 || startedMutants.ContainsKey((other.Id, 0))
-                || mutantClaim.ContainsKey(other.Id)
+                || Cold.IsTaken(other.Id)
                 || !promotedFresh.TryAdd(other.Id, 0))
             {
                 continue;
@@ -1823,7 +1689,7 @@ internal sealed partial class WarmSweep
 
             // A mutant claimed warm stays warm across a timeout requeue; only one claimed cold by an overlapped
             // recheck before its first warm run is skipped here.
-            if (!ClaimForWarm(m.Id))
+            if (!Cold.TakeWarm(m.Id))
             {
                 if (!auditPass)
                 {
@@ -1846,7 +1712,7 @@ internal sealed partial class WarmSweep
             }
             if (entry.Attempt > 0 || !requeuedOnce.ContainsKey(m.Id))
             {
-                MarkWarmFinished(m);
+                Cold.FinishedWarm(m);
             }
             return next != AfterRead.EndLane
                 && (next != AfterRead.CheckWorker || await read.KeepOrRecycleWorkerAsync());

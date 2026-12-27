@@ -39,14 +39,14 @@ public class LateSecondPassTests
     }
 
     [Test]
-    public async Task Once_the_sweep_stops_listening_it_changes_nothing()
+    public async Task Once_nothing_more_can_run_cold_it_changes_nothing()
     {
         var s = new SweepScenario();
         var read = s.Mutant("Read");
         s.Test("Checks").Covers(read);
         s.Suite.AfterRun(run => run.Is(read), () =>
         {
-            s.Sweep.CloseRecheckNotifications();
+            s.Sweep.Cold.Complete();
             s.Sweep.NotifyRecheck([read.Mutant], None, failedIdempotence: false);
         });
 
@@ -210,22 +210,5 @@ public class LateSecondPassTests
         await s.Sweep.RerunWidenedAsync([guard.Mutant], workers: 1);
 
         await Assert.That(s.StatusOf(guard)).IsEqualTo(MutantStatus.Pending);
-    }
-
-    [Test]
-    public async Task A_cold_run_it_and_the_warm_read_both_asked_for_is_counted_once()
-    {
-        var s = new SweepScenario();
-        var before = s.Mutant("Before");
-        var global = s.Mutant("Global");
-        var unreached = s.Mutant("Unreached");
-        global.WarmFirst = true;
-        s.Test("Checks").Covers(before, global, unreached).MissesTheMutant(when: run => run.Is(unreached));
-        await s.Sweep.RunAsync(1);
-        await Assert.That((s.Sweep.Runs.ColdConfirmations, s.Sweep.Reads.ToCold)).IsEqualTo((1, 1));
-
-        s.Sweep.UncountSentToCold(unreached.Id);
-
-        await Assert.That((s.Sweep.Runs.ColdConfirmations, s.Sweep.Reads.ToCold)).IsEqualTo((1, 0));
     }
 }

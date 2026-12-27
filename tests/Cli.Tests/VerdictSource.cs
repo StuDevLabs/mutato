@@ -67,6 +67,8 @@ internal static partial class VerdictSource
         "src/Mutato.Cli/Sweep/SweptSuite.cs",
         "src/Mutato.Cli/Sweep/SweepPriors.cs",
         "src/Mutato.Cli/Sweep/AfterSweep.cs",
+        "src/Mutato.Cli/Sweep/SweepDoubts.cs",
+        "src/Mutato.Cli/Sweep/ColdHandover.cs",
         "src/Mutato.Cli/History/RunObservations.cs",
         "src/Mutato.Cli/Build/SuiteBuilds.cs",
         "src/Mutato.Cli/Scope/RunScope.cs",

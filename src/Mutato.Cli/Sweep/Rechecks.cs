@@ -88,8 +88,8 @@ internal static class Rechecks
     private static async Task SharedFailuresAsync(WarmSweep sweep, SweptSuite suite, Activity? run)
     {
         var ledger = suite.Ledger;
-        var suspects = sweep.SharedSuspects
-            .Where(m => !sweep.ReroutedCold.ContainsKey(m.Id))
+        var suspects = sweep.Doubts.SharedSuspects
+            .Where(m => !sweep.Cold.IsRerouted(m.Id))
             .DistinctBy(m => m.Id)
             .OrderBy(m => m.Id)
             .ToList();
@@ -98,7 +98,7 @@ internal static class Rechecks
             return;
         }
 
-        if (!SharedFailureRecheck.Withdraw(suspects.Select(m => m.Id), ledger, sweep.SnapshotKills, sweep.SnapshotWithdrawn,
+        if (!SharedFailureRecheck.Withdraw(suspects.Select(m => m.Id), ledger, sweep.Doubts.SnapshotKills, sweep.Doubts.SnapshotWithdrawn,
                 suite.Abort))
         {
             return;
@@ -108,9 +108,9 @@ internal static class Rechecks
         var recheck = new WarmSweep(suite, suspects, SweepKind.SharedFailureRecheck) { TracePhase = phase };
         await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, suspects.Count));
         // Its kills that named a snapshot file are decided again with the sweep's, after this.
-        foreach (var (id, kill) in recheck.SnapshotKills)
+        foreach (var (id, kill) in recheck.Doubts.SnapshotKills)
         {
-            sweep.SnapshotKills[id] = kill;
+            sweep.Doubts.SnapshotKills[id] = kill;
         }
         // And its timeouts are the run's, for the summary's timeout totals and hard-kill breakdown.
         sweep.TakeTimeouts(recheck);
@@ -151,7 +151,7 @@ internal static class Rechecks
             FirstTouchScan.ReadFailures(after.SecondPassFile), coverage.CaseMs.Keys, coverage.Names.NameOf);
         var kills = after.Warm.Concat(after.Cold).DistinctBy(m => m.Id)
             .Where(m => ledger[m.Id] is { Status: MutantStatus.Killed, Unconfirmed: false, KilledBy: not null }
-                && !sweep.SnapshotKills.ContainsKey(m.Id))
+                && !sweep.Doubts.SnapshotKills.ContainsKey(m.Id))
             .OrderBy(m => m.Id).ToList();
         string[] onlyFailed =
         [
@@ -189,7 +189,7 @@ internal static class Rechecks
         var warmIds = after.Warm.Select(m => m.Id).ToHashSet();
 
         bool DecidedWarm(Mutant m) => warmIds.Contains(m.Id) && !coverage.Map[m.Id].Contains(CoverageMap.Sentinel)
-            && !sweep.KillRecheckCold.ContainsKey(m.Id) && !sweep.ReroutedCold.ContainsKey(m.Id);
+            && !sweep.Cold.WholeSuiteDecides(m.Id) && !sweep.Cold.IsRerouted(m.Id);
 
         IEnumerable<string> TestsOf(Mutant m) => DecidedWarm(m) ? coverage.Map[m.Id] : coverage.CaseMs.Keys;
 
@@ -258,8 +258,8 @@ internal static class Rechecks
             SharedFailureRecheck.Withdraw(
                 doubtful.Select(m => m.Id),
                 ledger,
-                sweep.SnapshotKills,
-                sweep.SnapshotWithdrawn,
+                sweep.Doubts.SnapshotKills,
+                sweep.Doubts.SnapshotWithdrawn,
                 abort);
             return;
         }
@@ -278,14 +278,14 @@ internal static class Rechecks
             else if (survived.TryGetValue(m.Id, out var passed))
             {
                 ledger.Record(m.Id, passed);
-                sweep.SnapshotKills.TryRemove(m.Id, out _);
+                sweep.Doubts.SnapshotKills.TryRemove(m.Id, out _);
                 survivors++;
             }
             // Failed without the mutant too, or left unread when a limit stopped the passes.
             else if (!kept.ContainsKey(m.Id))
             {
                 ledger.Record(m.Id, first with { Unconfirmed = true, Unstable = true });
-                sweep.SnapshotKills.TryRemove(m.Id, out _);
+                sweep.Doubts.SnapshotKills.TryRemove(m.Id, out _);
                 unconfirmed++;
             }
         }
@@ -333,9 +333,9 @@ internal static class Rechecks
                     SweepKind.UnstableTestRecheck)
                 { TracePhase = phase };
                 await recheck.RunAsync(Math.Clamp(sweep.Runs.LanesMax, 1, warm.Count));
-                foreach (var (id, kill) in recheck.SnapshotKills)
+                foreach (var (id, kill) in recheck.Doubts.SnapshotKills)
                 {
-                    sweep.SnapshotKills[id] = kill;
+                    sweep.Doubts.SnapshotKills[id] = kill;
                 }
                 sweep.TakeTimeouts(recheck);
             }
@@ -415,7 +415,7 @@ internal static class Rechecks
     private static async Task HeldAloneAsync(WarmSweep sweep, SweptSuite suite, Activity? run)
     {
         var (ui, ledger, abort) = (suite.Ui, suite.Ledger, suite.Abort);
-        var held = AloneRescore.MostDoubtfulFirst(sweep.HeldForAlone.Values, h => h.Spun, h => h.NoTest, h => h.Margin,
+        var held = AloneRescore.MostDoubtfulFirst(sweep.Doubts.HeldForAlone.Values, h => h.Spun, h => h.NoTest, h => h.Margin,
                 h => h.M.Id)
             .ToList();
         if (held.Count == 0 || abort.IsCancellationRequested)
@@ -511,11 +511,11 @@ internal static class Rechecks
         var (ui, ledger, abort) = (suite.Ui, suite.Ledger, suite.Abort);
         var runSoFar = after.RunSoFar();
         var verifyInMemoryOnly = after.SnapshotsComparedInMemory();
-        var warm = sweep.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
+        var warm = sweep.Doubts.SnapshotKills.Values.OrderBy(k => k.M.Id).ToList();
         var cold = after.ColdOutcome.SnapshotKills.OrderBy(k => k.M.Id).ToList();
         // What withdrawn kills saw still says which tests write which files, so a survivor a collision passed is
         // still looked for, though they are no kills to re-decide.
-        var withdrawn = sweep.SnapshotWithdrawn.ToList();
+        var withdrawn = sweep.Doubts.SnapshotWithdrawn.ToList();
         if (!SnapshotFiles.RecheckEnabled || abort.IsCancellationRequested || warm.Count + cold.Count + withdrawn.Count == 0)
         {
             return;
@@ -544,30 +544,24 @@ internal static class Rechecks
         var warmLeft = warm.Where(k => !warmAlone.Failed.ContainsKey(k.M.Id)).Select(k => k.M).ToList();
         // A warm-first mutant is only through its named tests here. The recheck treats it as the
         // scoring sweep does: unscored until a cold run has replayed what ran outside a test.
-        var owedCold = Channel.CreateUnbounded<Mutant>();
+        var owedCold = new List<Mutant>();
         if (warmLeft.Count > 0)
         {
             // An off-flow kill is read a second time in a fresh worker here too, as in the scoring sweep.
             var priors = new SweepPriors { WarmFirst = after.Priors.WarmFirst, OffFlow = after.Priors.OffFlow };
-            await new WarmSweep(suite, warmLeft, SweepKind.SnapshotRecheck, priors, owedCold.Writer)
+            var recheck = new WarmSweep(suite, warmLeft, SweepKind.SnapshotRecheck, priors) { TracePhase = phase };
+            await recheck.RunAsync(1);
+            while (recheck.Cold.Queue.TryRead(out var m))
             {
-                TracePhase = phase
+                owedCold.Add(m);
             }
-                .RunAsync(1);
         }
 
-        owedCold.Writer.Complete();
         var warmTime = suite.Time.GetElapsedTime(began);
 
         // One at a time: these kills get no further recheck, so they mustn't be able to collide on a
         // .received. file the way the ones being re-decided here did.
-        var owedMutants = new List<Mutant>();
-        while (owedCold.Reader.TryRead(out var m))
-        {
-            owedMutants.Add(m);
-        }
-
-        var owed = await after.RunCold(owedMutants, 1, after.Route);
+        var owed = await after.RunCold(owedCold, 1, after.Route);
         // A cold run decided these, so the reports don't mark them first touch.
         foreach (var id in owed.Ran.Keys)
         {
@@ -689,7 +683,7 @@ internal static class Rechecks
         bool OutsideTests(Mutant m) => coverage.Map[m.Id].Contains(CoverageMap.Sentinel);
 
         // So does a mutant a fresh read sent on to a cold full-suite run: its survival is that run's.
-        bool DecidedCold(Mutant m) => OutsideTests(m) || sweep.KillRecheckCold.ContainsKey(m.Id);
+        bool DecidedCold(Mutant m) => OutsideTests(m) || sweep.Cold.WholeSuiteDecides(m.Id);
 
         var warm = after.Warm
             .Where(m => Open(m) && !DecidedCold(m) && coverage.Map[m.Id].Any(files.ContainsKey))

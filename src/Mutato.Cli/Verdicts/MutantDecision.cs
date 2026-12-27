@@ -144,12 +144,6 @@ internal sealed record Settlement(Settled Kind, Verdict Verdict, string Trace)
         get; init;
     }
 
-    /// <summary>The cold run's verdict is recorded in the history as cold.</summary>
-    public bool ColdVerdict
-    {
-        get; init;
-    }
-
     /// <summary>The kill a <see cref="Settled.Held"/> reading would have scored, which the alone pass decides.</summary>
     public Verdict HeldKill
     {
@@ -284,8 +278,7 @@ internal static class MutantDecision
             return new Settlement(Settled.ToCold, pending, "kill-recheck-unvouched")
             {
                 Cold = w.Fresh.FirstTouch ? ColdReason.FirstTouchRead
-                    : w.Fresh.Unreached ? ColdReason.Unreached : ColdReason.KillRecheck,
-                ColdVerdict = true
+                    : w.Fresh.Unreached ? ColdReason.Unreached : ColdReason.KillRecheck
             };
         }
 
@@ -371,8 +364,7 @@ internal static class MutantDecision
                 return new Settlement(Settled.ToCold, pending,
                     w.Fresh.UnreachedNever ? "unreached-fresh-never" : "kill-recheck-control")
                 {
-                    Cold = w.Fresh.Cold,
-                    ColdVerdict = true
+                    Cold = w.Fresh.Cold
                 };
             }
 
@@ -383,8 +375,7 @@ internal static class MutantDecision
                 // Recorded as a cold verdict, as a fresh read's unvouched kill is.
                 return new Settlement(Settled.ToCold, pending, "clean-replay-cold")
                 {
-                    Cold = ColdReason.CleanReplay,
-                    ColdVerdict = true
+                    Cold = ColdReason.CleanReplay
                 };
             }
 

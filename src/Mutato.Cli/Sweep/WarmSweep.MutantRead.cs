@@ -476,7 +476,7 @@ internal sealed partial class WarmSweep
             if (survivor.Unread)
             {
                 // Kept out of the history, so a later run reads it rather than reusing a pass that tested nothing.
-                sweep.Unread.TryAdd(m.Id, 0);
+                sweep.Doubts.Unread.TryAdd(m.Id, 0);
             }
 
             if (survivor.FirstTouchShelved)
@@ -686,7 +686,7 @@ internal sealed partial class WarmSweep
                 // baseline reaches that code once in ten returns, so the tests it breaks don't cover
                 // it). Only the whole suite tells the two apart, so a cold full-suite run decides, as it
                 // does a fresh read's unvouched kill.
-                if (sweep.coldQueue is not null && !sweep.auditPass && !sweep.abort.IsCancellationRequested)
+                if (sweep.CanSendCold && !sweep.auditPass)
                 {
                     cleanReplayToCold = true;
                 }
@@ -888,7 +888,7 @@ internal sealed partial class WarmSweep
                 if (firstReading && !DecidedFresh && !cleanReplayed && !overstayRedecided
                     && sweep.sharedFailures.TakeOnAbort(sharedKiller, sharedHash, m, sharedFile, lane.Worker.TraceId))
                 {
-                    sweep.SharedSuspects.Add(m);
+                    sweep.Doubts.SharedSuspects.Add(m);
                 }
 
                 return true;
@@ -919,7 +919,7 @@ internal sealed partial class WarmSweep
                 Interlocked.Increment(ref sweep.Reads.Redecided.SharedOverturned);
                 foreach (var taken in sweep.sharedFailures.Overturned(sharedKiller, sharedHash))
                 {
-                    sweep.SharedSuspects.Add(taken);
+                    sweep.Doubts.SharedSuspects.Add(taken);
                 }
             }
             else if (res is
@@ -971,18 +971,18 @@ internal sealed partial class WarmSweep
                 ? MutantDecision.FreshRead(res is not null, res?.Failed ?? 0, res?.Cancelled ?? false,
                     res is { } read && read.UnderRan(tests.Length), res?.KilledBy is not null)
                 : FreshReadEnd.Passed;
-            freshReadToCold = FreshRead && sweep.coldQueue is not null && !sweep.abort.IsCancellationRequested
+            freshReadToCold = FreshRead && sweep.CanSendCold
                 && freshEnd == FreshReadEnd.Unvouched;
             // An unreached survivor whose point didn't run in the fresh worker either: no cache explains
             // that, so its covering tests are the wrong ones, and passing them again tested nothing. The coverage
             // pass credited the point to them, but it ran under another test, or only after one: a host that
             // reported test boundaries late (NUnit3TestAdapter 3.10 charged a test's hits to the one before it), or
             // a test that reaches the code only when another ran first. Only the whole suite runs what reached it.
-            unreachedFreshToCold = sweep.coldQueue is not null && !sweep.abort.IsCancellationRequested
+            unreachedFreshToCold = sweep.CanSendCold
                 && (survivor.UnreachedFirstFresh
                     || (UnreachedRecheck && freshEnd == FreshReadEnd.Passed && res is { Reach.NeverRan: true }));
             freshReadToCold |= unreachedFreshToCold;
-            if (FreshRead && sweep.coldQueue is not null && !sweep.abort.IsCancellationRequested
+            if (FreshRead && sweep.CanSendCold
                 && freshEnd == FreshReadEnd.NamedKill && res is { KilledBy: { } recheckKiller }
                 && (!replayPassed || KillRecheckControlFails)
                 && !await VetKillerAloneAsync(recheckKiller))
@@ -1102,7 +1102,7 @@ internal sealed partial class WarmSweep
                 (res, tests, tmo) = (warmPass, warmTests, warmTmo);
                 fileReadVoided = true;
                 // The warm pass tested nothing, and a survivor is reused on sight: the next run reads it again.
-                sweep.Unread.TryAdd(m.Id, 0);
+                sweep.Doubts.Unread.TryAdd(m.Id, 0);
             }
         }
 
@@ -1214,12 +1214,11 @@ internal sealed partial class WarmSweep
             {
                 case Settled.ToCold:
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
-                    sweep.DeferToCold(m, unanswered.Verdict.Millis, unanswered.Cold,
-                        unanswered.ColdVerdict);
+                    sweep.Cold.Send(m, unanswered.Verdict.Millis, unanswered.Cold);
                     break;
                 case Settled.Held:
                     sweep.ledger.Record(m.Id, unanswered.Verdict);
-                    sweep.HeldForAlone[m.Id] = new HeldKill(m, envelope, unanswered.NoTest, unanswered.Margin,
+                    sweep.Doubts.HeldForAlone[m.Id] = new HeldKill(m, envelope, unanswered.NoTest, unanswered.Margin,
                         unanswered.HeldKill, Hard: true, unanswered.Spun, lastRun.Overstayed);
                     TraceVerdict(MutantStatus.Pending, unanswered.Trace, 0, 0);
                     break;
@@ -1260,7 +1259,7 @@ internal sealed partial class WarmSweep
             var settlement = MutantDecision.Settle(
                 new WarmReading(r, tests.Length, sweep.sweepKind, priors.WarmFirst, FreshReadFlags(),
                     cleanReplayToCold, lane.Worker.ReportsProgress, lastRun.TestStarted,
-                    sweep.requeuedOnce.ContainsKey(m.Id), sweep.HeldForAlone.ContainsKey(m.Id), sweep.Runs.LanesMax > 1,
+                    sweep.requeuedOnce.ContainsKey(m.Id), sweep.Doubts.HeldForAlone.ContainsKey(m.Id), sweep.Runs.LanesMax > 1,
                     path, tmo, ReadMs,
                     WarmKills.TimeoutOverrun(lastRunMs, tmo, expectedMs, OverstayOverrun()), leftOut),
                 BesideSpin);
@@ -1289,20 +1288,11 @@ internal sealed partial class WarmSweep
             {
                 case Settled.ToCold:
                     TraceVerdict(status, settlement.Trace, r.Passed, r.Failed);
-                    if (settlement.Cold == ColdReason.CleanReplay)
-                    {
-                        sweep.CleanReplayCold.TryAdd(m.Id, 0);
-                    }
-
-                    sweep.DeferToCold(
-                        m,
-                        settlement.Verdict.Millis,
-                        settlement.Cold,
-                        settlement.ColdVerdict);
+                    sweep.Cold.Send(m, settlement.Verdict.Millis, settlement.Cold);
                     break;
                 case Settled.Held:
                     sweep.ledger.Record(m.Id, settlement.Verdict);
-                    sweep.HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, settlement.Margin, settlement.HeldKill,
+                    sweep.Doubts.HeldForAlone[m.Id] = new HeldKill(m, envelope, NoTest: false, settlement.Margin, settlement.HeldKill,
                         Hard: false, settlement.Spun, r.KilledBy);
                     TraceVerdict(status, settlement.Trace, r.Passed, r.Failed);
                     break;
@@ -1322,7 +1312,7 @@ internal sealed partial class WarmSweep
                         && !sweep.requeuedOnce.ContainsKey(m.Id));
                     if (settlement.SnapshotKill)
                     {
-                        sweep.SnapshotKills[m.Id] = new SnapshotKill(m,
+                        sweep.Doubts.SnapshotKills[m.Id] = new SnapshotKill(m,
                             r.KilledBy is { } uid ? [(uid, r.SnapshotFile!)] : [], SuiteFinished: false);
                     }
 

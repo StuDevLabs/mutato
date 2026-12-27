@@ -133,17 +133,9 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 offFlow.Concat(warmFirst).Select(m => m.Id).Where(priors.KillReadTwice).ToHashSet(), survivorDecision),
         };
 
-        // Everything the cold phase will run. It stays open through the warm sweep, because a
-        // warm-first mutant only joins it by surviving there.
-        var coldQueue = Channel.CreateUnbounded<Mutant>();
-        foreach (var m in cold)
-        {
-            coldQueue.Writer.TryWrite(m);
-        }
-
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
         var swept = new SweptSuite(pool, ui, coverage, plan.TimeoutSec, baseline.SuiteWallMs, ledger, abort.Token);
-        var sweep = new WarmSweep(swept, warmCovered, SweepKind.Scoring, priors, coldQueue.Writer, fileSiblings)
+        var sweep = new WarmSweep(swept, warmCovered, SweepKind.Scoring, priors, fileSiblings)
         {
             // The host the workers really built, since a TUnit host can fall back to the MTP one.
             SharedFailuresOn = SharedFailureRecheck.OnFor(historyHost,
@@ -155,6 +147,11 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 : 0),
         };
         Warm = sweep;
+        foreach (var m in cold)
+        {
+            sweep.Cold.SendRouted(m);
+        }
+
         // The prediction's second term, said out loud. It is measured per run, so it is
         // the one budget input that varies with the machine the coverage pass happened to land
         // on — and a term nobody can see is a term nobody can check against what reruns cost.
@@ -279,7 +276,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         // A mutant a warm lane sent on from a fresh worker says so: it isn't first-touch.
         Func<Mutant, string> route = m => VerdictReason.ColdRoute(m.MethodName == ".cctor", m.IsStaticInit,
             coverage.Map.TryGetValue(m.Id, out var u) && u.Contains(CoverageMap.Sentinel), m.IsLazyInit,
-            freshInDoubt: sweep.KillRecheckCold.ContainsKey(m.Id), underTypeInit: covered.TypeInitFirst.Contains(m.Id));
+            freshInDoubt: sweep.Cold.WholeSuiteDecides(m.Id), underTypeInit: covered.TypeInitFirst.Contains(m.Id));
         var coldPhase = RunTrace.Phase(run, "cold");
         // A known killer is tried alone only where a cold run costs well over the fresh worker that tries it: about
         // three worker starts (its own, the unmutated check's share, the run), and a miss pays for both: on a suite
@@ -315,7 +312,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             {
                 // A clean replay's fresh pass came here for the whole suite: a test that kills it alone in a
                 // fresh worker, where nothing ran before it, isn't the question it was sent with.
-                if (sweep.CleanReplayCold.ContainsKey(m.Id))
+                if (sweep.Cold.SentFor(m.Id) == ColdReason.CleanReplay)
                 {
                     span?.SetTag("probe", "clean-replay");
                     return null;
@@ -351,7 +348,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                     ? new FreshKill(probed.Uid, probed.Detail, "a likely killer")
                     : null;
             };
-        var coldTask = EndsPhase(ColdSweep.RunAsync(coldQueue.Reader, ui, pool, effHost, tests, testDir, plan.Selection, baseline.Passed,
+        var coldTask = EndsPhase(ColdSweep.RunAsync(sweep.Cold.Queue, ui, pool, effHost, tests, testDir, plan.Selection, baseline.Passed,
             plan.ColdSlots, coldAdmission, coldBudget, ledger, route, abort.Token, trace: coldPhase, freshKill: freshKill,
             uidOfPrinted: name => coverage.Names.ResolvePrinted(name) is [var only] ? only : null), coldPhase);
 
@@ -394,15 +391,14 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
                 reserveLane);
             if (pendingRecheck is not null)
             {
-                await ReconcileRecheckAsync(pendingRecheck, recheckNotify!, sweep, coldQueue.Writer, warmById, ui,
+                await ReconcileRecheckAsync(pendingRecheck, recheckNotify!, sweep, warmById, ui,
                     abort.Token);
             }
         }
         finally
         {
-            sweep.CloseRecheckNotifications();
+            sweep.Cold.Complete();
             pendingRecheck?.Cancel();
-            coldQueue.Writer.Complete();
             warmPhase?.Stop();
             laneSweep.Value = null;
         }
@@ -431,8 +427,8 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         (Audit, AuditRecycles) = await Rechecks.IsolationAuditAsync(
             swept,
             warmCovered.Where(
-                m => !priors.WarmFirst.Contains(m.Id) && !sweep.KillRecheckCold.ContainsKey(m.Id)
-                    && !sweep.ReroutedCold.ContainsKey(m.Id)).ToList(),
+                m => !priors.WarmFirst.Contains(m.Id) && !sweep.Cold.WholeSuiteDecides(m.Id)
+                    && !sweep.Cold.IsRerouted(m.Id)).ToList(),
             plan.AuditPercent,
             plan.Workers,
             run,
@@ -506,12 +502,12 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
     /// mutants go to the still-open cold queue, over-budget warm survivors get their fresh first-touch read, and
     /// narrowed survivors re-run against all covering tests if the suite failed idempotence.</summary>
     private async Task ReconcileRecheckAsync(PendingRecheck pending, Task recheckNotify, WarmSweep sweep,
-        ChannelWriter<Mutant> coldQueue, Dictionary<int, Mutant> warmById, RunUi ui, CancellationToken abort)
+        Dictionary<int, Mutant> warmById, RunUi ui, CancellationToken abort)
     {
         var outcome = await pending.Completion;
-        // Wait for any mid-sweep notification to finish and close further notifications before reconciling coldQueue.
+        // It may still be telling the sweep.
         await recheckNotify;
-        sweep.CloseRecheckNotifications();
+        sweep.Cold.LanesDone();
         var resolved = covered.ApplyRecheck(outcome, ui, abort.IsCancellationRequested);
         var ledger = suite.Ledger;
 
@@ -527,26 +523,8 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
 
         foreach (var m in resolved.ReroutedCold)
         {
-            sweep.ReroutedCold.TryAdd(m.Id, 0);
             WithdrawReuse(m.Id);
-            if (sweep.SentToCold.ContainsKey(m.Id))
-            {
-                // Its cold run counts as the reroute's now, not as its warm read's.
-                sweep.UncountSentToCold(m.Id);
-                continue;
-            }
-            if (!sweep.QueuedByRecheck.ContainsKey(m.Id))
-            {
-                sweep.HeldForAlone.TryRemove(m.Id, out _);
-                sweep.SnapshotKills.TryRemove(m.Id, out _);
-                sweep.Unread.TryRemove(m.Id, out _);
-                if (!abort.IsCancellationRequested)
-                {
-                    ledger.Record(m.Id, MutantStatus.Pending);
-                    ui.ColdQueued(m);
-                    coldQueue.TryWrite(m);
-                }
-            }
+            sweep.Cold.Reroute(m, readHere: warmById.ContainsKey(m.Id));
         }
 
         sweep.SetFirstTouchLeftWarm(resolved.Scan.LeftWarm);
@@ -555,7 +533,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
             var lateLeftWarm = resolved.Scan.LeftWarm
                 .Where(id => warmById.ContainsKey(id)
                     && !sweep.FirstTouchReadAttempted.ContainsKey(id)
-                    && !sweep.SentToCold.ContainsKey(id)
+                    && sweep.Cold.SentFor(id) is null
                     && ledger.StatusOf(id) == MutantStatus.Survived)
                 .Select(id => warmById[id])
                 .ToList();

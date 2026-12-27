@@ -1,4 +1,3 @@
-using System.Threading.Channels;
 using Mutato;
 using Mutato.Cli;
 
@@ -24,7 +23,6 @@ internal sealed class SweepScenario
 {
     private readonly SimulatedSuite suite = new();
     private readonly CancellationTokenSource stop = new();
-    private readonly Channel<Mutant> cold = Channel.CreateUnbounded<Mutant>();
     private readonly VerdictLedger ledger = new();
     private WarmSweep? sweep;
     private SweptSuite swept = null!;
@@ -88,7 +86,7 @@ internal sealed class SweepScenario
     {
         await Sweep.RunAsync(Lanes);
         var toCold = suite.Mutants.Where(m => m.Cold).Select(m => m.Mutant).ToList();
-        while (cold.Reader.TryRead(out var m))
+        while (Sweep.Cold.Queue.TryRead(out var m))
         {
             toCold.Add(m);
         }
@@ -138,7 +136,7 @@ internal sealed class SweepScenario
     private string Story()
     {
         var toCold = new List<int>();
-        while (cold.Reader.TryRead(out var m))
+        while (Sweep.Cold.Queue.TryRead(out var m))
         {
             toCold.Add(m.Id);
         }
@@ -156,17 +154,17 @@ internal sealed class SweepScenario
             MutantStatus.Killed when verdict.InferredReason is { } inferred => $"killed, {inferred}{path}",
             MutantStatus.Killed => $"killed by {verdict.KilledBy ?? "no named test"}{path}",
             MutantStatus.Survived => $"survived{path}",
-            _ when Sweep.SentToCold.TryGetValue(m.Id, out var why) => $"left to a cold run ({why})",
+            _ when Sweep.Cold.SentFor(m.Id) is { } why => $"left to a cold run ({why})",
             _ when sentToCold > 0 => "left to a cold run",
             _ when verdict.Reason is not null => $"unscored{path}",
-            _ when Sweep.HeldForAlone.ContainsKey(m.Id) => "held, to be read alone",
+            _ when Sweep.Doubts.HeldForAlone.ContainsKey(m.Id) => "held, to be read alone",
             _ => "unscored",
         };
         return ending
             + (sentToCold > 1 ? $", queued {sentToCold} times" : "")
             + (verdict.Unconfirmed ? ", unconfirmed" : "")
-            + (Sweep.SnapshotKills.ContainsKey(m.Id) ? ", to be read again alone" : "")
-            + (Sweep.Unread.ContainsKey(m.Id) ? ", to be read again next run" : "");
+            + (Sweep.Doubts.SnapshotKills.ContainsKey(m.Id) ? ", to be read again alone" : "")
+            + (Sweep.Doubts.Unread.ContainsKey(m.Id) ? ", to be read again next run" : "");
     }
 
     private WarmSweep Build()
@@ -196,7 +194,7 @@ internal sealed class SweepScenario
         swept = new SweptSuite(suite, new CapturingUi(), Coverage(), TimeoutSec: 10, WallMs: suite.Tests.Sum(t => t.Ms),
             ledger, stop.Token);
         return new WarmSweep(swept, [.. suite.Mutants.Where(m => !m.Reused && !m.Cold).Select(m => m.Mutant)],
-            SweepKind.Scoring, priors, cold.Writer)
+            SweepKind.Scoring, priors)
         {
             SharedFailuresOn = ChecksRepeatedFailures,
             FirstTouchLeftWarm = Those(m => m.FirstTouchLeftWarm),
