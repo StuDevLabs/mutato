@@ -13,10 +13,13 @@ public class ColdCountTests
 {
     [Test, NotInParallel("fixture:TUnitColdCount")]
     [Arguments(null, null)]
+    // In CI the runner colours its summary, even into a pipe.
+    [Arguments(null, null, true)]
     [Arguments("--test-class", "TUnitColdCount.Tests.LimitsTests")]
     // The same scope as an exclusion; the cold exec's tree filter must still run exactly the baseline's tests.
     [Arguments("--exclude-test-class", "OtherTests")]
-    public async Task A_green_fail_fast_run_with_the_full_count_is_not_re_run(string? flag, string? value)
+    public async Task A_green_fail_fast_run_with_the_full_count_is_not_re_run(string? flag, string? value,
+        bool ci = false)
     {
         Harness.CleanFixture("TUnitColdCount");
         var fx = Harness.Fixture("TUnitColdCount");
@@ -28,7 +31,9 @@ public class ColdCountTests
             "--json", report,
             "--workers", "2",
         ];
-        var r = Harness.Mutate("TUnitColdCount", flag is null ? args : [.. args, flag, value!]);
+        // The harness sets NO_COLOR, which would keep the colour out.
+        var env = ci ? new Dictionary<string, string> { ["CI"] = "true", ["NO_COLOR"] = "" } : null;
+        var r = Harness.Mutate("TUnitColdCount", env, flag is null ? args : [.. args, flag, value!]);
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.StdOut).Contains("baseline green").Because(r.Merged);

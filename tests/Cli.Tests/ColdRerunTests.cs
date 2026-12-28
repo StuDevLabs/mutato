@@ -27,6 +27,18 @@ public class ColdRerunTests
     public async Task The_full_count_needs_no_re_run() =>
         await Assert.That(Why(Summary(1402, 0, 1402, 0), 1402)).IsNull();
 
+    /// <summary>What Microsoft.Testing.Platform prints when <c>CI</c> or <c>GITHUB_ACTIONS</c> is set, even into a
+    /// pipe: a colour code opens the summary line and most of its counts.</summary>
+    [Test]
+    public async Task A_coloured_full_count_needs_no_re_run() =>
+        await Assert.That(Why(
+            "\e[32mTest run summary: Passed!\e[90m - \e[m/x/Suite.Tests.dll (net10.0|x64)\n"
+            + "\e[m  total: 8\n"
+            + "  failed: 0\n"
+            + "\e[32m  succeeded: 6\n"
+            + "\e[m\e[33m  skipped: 2\n"
+            + "\e[m  duration: 89ms\n", 6)).IsNull();
+
     /// <summary>The baseline counts passes only, so skipped tests in the summary don't count against it.
     /// TUnit reports a [Skip] test under skipped and leaves an [Explicit] one out.</summary>
     [Test]
@@ -81,6 +93,13 @@ public class ColdRerunTests
     public async Task A_partial_later_summary_re_runs() =>
         await Assert.That(Why(Summary(8, 0, 6, 2) + "\nTest run summary: Passed!\n  total: 8\n", 6))
             .IsEqualTo("no test summary");
+
+    /// <summary>An unterminated title sequence hides the rest of its own line at most, never the failure after it.</summary>
+    [Test]
+    public async Task An_escape_left_open_does_not_hide_the_lines_after_it() =>
+        await Assert.That(Why(
+            "\e]0;title\nTest execution stopped due to fail-fast.\n\a" + Summary(1402, 0, 1402, 0), 1402))
+            .IsEqualTo("fail-fast stopped the run");
 
     [Test]
     public async Task A_run_fail_fast_stopped_re_runs_even_with_a_full_count() =>
