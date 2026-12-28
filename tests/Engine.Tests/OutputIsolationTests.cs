@@ -26,7 +26,11 @@ namespace Engine.Tests;
 /// the instrument build on machine-rewritten code the real build never sees. A
 /// <c>root = true</c> .editorconfig in the mutant directory cuts the lookup chain.
 ///
-/// Both halves ride ONE build+mutate: they assert on different corners of the same isolated tree,
+/// The user's NuGet restore stays as it was too: the private build reads it, and NuGet writes project.assets.json again
+/// when a property it hashes differs from the user's, after which the next normal build is no longer up to date. The
+/// fixture copy treats warnings as errors, which mutato's build turns off, and which NuGet hashes.
+///
+/// All of it rides ONE build+mutate: they assert on different corners of the same isolated tree,
 /// and a second fixture copy would buy nothing but another parallel pipeline on CI's cores.
 /// </summary>
 [NotInParallel("fixture-copy:OutputIsolation")]
@@ -39,6 +43,8 @@ public class OutputIsolationTests
         // gets its own tree and its own parallel lane.
         var fx = Harness.CopyFixture("KnownVerdicts", "output-isolation-fixture");
         var testsProj = Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj");
+        File.WriteAllText(Path.Combine(fx, "Directory.Build.props"),
+            "<Project><PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>");
 
         // 1. A pristine build, exactly as the fixture's own CI would produce it.
         var build = Harness.DotNet(fx, "build", testsProj);
@@ -57,6 +63,9 @@ public class OutputIsolationTests
             await Assert.That(File.Exists(dll)).IsTrue().Because("pristine build did not produce: " + dll);
         }
         var before = pristine.Select(Sha256).ToList();
+        var restores = new[] { "KnownVerdicts", "KnownVerdicts.Tests" }
+            .Select(project => Path.Combine(fx, project, "obj", "project.assets.json")).ToList();
+        var restored = restores.Select(File.GetLastWriteTimeUtc).ToList();
 
         // 2. --baseline-only still performs the full single-pass instrumented build, so it
         // exercises the emission path without paying for a sweep.
@@ -82,6 +91,14 @@ public class OutputIsolationTests
             await Assert.That(Sha256(dll)).IsEqualTo(hash).Because(
                 $"mutato modified the target's real build output ({dll}) — a later Debug "
               + "pack/publish would ship mutants (#160)");
+        }
+
+        // Nor was the restore those builds came from written again, which would leave them out of date.
+        foreach (var (assets, written) in restores.Zip(restored))
+        {
+            await Assert.That(File.Exists(assets)).IsTrue().Because("the pristine build wrote no " + assets);
+            await Assert.That(File.GetLastWriteTimeUtc(assets)).IsEqualTo(written)
+                .Because($"mutato restored over the user's own restore ({assets}):\n" + r.Merged);
         }
 
         // 5. …and the sources that assembly was compiled FROM are in the same isolated tree,
