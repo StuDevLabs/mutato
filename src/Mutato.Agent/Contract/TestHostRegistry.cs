@@ -287,8 +287,37 @@ internal static class TestHostRegistry
     /// resolved to among <paramref name="tests"/> rather than passing its patterns on (see
     /// <see cref="TestSelection"/>). Passing xUnit's native `-class` to an MTP assembly (TUnit, or xUnit v3 built
     /// for MTP) makes it reject the option and exit non-zero, scoring the mutant Killed spuriously; an unknown
-    /// runner gets nothing, which the run refuses before it starts (<see cref="ColdExecCanFilter"/>).</summary>
+    /// runner gets nothing, which the run refuses before it starts (<see cref="ColdExecCanFilter"/>). A filter too long
+    /// for a command line (<see cref="MaxArgumentBytes"/>, <see cref="MaxFilterBytes"/>) is refused too, as the exec
+    /// would fail to start on every cold mutant.</summary>
     public static string[] ColdExecFilterArgs(string testDir, TestSelection selection, TestCandidates tests)
+    {
+        var args = ColdExecFilterSpelling(testDir, selection, tests);
+        var longest = args.Length == 0 ? 0 : args.Max(System.Text.Encoding.UTF8.GetByteCount);
+        var total = args.Sum(a => System.Text.Encoding.UTF8.GetByteCount(a) + 1);
+        if (longest > MaxArgumentBytes || total > MaxFilterBytes)
+        {
+            throw new InvalidOperationException(
+                $"{selection.Describe()} can't be passed to the cold runs: they name the test classes it resolves to on the "
+                + $"test runner's command line, here {total:N0} bytes"
+                + (longest > MaxArgumentBytes
+                    ? $" in one argument, over the {MaxArgumentBytes:N0} an argument can hold"
+                    : $", over the {MaxFilterBytes:N0} mutato allows them")
+                + ". Select fewer classes, or leave fewer out: the filter names whichever side is shorter");
+        }
+
+        return args;
+    }
+
+    /// <summary>The longest argument a cold exec is given: Linux's MAX_ARG_STRLEN (32 pages), less the string's
+    /// terminating NUL. A longer one fails the process start with E2BIG.</summary>
+    public const int MaxArgumentBytes = 128 * 1024 - 1;
+
+    /// <summary>The most the filter may add to a cold exec's command line, NULs counted: half of macOS's ARG_MAX
+    /// (1 MiB, the tightest of the platforms), which the environment and the rest of the command share.</summary>
+    public const int MaxFilterBytes = 512 * 1024;
+
+    private static string[] ColdExecFilterSpelling(string testDir, TestSelection selection, TestCandidates tests)
     {
         // TUnit first, as in Resolve: its engine means a TUnit entry point, while xunit.v3.core beside it is some
         // reference's dependency (mutato's own Cli.Tests), and TUnit rejects xUnit's `-class`.
