@@ -186,6 +186,29 @@ public class CoverageMapTests
         }
     }
 
+    [Test]
+    public async Task An_off_flow_row_names_the_tests_that_reached_it_only_that_way()
+    {
+        var cov = Temp(
+            "1\tTestA\tTestB\t" + MutantContext.OffFlow + "\t" + MutantContext.OffFlowOnly("TestB"),
+            "2\tTestA\t" + MutantContext.OffFlow,
+            "3\t~TestC");
+        try
+        {
+            var data = CoverageMap.Load(cov);
+            await Assert.That(data.Map[1]).IsEquivalentTo(new[] { "TestA", "TestB" });
+            await Assert.That(data.OffFlow[1]).IsEquivalentTo(new[] { "TestB" });
+            await Assert.That(data.OffFlow[2]).IsEmpty();
+            // A uid that only looks like a mark.
+            await Assert.That(data.Map[3]).IsEquivalentTo(new[] { "~TestC" });
+            await Assert.That(data.OffFlow.Keys).IsEquivalentTo(new[] { 1, 2 });
+        }
+        finally
+        {
+            File.Delete(cov);
+        }
+    }
+
     /// <summary>A mutant the coverage pass saw run under a type initializer is credited only to the test that
     /// triggered it, while every later test reads the value that code cached. It runs warm first on its named tests, and
     /// a survivor goes on to a cold full-suite run. One the first-touch scan found is that scan's to decide.</summary>

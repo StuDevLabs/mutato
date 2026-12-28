@@ -166,7 +166,9 @@ whoever asks, and its warm verdict is withdrawn when it goes.
 A coverage hit where its test's async flow doesn't reach (a pool thread under
 `ExecutionContext.SuppressFlow`, a timer), on a host that runs one test at a time and so knows
 which test is running. It is attributed to that test, and its mutant is scored warm with no cold
-one-shot; a kill is read a second time in a fresh worker. A hit with no test running stays `*`,
+one-shot. A kill by a test that reached the mutant only off its own flow, or one that names no test, is read a second
+time in a fresh worker: work an earlier test left running could have caused it. A kill by a test that also reached it on
+its own flow stands like any other. A hit with no test running stays `*`,
 outside any test context, and still owes the cold one-shot, unless it is a **fixture hit**.
 _Avoid_: star hit (that is the hit with no test running)
 

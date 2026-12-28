@@ -24,12 +24,17 @@ internal sealed record CoverageData(
     public bool ReachedNothing => Map.Values.All(uids => uids.Length == 0);
 
     /// <summary>Mutants with a hit that ran off its test's async flow, attributed to the test the host
-    /// was running at the time (<see cref="MutantContext.RunningTest"/>). That test is in
-    /// <see cref="Map"/>; the marker itself isn't.</summary>
-    public HashSet<int> OffFlow
+    /// was running at the time (<see cref="MutantContext.RunningTest"/>), each with the tests that reached it only
+    /// that way: none when each of them reached it on its own flow too. Those tests are in <see cref="Map"/>; the
+    /// markers themselves aren't.</summary>
+    public Dictionary<int, string[]> OffFlow
     {
         get; init;
     } = new();
+
+    /// <summary><see cref="OffFlow"/> for <paramref name="mutants"/> alone.</summary>
+    public IReadOnlyDictionary<int, string[]> OffFlowOf(IEnumerable<Mutant> mutants) =>
+        mutants.ToDictionary(m => m.Id, m => OffFlow[m.Id]);
 
     /// <summary>Mutants the coverage pass saw run under a type initializer, beside whichever test triggered it
     /// (<see cref="MutantContext.TypeInit"/>). What that code built there is cached for the process, so tests that only
@@ -113,22 +118,25 @@ internal static class CoverageMap
     public static CoverageData Load(string covFile)
     {
         var map = new Dictionary<int, string[]>();
-        var offFlow = new HashSet<int>();
+        var offFlow = new Dictionary<int, string[]>();
         var typeInit = new HashSet<int>();
         foreach (var l in File.ReadLines(covFile))
         {
             var sp = l.Split('\t');
             var id = int.Parse(sp[0]);
-            var uids = sp.Skip(1).Where(s => s.Length > 0).ToArray();
-            if (uids.Contains(MutantContext.OffFlow))
-            {
-                offFlow.Add(id);
-            }
-            if (uids.Contains(MutantContext.TypeInit))
+            var uids = sp.Skip(1).Where(s => s.Length > 0).ToHashSet(StringComparer.Ordinal);
+            if (uids.Remove(MutantContext.TypeInit))
             {
                 typeInit.Add(id);
             }
-            map[id] = uids.Where(u => u != MutantContext.OffFlow && u != MutantContext.TypeInit).ToArray();
+            if (uids.Remove(MutantContext.OffFlow))
+            {
+                // The mark counts only beside its test, so a uid that starts like one stays a uid.
+                var only = uids.Where(u => uids.Contains(MutantContext.OffFlowOnly(u))).ToArray();
+                uids.ExceptWith(only.Select(MutantContext.OffFlowOnly));
+                offFlow[id] = only;
+            }
+            map[id] = [.. uids];
         }
         var caseMs = new Dictionary<string, double>();
         if (File.Exists(covFile + ".time"))
@@ -236,7 +244,7 @@ internal static class CoverageMap
             {
                 warmFirst.Add(m);
             }
-            else if (coverage.OffFlow.Contains(m.Id))
+            else if (coverage.OffFlow.ContainsKey(m.Id))
             {
                 offFlow.Add(m);
             }

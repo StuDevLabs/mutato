@@ -121,7 +121,7 @@ internal sealed class SuiteRoutes
         {
             RouteOf[id] = HistoryRoute.Warm;
         }
-        OffFlow.AddRange(WarmFirst.Where(m => leftWarm.Contains(m.Id) && coverage.OffFlow.Contains(m.Id)));
+        OffFlow.AddRange(WarmFirst.Where(m => leftWarm.Contains(m.Id) && coverage.OffFlow.ContainsKey(m.Id)));
         WarmFirst.RemoveAll(m => leftWarm.Contains(m.Id));
 
         bool Stays(int id) => !moved.Contains(id) && !leftWarm.Contains(id);
@@ -215,8 +215,8 @@ internal sealed class SuiteRoutes
         firstTouch.Apply(ui);
 
         // After the scan: one it just moved cold is decided there and has nothing to confirm.
-        // Off-flow kills still repeat in a fresh worker, as warm-first ones do: this is pooled-context
-        // code, where a lane's leftovers are likeliest to show.
+        // A kill by a test that reached its mutant only off its own flow still repeats in a fresh worker, as
+        // warm-first ones do: work an earlier test left running in the lane could have reached it instead.
         var (warmFirst, offFlow) = CoverageMap.RouteByAttribution(
             warm,
             typeInitFirst ? coverage : coverage with { TypeInit = new HashSet<int>() },

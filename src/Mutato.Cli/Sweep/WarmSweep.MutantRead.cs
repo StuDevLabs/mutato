@@ -262,7 +262,7 @@ internal sealed partial class WarmSweep
         // replayed (not re-read fresh first, not already trusted by history, and no covering test known unreplayable).
         private bool CanInlineReplayFirst(bool ranFresh) =>
             CleanReplayOn && sweep.ChecksReadings
-            && (ranFresh || (!priors.RereadKill && !priors.SurvivedLastRun))
+            && (ranFresh || (!priors.RereadsAnyKill(covering.Length) && !priors.SurvivedLastRun))
             && ((ranFresh && priors.SurvivedLastRun)
                 || !priors.KillSeenBefore)
             && AllReplayable();
@@ -603,6 +603,7 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
+            var firstKiller = res.Killer;
             RunKillerFirst();
 
             if (!await ReadAsync(cleanReplay: CanInlineReplayFresh()))
@@ -610,7 +611,29 @@ internal sealed partial class WarmSweep
                 return false;
             }
 
+            if (!warmFirst)
+            {
+                CountOffFlowReread(firstKiller);
+            }
+
             return true;
+        }
+
+        private void CountOffFlowReread(string? firstKiller)
+        {
+            if (res.AllPassed(tests.Count))
+            {
+                Interlocked.Increment(ref sweep.Runs.OffFlowPassed);
+            }
+            else if (res.Killer is not { } killer)
+            {
+                Interlocked.Increment(ref sweep.Runs.OffFlowNoKiller);
+            }
+            else
+            {
+                Interlocked.Increment(ref killer == firstKiller ? ref sweep.Runs.OffFlowSameKiller
+                    : ref sweep.Runs.OffFlowOtherKiller);
+            }
         }
 
         // Clean replay (KillTrust.Replay): the kill's failing test runs again in this worker with no mutant active.

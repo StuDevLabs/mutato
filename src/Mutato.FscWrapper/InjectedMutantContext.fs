@@ -161,7 +161,8 @@ module internal MutantContext =
         with _ ->
             "*"
 
-    // Caller holds gate. "~" is the C# copy's OffFlow, recorded beside a test that came from RunningTest.
+    // Caller holds gate. "~" is the C# copy's OffFlow, recorded beside a test that came from RunningTest, and "~" before
+    // the test's id its OffFlowOnly, there until the test hits the mutant on its own flow.
     let private record (mutantId: int) (test: string) (offFlow: bool) =
         let set =
             match coverage.TryGetValue mutantId with
@@ -171,10 +172,15 @@ module internal MutantContext =
                 coverage.[mutantId] <- set
                 set
 
-        set.Add test |> ignore
+        let added = set.Add test
 
         if offFlow then
             set.Add "~" |> ignore
+
+            if added then
+                set.Add("~" + test) |> ignore
+        elif not added then
+            set.Remove("~" + test) |> ignore
 
     // The C# copy's MarkSeen: the second unmutated pass records each mutant that ran once, under no test.
     let private markSeen (mutantId: int) =
