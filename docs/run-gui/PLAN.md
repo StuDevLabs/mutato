@@ -147,7 +147,7 @@ without a lockstep release. `hello.schema` changes only for breaking changes.
 
 ```
 gui/                       its own cargo workspace, outside the .NET solution
-  Cargo.toml               rune pinned to one `dev` rev + its 9 [patch.crates-io] entries
+  Cargo.toml               rune pinned to one `dev` rev
   crates/gui-model/        no Rune dependency: feed types, reducer, RunModel, layout maths
   crates/mutato-gui/       Rune views, stdin reader, --replay, abort back-channel
   feeds/                   recorded feeds for replay and tests
