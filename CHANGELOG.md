@@ -4,6 +4,27 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.14 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **`--exclude-test-class` works on large TUnit suites.** Leaving out one class passed the names of all
+  the others on the command line. On a suite the size of Brighter's core tests that was too long for
+  Linux, so the run crashed with "Argument list too long" when it reached the cold runs. It now passes
+  only the class left out. If a selection is still too long, on TUnit or xUnit v3, the run says so
+  before it starts. (#1150, #1149)
+- **TUnit classes with special characters in their names are selected correctly.** An F# class named
+  ``A|B`` was read as "A or B". (#1150)
+- **Less CPU on TUnit suites with background threads.** When one test reached a mutant from a
+  background thread, every kill of that mutant was checked again in a fresh worker. Now only kills by
+  tests that reached it solely that way are, along with hangs and timeouts. Over two runs each,
+  Brighter used about 13% less CPU and Kevlar about 20% less, with no consistent change in verdicts;
+  Brighter's runs took as long as before. The summary now says how those checks ended. (#1146)
+
+The first run after this update reuses no verdicts from earlier runs.
+
 ## 0.9.13 (2026-12)
 
 ```bash
