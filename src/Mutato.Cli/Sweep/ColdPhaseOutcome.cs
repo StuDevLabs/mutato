@@ -12,7 +12,7 @@ internal sealed class ColdPhaseOutcome
     public int Stalled => stalled;
     public int Deadline => deadline;
     /// <summary>Apparent survivors from a fail-fast cold run that were re-run without it, because
-    /// a torn-down session can report green (see the confirmation in the cold phase).</summary>
+    /// a green exit alone doesn't show that every test ran (see the confirmation in the cold phase).</summary>
     public int BailRechecks => bailRechecks;
     /// <summary>Why each of <see cref="BailRechecks"/> ran: <see cref="ColdOutput.WhyRerun"/>, by count.</summary>
     public readonly ConcurrentDictionary<string, int> BailRecheckReasons = new();

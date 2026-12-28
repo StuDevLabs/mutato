@@ -452,9 +452,9 @@ internal static class ColdSweep
 
                 var (verdict, collision) = await RunOneAsync(withBail: execBail.Length > 0);
                 // The warm loop's invariant, spelled for a process (WarmHostLoop's fail-fast rerun,
-                // MtpHost.FailFastMayDropFailure): a fail-fast abort can tear the session down before
-                // the failing result reaches the consumer AND before the EXIT CODE reflects it, which
-                // reads here as a clean green — a spurious SURVIVED. The warm path notices via
+                // MtpHost.FailFastMayDropFailure): in process, a fail-fast abort can tear the session down
+                // before the failing result reaches the consumer. An exit code that missed the failure the
+                // same way would read here as a clean green — a spurious SURVIVED. The warm path notices via
                 // `Passed < requested`; here the runner's own summary gives the same count, and a run
                 // that passed as many tests as the baseline, failing none, dropped nothing. Anything
                 // less certain (no summary, a short or different count) is re-run exhaustively. Kills
