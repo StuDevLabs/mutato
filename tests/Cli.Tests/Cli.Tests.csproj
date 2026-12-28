@@ -14,7 +14,7 @@
     <!-- A fake clock for the code that reads time through a TimeProvider. -->
     <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.0.1" />
     <!-- Compiles the small test assemblies TestCodeFingerprintTests reads. -->
-    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.12.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
     <!-- Runs the HTML report's script. -->
     <PackageReference Include="Jint" Version="4.18.2" />
     <!-- The types the xUnit and VSTest drivers' tests build their inputs from. -->
