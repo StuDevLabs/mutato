@@ -117,6 +117,11 @@
       "enabled": false
     },
     {
+      "description": "XunitV3FourFidelity deliberately pins xunit.v3 4.0.0, Mutato.XunitDriver's compile-time floor: the fixture also proves a suite at that floor binds (guarded by XunitV3FourFidelityTests). XunitV3Four takes the newer 4.x releases.",
+      "matchFileNames": ["tests/fixtures/XunitV3FourFidelity/**"],
+      "enabled": false
+    },
+    {
       "description": "Mutato.Xunit3Driver's xUnit pin is a compile-time floor, the first 3.x release: the driver binds the suite's own xUnit, so a 3.x suite older than the pin can't bind.",
       "matchFileNames": ["src/Mutato.Xunit3Driver/**"],
       "enabled": false

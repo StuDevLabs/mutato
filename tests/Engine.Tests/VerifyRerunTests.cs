@@ -40,11 +40,13 @@ public class VerifyRerunTests
     }
 
     [Test, NotInParallel("fixture:VerifyRerun")]
-    [Arguments("VerifyRerun.XunitV3.Tests")] // native xUnit v3 host, default ALC
-    [Arguments("VerifyRerun.TUnit.Tests")] // isolated MTP host, private ALC
-    [Arguments("VerifyRerun.XunitV2.Tests")] // in-process VSTest adapter host
-    public async Task Verify_suites_score_only_the_equivalent_mutants_as_survivors(string testsProject)
+    [Arguments("VerifyRerun.XunitV3.Tests", "Verify.XunitV3")] // native xUnit v3 host, default ALC
+    [Arguments("VerifyRerun.TUnit.Tests", "Verify.TUnit")] // isolated MTP host, private ALC
+    [Arguments("VerifyRerun.XunitV2.Tests", "Verify.Xunit")] // in-process VSTest adapter host
+    public async Task Verify_suites_score_only_the_equivalent_mutants_as_survivors(string testsProject,
+        string verifyPackage)
     {
+        var verify = Harness.PackageVersion("VerifyRerun", testsProject, verifyPackage);
         var (r, mutants) = Mutate(testsProject, "verify-rerun-" + testsProject);
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
@@ -52,7 +54,7 @@ public class VerifyRerunTests
             .That(r.ExitCode == 0)
             .IsTrue()
             .Because($"expected exit 0 (completed; survivors are not a failure), got {r.ExitCode}:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("quirks    : Verify 31.12.5").Because(
+        await Assert.That(r.StdOut).Contains($"quirks    : Verify {verify}").Because(
             "the run must say it relaxed Verify's unique-prefix check:\n" + r.Merged);
 
         var survived = mutants.Where(m => m.Status == "Survived").Select(m => m.Replacement).Order().ToList();
@@ -67,11 +69,12 @@ public class VerifyRerunTests
     [Test, NotInParallel("fixture:VerifyRerun")]
     public async Task Verify_33_9_runs_assert_only_and_writes_no_received_files()
     {
+        var verify = Harness.PackageVersion("VerifyRerun", "VerifyRerun.AssertOnly.Tests", "Verify.XunitV3");
         var (r, mutants) = Mutate("VerifyRerun.AssertOnly.Tests", "verify-rerun-assert-only");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.ExitCode == 0).IsTrue().Because($"expected exit 0, got {r.ExitCode}:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("quirks    : Verify 33.9.0 (assert-only, fail-fast)").Because(
+        await Assert.That(r.StdOut).Contains($"quirks    : Verify {verify} (assert-only, fail-fast)").Because(
             "the run must say Verify ran read-only:\n" + r.Merged);
         await Assert.That(r.StdOut).DoesNotContain("snapshots : removed").Because(
             "an assert-only Verify writes no .received. file for the run to tidy:\n" + r.Merged);

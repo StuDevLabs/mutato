@@ -10,7 +10,7 @@
   <ItemGroup>
     <!-- NUnit for its fixed test order (by name), on the in-process NUnit host. Microsoft.NET.Test.Sdk only makes
          the build copy nunit.framework beside the tests. -->
-    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.8.1" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />
     <PackageReference Include="NUnit" Version="5.0.0" />
   </ItemGroup>
 

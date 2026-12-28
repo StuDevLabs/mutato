@@ -19,7 +19,7 @@
          fixture has no skew and reproduces NOTHING. Giraffe hit the bug precisely because it
          pins ahead of us. Keep this strictly above mutato's own FSharp.Core; the guard asserts
          that it still is, and fails loudly rather than quietly stopping guarding. -->
-    <PackageReference Include="FSharp.Core" Version="11.0.100" />
+    <PackageReference Include="FSharp.Core" Version="11.0.102" />
     <Compile Include="Ops.fs" />
   </ItemGroup>
 

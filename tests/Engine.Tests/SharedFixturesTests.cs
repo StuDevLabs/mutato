@@ -14,11 +14,11 @@ public class SharedFixturesTests
     private sealed record Mutant(string File, string Replacement, string Status, string Reason);
 
     [Test]
-    [Arguments("SharedFixtures.Tests", "4.0.2")]
-    [Arguments("SharedFixtures.Xunit3.Tests", "3.2.2")]
-    public async Task Code_a_shared_fixture_runs_is_read_warm_on_the_tests_sharing_it(string testProject,
-        string xunitVersion)
+    [Arguments("SharedFixtures.Tests")]
+    [Arguments("SharedFixtures.Xunit3.Tests")]
+    public async Task Code_a_shared_fixture_runs_is_read_warm_on_the_tests_sharing_it(string testProject)
     {
+        var xunitVersion = Harness.PackageVersion("SharedFixtures", testProject, "xunit.v3.core.mtp-v2");
         Harness.CleanFixture("SharedFixtures");
         var fx = Harness.Fixture("SharedFixtures");
         var report = Path.Combine(Harness.ScratchDir("shared-fixtures-" + xunitVersion), "report.json");

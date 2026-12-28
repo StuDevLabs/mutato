@@ -18,7 +18,7 @@
          while VerifyRerun.XunitV3.Tests stays on a Verify without the modes. -->
     <PackageReference Include="xunit.v3.core.mtp-v2" Version="4.0.4" />
     <PackageReference Include="xunit.v3.assert" Version="4.0.4" />
-    <PackageReference Include="Verify.XunitV3" Version="33.9.0" />
+    <PackageReference Include="Verify.XunitV3" Version="33.9.4" />
   </ItemGroup>
 
   <ItemGroup>
