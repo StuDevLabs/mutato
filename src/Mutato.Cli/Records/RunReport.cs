@@ -223,9 +223,8 @@ internal static class RunReport
             var why = string.Join("; ", ctx.Cold.BailRecheckReasons.OrderByDescending(r => r.Value).ThenBy(r => r.Key)
                 .Select(r => $"{r.Value}× {r.Key}"));
             ui.Report($"  note      : {ctx.Cold.BailRechecks} cold run(s) came back green under fail-fast and were re-run "
-                + $"without it before being called survivors ({why}) — a torn-down session can report green, and "
-                + "without a full count only the exhaustive re-run is definitive. Kills were not re-run; a bail "
-                + "cannot invent a failure.");
+                + $"without it before being called survivors ({why}) — without a full count, a "
+                + "green exit doesn't show that every test ran. Kills were not re-run; a bail cannot invent a failure.");
         }
 
         if (sweep.HardKills.Count > 0 && htmlPath is null)

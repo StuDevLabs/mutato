@@ -1,4 +1,5 @@
 using Mutato.Cli.Tracing;
+using Mutato.HostContract;
 
 namespace Mutato.Cli.Sweep;
 
@@ -41,11 +42,12 @@ internal sealed record ColdOutput(int? Total, int? Failed, int? Succeeded, int? 
 
     /// <summary>
     /// Why a fail-fast bare exec that exited 0 must still be re-run without fail-fast, or null when its
-    /// summary shows the whole suite passed. The re-run exists because a fail-fast abort can tear the
-    /// session down before a failure reaches the exit code (<see cref="MtpHost.FailFastMayDropFailure"/>).
-    /// A failure dropped that way also leaves the count short: the failing test and everything not yet run
-    /// are missing from <c>succeeded</c>. So <c>succeeded</c> equal to the baseline's passed count, with
-    /// nothing failed and nothing unaccounted for, means every test the baseline passed passed again.
+    /// summary shows the whole suite passed. In process, a fail-fast abort can tear the session down before a
+    /// failure is reported (<see cref="MtpHost.FailFastMayDropFailure"/>), so a bare exec's exit code isn't
+    /// trusted alone either. A failure dropped that way also leaves the count short: the failing test and
+    /// everything not yet run are missing from <c>succeeded</c>. So <c>succeeded</c> equal to the baseline's
+    /// passed count, with nothing failed and nothing unaccounted for, means every test the baseline passed
+    /// passed again.
     /// <para>
     /// The baseline counts passes only, as <c>succeeded</c> does: neither host counts a skipped test, and
     /// the direct host leaves out the <c>[Skip]</c> and <c>[Explicit]</c> tests TUnit's own runner wouldn't
@@ -95,8 +97,13 @@ internal sealed record ColdOutput(int? Total, int? Failed, int? Succeeded, int? 
         string? firstFailed = null, lastActive = null;
         var stopped = false;
         var inSummary = false;
-        foreach (var raw in stdout.AsSpan().EnumerateLines())
+        foreach (var printed in stdout.AsSpan().EnumerateLines())
         {
+            // In CI the platform colours its output even into a pipe. Stripped a line at a time, so an escape sequence
+            // a test left open can't take the lines after it along.
+            var raw = printed.Contains('\e')
+                ? TestText.StripTerminalEscapes(printed.ToString()).AsSpan()
+                : printed;
             var line = raw.Trim();
             if (line.StartsWith(SummaryMarker))
             {

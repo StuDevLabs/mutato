@@ -271,6 +271,19 @@ public class RunTraceTests
         await Assert.That(o.StoppedByFailFast).IsTrue();
     }
 
+    /// <summary>The same shape in colour, as the platform prints it in CI.</summary>
+    [Test]
+    public async Task A_coloured_failing_bare_exec_names_its_test()
+    {
+        var o = ColdOutput.Parse(
+            "\e[31mfailed\e[m Max_is_pinned \e[90m(10ms)\e[m\n"
+            + "\e[m\e[31mTest execution stopped due to fail-fast.\n"
+            + "\e[m\e[90mrunning... | active: Hung_Test\e[m\n");
+        await Assert.That(o.FirstFailed).IsEqualTo("Max_is_pinned");
+        await Assert.That(o.StoppedByFailFast).IsTrue();
+        await Assert.That(o.LastActive).IsEqualTo("running... | active: Hung_Test");
+    }
+
     [Test]
     public async Task A_killed_bare_exec_gives_its_last_heartbeat()
     {
