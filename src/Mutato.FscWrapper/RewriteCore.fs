@@ -638,6 +638,9 @@ let rec private isTextLiteral (e: SynExpr) =
     | SynExpr.InterpolatedString _ -> true
     | _ -> false
 
+/// The name a type or module declaration declares.
+let private (|ComponentName|) (info: SynComponentInfo) = info.LongIdent
+
 /// Records the record fields, abbreviations, operators and module values `input` declares into `decls`.
 let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
     let add (d: Dictionary<string, ResizeArray<'v>>) (key: string) (v: 'v) =
@@ -688,7 +691,7 @@ let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
             | _ -> None)
         |> Set.ofList
 
-    let typeDefn (SynTypeDefn(typeInfo = SynComponentInfo(longId = ids); typeRepr = repr; members = members)) =
+    let typeDefn (SynTypeDefn(typeInfo = ComponentName ids; typeRepr = repr; members = members)) =
         match List.tryLast ids with
         | None -> ()
         | Some name ->
@@ -728,8 +731,7 @@ let private addProjectDecls (decls: ProjectDecls) (input: ParsedInput) =
                     match pat with
                     | ValueName id -> add decls.Values id.idText (moduleName, ri.IsNone && isTextLiteral rhs)
                     | _ -> ()
-            | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = inner) ->
-                moduleDecls ids inner
+            | SynModuleDecl.NestedModule(moduleInfo = ComponentName ids; decls = inner) -> moduleDecls ids inner
             | SynModuleDecl.NamespaceFragment(SynModuleOrNamespace(longId = ids; decls = inner)) ->
                 moduleDecls ids inner
             | _ -> ()
@@ -2326,7 +2328,7 @@ let private typeScopes (ft: FileText) (input: ParsedInput) : Scope list =
     let rec decls (path: string) (ds: SynModuleDecl list) =
         for d in ds do
             match d with
-            | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = sub; range = m) ->
+            | SynModuleDecl.NestedModule(moduleInfo = ComponentName ids; decls = sub; range = m) ->
                 let p =
                     if path = "" then
                         identPath ids
@@ -2336,7 +2338,7 @@ let private typeScopes (ft: FileText) (input: ParsedInput) : Scope list =
                 scopeOf p m
                 decls p sub
             | SynModuleDecl.Types(defns, _) ->
-                for SynTypeDefn(typeInfo = SynComponentInfo(longId = ids); range = tm) in defns do
+                for SynTypeDefn(typeInfo = ComponentName ids; range = tm) in defns do
                     scopeOf
                         (if path = "" then
                              identPath ids
@@ -2407,13 +2409,13 @@ let private memberScopes (ft: FileText) (input: ParsedInput) : MemberScope list 
     let rec decls (path: string) (ds: SynModuleDecl list) =
         for d in ds do
             match d with
-            | SynModuleDecl.NestedModule(moduleInfo = SynComponentInfo(longId = ids); decls = sub) ->
+            | SynModuleDecl.NestedModule(moduleInfo = ComponentName ids; decls = sub) ->
                 decls (join path (identPath ids)) sub
             | SynModuleDecl.Let(bindings = bs) ->
                 for b in bs do
                     add path b
             | SynModuleDecl.Types(defns, _) ->
-                for SynTypeDefn(typeInfo = SynComponentInfo(longId = ids); typeRepr = repr; members = ms) in defns do
+                for SynTypeDefn(typeInfo = ComponentName ids; typeRepr = repr; members = ms) in defns do
                     let p = join path (identPath ids)
 
                     let inRepr =
