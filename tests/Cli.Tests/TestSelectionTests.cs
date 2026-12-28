@@ -275,6 +275,23 @@ public class TestSelectionTests
 
         // Everything selected by a pattern: nothing to leave out.
         await Assert.That(TestSelection.From("App.*", null)!.TUnitTreeFilter(clash)).IsEqualTo("/*/*/*/*");
+
+        // Shorter is counted in the bytes the command line holds: names in a script of 3-byte characters, short in
+        // UTF-16, are long there.
+        var wide = Enumerable.Range(0, 6000).Select(i => $"App.Tests.Keep{i:D5}")
+            .Concat(Enumerable.Range(0, 2000).Select(i => $"App.Tests.{new string('汉', 20)}{i:D5}")).ToList();
+        await Assert.That(TestSelection.From("Keep*", null)!.TUnitTreeFilter(wide)).StartsWith("/*/*/(Keep00000)|");
+    }
+
+    [Test]
+    public async Task Tunit_cold_filter_escapes_what_it_would_read_as_its_own_in_a_class_name()
+    {
+        // An F# class may be named ``A|B``: unescaped, the filter would read A or B. Checked on TUnit 1.95.10.
+        string[] classes = ["App.Tests.A", "App.Tests.B", "App.Tests.A|B", "App.Tests.A!B"];
+        await Assert.That(TestSelection.From(null, "App.Tests.A|B")!.TUnitTreeFilter(classes))
+            .IsEqualTo(@"/*/*/(*)&(!A\|B)/*");
+        await Assert.That(TestSelection.From("App.Tests.A|B,App.Tests.A!B", null)!.TUnitTreeFilter(classes))
+            .IsEqualTo(@"/*/*/(A\!B)|(A\|B)/*");
     }
 
     [Test]

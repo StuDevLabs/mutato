@@ -574,7 +574,8 @@ internal sealed class TestSelection
         var unselected = classes.Where(c => !Matches(c)).Select(Parts).Where(u => names.Contains(u.Name)).ToList();
 
         static string Alternatives(IEnumerable<string> xs) =>
-            string.Join('|', xs.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(x => $"({x})"));
+            string.Join('|',
+                xs.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(x => $"({EscapeTree(x)})"));
 
         if (unselected.Count == 0)
         {
@@ -586,8 +587,11 @@ internal sealed class TestSelection
 
             var listed = $"/*/*/{Alternatives(names)}/*";
             var negated =
-                $"/*/*/(*)&{string.Join('&', left.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(x => $"(!{x})"))}/*";
-            return negated.Length < listed.Length ? negated : listed;
+                $"/*/*/(*)&{string.Join('&', left.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(x => $"(!{EscapeTree(x)})"))}/*";
+            // Shorter on the command line, which holds bytes.
+            return System.Text.Encoding.UTF8.GetByteCount(negated) < System.Text.Encoding.UTF8.GetByteCount(listed)
+                ? negated
+                : listed;
         }
 
         var namespaces = picked.Select(p => p.Ns).ToHashSet(StringComparer.Ordinal);
