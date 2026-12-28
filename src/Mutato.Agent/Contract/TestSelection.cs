@@ -534,9 +534,11 @@ internal sealed class TestSelection
 
     /// <summary>
     /// TUnit's tree filter (<c>/assembly/namespace/class/method</c>) for the selected classes. A segment takes
-    /// alternatives (<c>(A)|(B)</c>) but a whole path doesn't, so the class segment lists class names and the
-    /// namespace segment is a wildcard — or the selected namespaces, when a class outside the selection shares a
-    /// name with one in it. If even that can't separate them, the run is refused: running the unselected
+    /// alternatives (<c>(A)|(B)</c>) and negations (<c>(*)&amp;(!A)</c>) but a whole path doesn't, so the class segment
+    /// either lists the selected class names or leaves out the others by name, whichever is shorter: a filter that
+    /// lists thousands of classes is too long for one command-line argument. The namespace segment is a wildcard — or
+    /// the selected namespaces, when a class outside the selection shares a name with one in it, which no negation of
+    /// that name can leave out alone. If even that can't separate them, the run is refused: running the unselected
     /// class too would let it decide verdicts.
     /// <para>
     /// TUnit names a nested class's segment by its whole nesting, <c>Outer+Inner</c>, from 1.13.11 on, before any
@@ -572,11 +574,24 @@ internal sealed class TestSelection
         var unselected = classes.Where(c => !Matches(c)).Select(Parts).Where(u => names.Contains(u.Name)).ToList();
 
         static string Alternatives(IEnumerable<string> xs) =>
-            string.Join('|', xs.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(x => $"({x})"));
+            string.Join('|',
+                xs.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(x => $"({EscapeTree(x)})"));
 
         if (unselected.Count == 0)
         {
-            return $"/*/*/{Alternatives(names)}/*";
+            var left = classes.Where(c => !Matches(c)).Select(c => Parts(c).Name).ToList();
+            if (left.Count == 0)
+            {
+                return "/*/*/*/*";
+            }
+
+            var listed = $"/*/*/{Alternatives(names)}/*";
+            var negated =
+                $"/*/*/(*)&{string.Join('&', left.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).Select(x => $"(!{EscapeTree(x)})"))}/*";
+            // Shorter on the command line, which holds bytes.
+            return System.Text.Encoding.UTF8.GetByteCount(negated) < System.Text.Encoding.UTF8.GetByteCount(listed)
+                ? negated
+                : listed;
         }
 
         var namespaces = picked.Select(p => p.Ns).ToHashSet(StringComparer.Ordinal);

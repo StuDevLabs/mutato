@@ -301,6 +301,35 @@ public class TestHostRegistryTests
     }
 
     [Test]
+    public async Task Cold_exec_filter_too_long_for_a_command_line_is_refused_before_the_run()
+    {
+        // Half of a large suite selected: listing either half is over the 128 KiB Linux allows one argument, so the
+        // exec would fail to start (E2BIG) on every cold mutant. Refused up front instead, where the run checks the
+        // selection before its baseline.
+        var many = new TestCandidates(
+            [.. Enumerable.Range(0, 10_000).Select(i => $"App.Tests.Area{i % 2}.SomeQuiteLongTestClassName{i:D5}")],
+            () => []);
+        var half = TestSelection.From("App.Tests.Area0.*", null)!;
+        var tunitDir = TempDir("TUnit.Engine.dll");
+        await Assert.That(() => TestHostRegistry.ColdExecFilterArgs(tunitDir, half, many))
+            .Throws<InvalidOperationException>().WithMessageContaining("--test-class App.Tests.Area0.*");
+
+        // xUnit takes a name per argument, but the whole command line has a limit too (ARG_MAX, 1 MiB on macOS with
+        // the environment in it).
+        var wide = new TestCandidates(
+            [.. Enumerable.Range(0, 12_000).Select(i => $"App.Tests.Area{i % 2}.{new string('X', 60)}{i:D5}")],
+            () => []);
+        var xunitDir = TempDir("xunit.v3.core.dll");
+        await Assert.That(() => TestHostRegistry.ColdExecFilterArgs(xunitDir, half, wide))
+            .Throws<InvalidOperationException>().WithMessageContaining("--test-class App.Tests.Area0.*");
+
+        // Leaving out one class of the large suite is a short filter, and fine.
+        var one = TestSelection.From(null, "App.Tests.Area0.SomeQuiteLongTestClassName00000")!;
+        await Assert.That(TestHostRegistry.ColdExecFilterArgs(tunitDir, one, many))
+            .IsEquivalentTo(new[] { "--treenode-filter", "/*/*/(*)&(!SomeQuiteLongTestClassName00000)/*" });
+    }
+
+    [Test]
     public async Task Mtp_filter_speaks_tunit_when_an_xunit_adapter_came_along()
     {
         var selection = TestSelection.From("My.Ns.Class", null)!;
