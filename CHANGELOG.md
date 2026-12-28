@@ -4,6 +4,42 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.13 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **Leave out single tests and test categories.** `--exclude-test ParserTests.Reads_a_date` (config
+  `exclude-tests`) leaves out one test, with `*` wildcards, and `--exclude-test-category Slow` (config
+  `exclude-test-categories`) leaves out every test the framework puts in that category; `Name=Value`
+  matches another trait or property. Both work on every host. When the unmutated suite fails, the run
+  prints a ready-to-paste `--exclude-test` for the failing tests, and `mutato doctor` suggests
+  categories that sound slow. A mutant only those tests catch will then survive, so compare the score
+  once with them. (#1130, #1037)
+- **Fewer false kills in suites that use fixed ports or temp files.** mutato runs a suite in several
+  processes at once, and tests that share a port or file could fail each other. Every test process now
+  has its own temp directory, a test that finds its port in use is tried again, and a kill that still
+  rests on one is decided again after the sweep. On one GenHTTP file, 8 workers falsely killed 6 of the
+  survivors, down from 30. `MUTATO_WORKER_ID` gives each test process a number, from 1, to offset its
+  ports by. `MUTATO_SHARED_TEMP=1` goes back to the system's temp directory. (#1133, #1131)
+- **GitHub Actions annotations are now off by default.** Set `MUTATO_GITHUB_ANNOTATIONS=1` in the `env`
+  of mutato's step to have lines with survivors annotated again. It replaces
+  `MUTATO_NO_GITHUB_ANNOTATIONS`, which no longer does anything. The job summary and the report
+  artifact are unchanged. (#1138)
+- **A mutant is no longer killed by the one before it.** When a worker crashed over something an
+  earlier mutant left running, the next mutant could be scored as killed though none of its tests had
+  started. It is now read again in a fresh worker. (#1134)
+- **More wrong verdicts fixed.** Two audits of how a run settles its mutants found further rare paths
+  to a false kill or a false survivor, mostly where a verdict is checked a second time. (#1135, #1137)
+- **Faster TUnit runs in CI.** Coloured test output hid the summary of a cold run, so every passing one
+  was run twice, and a cold kill lost the name of the test that made it. (#1147, #1144)
+- **Your NuGet restore is left as it was.** In a repo that sets `TreatWarningsAsErrors` or
+  `WarningsAsErrors`, a run rewrote `project.assets.json`, so your next build had work to do. (#1143)
+- Updated Roslyn to 5.13.0 and FSharp.Compiler.Service to 43.14.102. (#1142)
+
+The first run after this update reuses no verdicts from earlier runs.
+
 ## 0.9.12 (2026-12)
 
 ```bash
