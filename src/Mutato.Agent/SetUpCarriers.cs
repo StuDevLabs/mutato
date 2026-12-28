@@ -436,12 +436,14 @@ internal sealed class SetUpCarriers(SetUpDeclarations declared, TimeProvider? ti
     }
 
     /// <summary><paramref name="ids"/> with what each carrier's set-up belongs to added: the tests of its class that
-    /// ran, and <c>*</c> for assembly set-up.</summary>
+    /// ran, and <c>*</c> for assembly set-up. A test credited only with what a carrier reached off its own flow is
+    /// marked as the carrier is (<see cref="MutantContext.OffFlowOnly"/>).</summary>
     public IReadOnlySet<string> Credit(IReadOnlySet<string> ids)
     {
         lock (gate)
         {
             HashSet<string>? credited = null;
+            HashSet<string>? offFlow = null, onFlow = null;
             foreach (var id in ids)
             {
                 if (runCarriers.Contains(id))
@@ -452,6 +454,17 @@ internal sealed class SetUpCarriers(SetUpDeclarations declared, TimeProvider? ti
                 if (classOf.TryGetValue(id, out var run) && run.Carriers.Contains(id))
                 {
                     (credited ??= new HashSet<string>(ids, StringComparer.Ordinal)).UnionWith(run.Tests);
+                    (ids.Contains(MutantContext.OffFlowOnly(id))
+                        ? offFlow ??= new HashSet<string>(StringComparer.Ordinal)
+                        : onFlow ??= new HashSet<string>(StringComparer.Ordinal)).UnionWith(run.Tests);
+                }
+            }
+
+            foreach (var test in offFlow ?? [])
+            {
+                if (!ids.Contains(test) && onFlow?.Contains(test) != true)
+                {
+                    credited!.Add(MutantContext.OffFlowOnly(test));
                 }
             }
 

@@ -2,6 +2,7 @@ using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Presentation;
 using Mutato.Cli.Setup;
+using Mutato.Cli.Sweep;
 using Mutato.Cli.Verdicts;
 
 namespace Mutato.Cli.Records;
@@ -215,9 +216,7 @@ internal static class RunReport
         }
         if (!ctx.Aborted && ctx.OffFlow is { Count: > 0 } offFlow)
         {
-            ui.Report($"  note      : {offFlow.Count} mutant(s) hit where their test's async flow doesn't reach "
-                + "(a pool thread under ExecutionContext.SuppressFlow) were run warm on the test the host was running "
-                + $"then, with no cold run ({ctx.Sweep.Runs.OffFlowRechecks} kill(s) read twice in a fresh worker).");
+            ui.Report(OffFlowNote(offFlow.Count, ctx.Sweep.Runs));
         }
         if (ctx.Cold.BailRechecks > 0)
         {
@@ -492,5 +491,17 @@ internal static class RunReport
         }
 
         File.WriteAllText(path, content);
+    }
+
+    internal static string OffFlowNote(int mutants, WarmRunStats runs)
+    {
+        var note = $"  note      : {mutants} mutant(s) hit where their test's async flow doesn't reach "
+            + "(a pool thread under ExecutionContext.SuppressFlow, a timer, a finalizer) were run warm on the test the "
+            + "host was running then, with no cold run.";
+        return runs.OffFlowRechecks == 0 ? note
+            : $"{note} {runs.OffFlowRechecks} kill(s) by a test that reached the mutant only that way, or that named no "
+                + $"test, were read again in a fresh worker: {runs.OffFlowSameKiller} killed again by the same test, "
+                + $"{runs.OffFlowOtherKiller} by another, {runs.OffFlowNoKiller} timed out or named no test, "
+                + $"{runs.OffFlowPassed} passed.";
     }
 }

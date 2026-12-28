@@ -29,12 +29,12 @@ internal sealed record SweepPriors
         get; init;
     } = NoIds;
 
-    /// <summary>Hit off their test's flow and attributed to the running test: a kill repeats in a fresh worker.
-    /// </summary>
-    public IReadOnlySet<int> OffFlow
+    /// <summary>Hit off their test's flow and attributed to the running test, each with the tests that reached it only
+    /// that way: a kill by one of those, or by no named test, repeats in a fresh worker.</summary>
+    public IReadOnlyDictionary<int, string[]> OffFlow
     {
         get; init;
-    } = NoIds;
+    } = NoTests;
 
     /// <summary>The tests that killed a mutant before, which it runs first.</summary>
     public IReadOnlyDictionary<int, string[]> KnownKillers
@@ -76,31 +76,41 @@ internal sealed record SweepPriors
         get; init;
     } = NoIds;
 
-    /// <summary>Whether its routing has a kill of <paramref name="mutant"/> read twice.</summary>
+    /// <summary>Whether its routing can have a kill of <paramref name="mutant"/> read twice.</summary>
     public bool KillReadTwice(int mutant) =>
-        (WarmFirst.Contains(mutant) || OffFlow.Contains(mutant)) && !TypeInitFirst.Contains(mutant);
+        (WarmFirst.Contains(mutant) || OffFlow.ContainsKey(mutant)) && !TypeInitFirst.Contains(mutant);
 
-    /// <summary>Whether <paramref name="mutant"/>'s kill would be read again in a fresh worker unless its first reading
+    /// <summary>Whether <paramref name="mutant"/>'s kill could be read again in a fresh worker unless its first reading
     /// is in one: such a mutant is given to a worker nothing has run in, where there is one.</summary>
     /// <param name="cleanReplayOn">A warm-first kill is vouched for by its clean replay instead.</param>
     public bool WantsFreshWorker(int mutant, bool cleanReplayOn) =>
-        ((!cleanReplayOn && WarmFirst.Contains(mutant) && !TypeInitFirst.Contains(mutant)) || OffFlow.Contains(mutant))
+        ((!cleanReplayOn && WarmFirst.Contains(mutant) && !TypeInitFirst.Contains(mutant)) || OffFlow.ContainsKey(
+            mutant))
             && !TrustsKill(mutant)
         || SurvivedLastRun.Contains(mutant);
 
     /// <param name="firstTouchLeftWarm">The first-touch mutants the scan left warm over its cold budget, which a second
     /// pass that lands mid-sweep adds to.</param>
-    /// <param name="offFlowHit">The mutants the coverage pass saw hit off their test's flow, however routed.</param>
-    public MutantPriors Of(int mutant, IReadOnlySet<int> firstTouchLeftWarm, IReadOnlySet<int> offFlowHit)
+    /// <param name="offFlowHit">The mutants the coverage pass saw hit off their test's flow, however routed, as
+    /// <see cref="OffFlow"/>.</param>
+    public MutantPriors Of(int mutant, IReadOnlySet<int> firstTouchLeftWarm,
+        IReadOnlyDictionary<int, string[]> offFlowHit)
     {
-        var priors = new MutantPriors(WarmFirst.Contains(mutant), OffFlow.Contains(mutant), TypeInitFirst.Contains(
+        var priors = new MutantPriors(WarmFirst.Contains(mutant), OffFlow.ContainsKey(mutant), TypeInitFirst.Contains(
             mutant),
             TrustsKill(mutant), KnownKillers.GetValueOrDefault(mutant), SurvivedLastRun.Contains(mutant),
-            KilledLastRun.Contains(mutant), firstTouchLeftWarm.Contains(mutant), KillsSeenBefore.Contains(mutant));
+            KilledLastRun.Contains(mutant), firstTouchLeftWarm.Contains(mutant), KillsSeenBefore.Contains(mutant),
+            OffFlow.GetValueOrDefault(mutant));
         // Warm-first for a type initializer when it was routed, and first-touch once the second pass landed: the
         // first-touch read decides it.
         return priors is { TypeInitFirst: true, FirstTouchLeftWarm: true }
-            ? priors with { WarmFirst = false, TypeInitFirst = false, RereadKill = offFlowHit.Contains(mutant) }
+            ? priors with
+            {
+                WarmFirst = false,
+                TypeInitFirst = false,
+                RereadKill = offFlowHit.ContainsKey(mutant),
+                OffFlowTests = offFlowHit.GetValueOrDefault(mutant)
+            }
             : priors;
     }
 

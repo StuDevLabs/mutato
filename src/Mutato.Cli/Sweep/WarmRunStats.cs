@@ -34,6 +34,11 @@ internal struct WarmRunStats
     /// warm-first and of off-flow mutants.</summary>
     public int ColdConfirmations, WarmFirstRechecks, OffFlowRechecks;
 
+    /// <summary>How <see cref="OffFlowRechecks"/> ended: the test that failed first failed again, another failed, the
+    /// covering tests all passed, or no failing test was named (a timeout, a crash, tests that never ran). Short of the
+    /// total when the run was aborted mid-read.</summary>
+    public int OffFlowSameKiller, OffFlowOtherKiller, OffFlowPassed, OffFlowNoKiller;
+
     /// <summary>Drift watch: workers recycled on sustained rerun drift, workers recycled on a burst of timeouts across
     /// distinct mutants, and mutants re-scored once by requeue-once. All zero on a healthy run, which is what the CI
     /// guard asserts.</summary>
@@ -71,6 +76,10 @@ internal struct WarmRunStats
         ColdConfirmations = ColdConfirmations + o.ColdConfirmations,
         WarmFirstRechecks = WarmFirstRechecks + o.WarmFirstRechecks,
         OffFlowRechecks = OffFlowRechecks + o.OffFlowRechecks,
+        OffFlowSameKiller = OffFlowSameKiller + o.OffFlowSameKiller,
+        OffFlowOtherKiller = OffFlowOtherKiller + o.OffFlowOtherKiller,
+        OffFlowPassed = OffFlowPassed + o.OffFlowPassed,
+        OffFlowNoKiller = OffFlowNoKiller + o.OffFlowNoKiller,
         DriftRecycles = DriftRecycles + o.DriftRecycles,
         BurstRecycles = BurstRecycles + o.BurstRecycles,
         TimeoutRequeues = TimeoutRequeues + o.TimeoutRequeues,

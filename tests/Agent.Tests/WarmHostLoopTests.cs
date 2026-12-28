@@ -1040,6 +1040,8 @@ public class WarmHostLoopTests
                     await OffFlow(11);
                     await OffFlow(12);
                     await OffFlow(14);
+                    await OffFlow(15);
+                    MutantContext.Hit(15);
                     MutantContext.RunningTest = null;
                     MutantContext.CurrentTest.Value = null;
                     await OffFlow(13);
@@ -1049,18 +1051,22 @@ public class WarmHostLoopTests
             };
             await Serve(host, "COVER " + covFile, "BYE");
 
-            // Each line is a mutant id and the uids that hit it; "*" is a hit with no test running, "~" marks off-flow.
+            // Each line is a mutant id and the uids that hit it; "*" is a hit with no test running, "~" marks off-flow
+            // and "~A" that A only ever reached it that way.
             var hits = File.ReadLines(covFile)
                 .Select(l => l.Split('\t'))
                 .ToDictionary(
                     sp => int.Parse(sp[0]),
                     sp => string.Join(",", sp.Skip(1).Where(u => u.Length > 0).Order()));
             const string offFlow = MutantContext.OffFlow;
-            await Assert.That(hits[11]).IsEqualTo(string.Join(",", new[] { "A", offFlow }.Order()));
+            var onlyOff = MutantContext.OffFlowOnly("A");
+            await Assert.That(hits[11]).IsEqualTo(string.Join(",", new[] { "A", offFlow, onlyOff }.Order()));
+            // On its own flow too, whichever came first.
             await Assert.That(hits[12]).IsEqualTo(string.Join(",", new[] { "A", offFlow }.Order()));
+            await Assert.That(hits[15]).IsEqualTo(string.Join(",", new[] { "A", offFlow }.Order()));
             await Assert.That(hits[13]).IsEqualTo("*");
             // Hit both ways: it keeps the "*" that owes a cold run, as well as the off-flow mark.
-            await Assert.That(hits[14]).IsEqualTo(string.Join(",", new[] { "*", "A", offFlow }.Order()));
+            await Assert.That(hits[14]).IsEqualTo(string.Join(",", new[] { "*", "A", offFlow, onlyOff }.Order()));
         }
         finally
         {

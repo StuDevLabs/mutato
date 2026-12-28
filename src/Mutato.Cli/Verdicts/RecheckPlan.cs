@@ -4,7 +4,8 @@ namespace Mutato.Cli.Verdicts;
 
 /// <summary>What the run history and the sweep's routing say about one mutant before it is read.</summary>
 /// <param name="WarmFirst">Routed warm-first: a cold run answers for it if its warm kill doesn't repeat.</param>
-/// <param name="RereadKill">A kill of it is read again in a fresh worker (hit off its test's flow last run).</param>
+/// <param name="RereadKill">It was hit off its test's flow, so a kill of it can be read again in a fresh worker
+/// (<see cref="RereadsKillBy"/>).</param>
 /// <param name="TypeInitFirst">Its type-initialization code is what the warm-first route reads.</param>
 /// <param name="TrustedKill">Its routing reads a kill twice, but one by a test in <paramref name="KnownKillers"/> was
 /// seen before and stands as read.</param>
@@ -14,6 +15,8 @@ namespace Mutato.Cli.Verdicts;
 /// <param name="FirstTouchLeftWarm">A first-touch mutant the scan left warm over its reroute budget.</param>
 /// <param name="KillSeenBefore">Last run saw it killed by a test in <paramref name="KnownKillers"/>, under the same code,
 /// tests and engine: a repeat needs no clean replay.</param>
+/// <param name="OffFlowTests">The tests that reached it only off their own flow, when <paramref name="RereadKill"/>; null
+/// when that isn't known.</param>
 internal readonly record struct MutantPriors(
     bool WarmFirst = false,
     bool RereadKill = false,
@@ -23,13 +26,23 @@ internal readonly record struct MutantPriors(
     bool SurvivedLastRun = false,
     bool KilledLastRun = false,
     bool FirstTouchLeftWarm = false,
-    bool KillSeenBefore = false)
+    bool KillSeenBefore = false,
+    string[]? OffFlowTests = null)
 {
     /// <summary>Whether <paramref name="test"/> killed it before, in a kill that needs no second read.</summary>
     public bool TrustsKillBy(string test) => TrustedKill && IsKnownKiller(test);
 
     /// <summary>Whether last run saw this very kill, so <paramref name="test"/> needs no clean replay.</summary>
     public bool SawKillBy(string test) => KillSeenBefore && IsKnownKiller(test);
+
+    /// <summary>Whether a kill by <paramref name="test"/> (null: it named none) is read again for an off-flow hit. A
+    /// test that reached the mutant on its own flow kills it as any warm test does. One that didn't may have failed for
+    /// work an earlier test left running, and a kill that names no test can't say which it was.</summary>
+    public bool RereadsKillBy(string? test) =>
+        RereadKill && (test is null || OffFlowTests is null || Array.IndexOf(OffFlowTests, test) >= 0);
+
+    /// <summary>Whether that holds whichever of its <paramref name="covering"/> tests kills it.</summary>
+    public bool RereadsAnyKill(int covering) => RereadKill && (OffFlowTests is null || OffFlowTests.Length >= covering);
 
     private bool IsKnownKiller(string test) => KnownKillers is { } known && Array.IndexOf(known, test) >= 0;
 }
@@ -43,7 +56,7 @@ internal enum KillReread : byte
     /// mutants sit in pooled and teardown state, where a lane's leftovers show most. A hard kill is read again too: its
     /// worker is gone either way, and the cold run costs a whole suite.</summary>
     WarmFirst,
-    /// <summary>A kill hit off its test's flow last run is read again.</summary>
+    /// <summary>A kill by a test that reached the mutant only off its own flow is read again.</summary>
     OffFlow,
     /// <summary>A kill of last run's survivor is read again: a lane's leftovers can fail whichever test runs next, and
     /// recorded, such a kill flips the mutant.</summary>
@@ -117,7 +130,7 @@ internal static class RecheckPlan
 
         var seen = SeenBefore(res, p);
         return p.WarmFirst && !p.TypeInitFirst && !seen ? KillReread.WarmFirst
-            : p.RereadKill && !seen ? KillReread.OffFlow
+            : p.RereadsKillBy(res.Killer) && !seen ? KillReread.OffFlow
                 : p.SurvivedLastRun ? KillReread.Survivor
                     : KillReread.None;
     }

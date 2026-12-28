@@ -127,6 +127,9 @@ public class TUnitRunnerHostTests
         await Assert.That(Field("x - 1", "status")).IsEqualTo("Killed").Because(r.Merged);
         await Assert.That(Field("x - 1", "statusReason"))
             .StartsWith("fresh worker, a kill hit off its test's flow");
+        // Off the flow of one test, but killed by one that calls it on its own.
+        await Assert.That(Field("x + 7", "status")).IsEqualTo("Killed").Because(r.Merged);
+        await Assert.That(Field("x + 7", "statusReason")).StartsWith("warm lane");
         await Assert.That(Field("x / 2", "status")).IsEqualTo("Survived").Because(r.Merged);
         await Assert.That(Field("x / 2", "statusReason")).StartsWith("warm lane");
     }

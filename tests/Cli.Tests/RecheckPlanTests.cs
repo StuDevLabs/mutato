@@ -57,6 +57,22 @@ public class RecheckPlanTests
     }
 
     [Test]
+    public async Task An_off_flow_kill_is_reread_only_when_its_test_never_reached_the_mutant_on_its_own_flow()
+    {
+        var offFlow = new MutantPriors(RereadKill: true, OffFlowTests: ["T.Kills"]);
+        var other = Failed with { KilledBy = "T.OnFlow" };
+
+        await Assert.That(ForKill(Failed, offFlow)).IsEqualTo(KillReread.OffFlow);
+        await Assert.That(ForKill(other, offFlow)).IsEqualTo(KillReread.None);
+        await Assert.That(ForKill(Failed, offFlow with { OffFlowTests = [] })).IsEqualTo(KillReread.None);
+        // A timeout, or no answer at all, names no test.
+        await Assert.That(ForKill(TimedOut, offFlow)).IsEqualTo(KillReread.OffFlow);
+        await Assert.That(ForKill(null, offFlow with { OffFlowTests = [] })).IsEqualTo(KillReread.OffFlow);
+        // Last run's survivor is still read again, whichever test kills it.
+        await Assert.That(ForKill(other, offFlow with { SurvivedLastRun = true })).IsEqualTo(KillReread.Survivor);
+    }
+
+    [Test]
     public async Task A_kill_seen_before_is_not_reread_but_last_runs_survivor_is()
     {
         var seen = new MutantPriors(WarmFirst: true, RereadKill: true, TrustedKill: true, KnownKillers: ["T.Kills"]);

@@ -128,8 +128,8 @@ or on scheduled whole-repo CI runs paired with a periodic full refresh.
   not misrecorded as a flip. Conversely, a mutant killed last run that survives
   this run under unchanged code and tests is re-read in a fresh worker before it
   is reported (in case an earlier mutant filled a cache). A kill that normally
-  needs two reads (hit outside a test or off-flow) is read once when last run
-  saw the same test kill it.
+  needs two reads (hit outside a test, or by a test that only reached it
+  off-flow) is read once when last run saw the same test kill it.
 - **Rotating spot-checks:** Every `--reuse` run re-checks a rotating **1 in 20**
   of eligible reused verdicts with all their covering tests; any disagreement
   stops reuse for that mutant. Any verdict not observed for **40 runs** is

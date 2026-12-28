@@ -180,7 +180,7 @@ internal sealed class SweepScenario
         {
             WarmFirst = Those(m => m.WarmFirst || m.TypeInitFirst),
             TypeInitFirst = Those(m => m.TypeInitFirst),
-            OffFlow = Those(m => m.OffFlow),
+            OffFlow = OffFlow(),
             KnownKillers = history.ToDictionary(m => m.Id, m => new[] { m.KilledLastRunBy! }),
             KillsSeenBefore = Those(m => m.KilledLastRunBy is not null),
             SurvivedLastRun = Those(m => m.SurvivedLastRun),
@@ -202,6 +202,12 @@ internal sealed class SweepScenario
         };
     }
 
+    private Dictionary<int, string[]> OffFlow() => suite
+        .Mutants
+        .Where(m => m.OffFlow)
+        .ToDictionary(m => m.Id,
+            m => suite.Tests.Where(t => t.Covered.Contains(m)).Select(t => t.Name).Except(m.OnFlowToo).ToArray());
+
     private CoverageData Coverage() => new(
         suite.Mutants.ToDictionary(m => m.Id,
             m => suite
@@ -213,7 +219,7 @@ internal sealed class SweepScenario
         suite.Tests.ToDictionary(t => t.Name, t => t.Ms),
         [])
     {
-        OffFlow = [.. suite.Mutants.Where(m => m.OffFlow).Select(m => m.Id)],
+        OffFlow = OffFlow(),
         Skipped = suite.Tests.Where(t => t.SkippedInBaseline).Select(t => t.Name).ToHashSet(),
     };
 }
