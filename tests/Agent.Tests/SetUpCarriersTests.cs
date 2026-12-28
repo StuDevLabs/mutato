@@ -67,6 +67,23 @@ namespace Agent.Tests
         }
 
         [Test]
+        public async Task What_a_carrier_reached_only_off_its_flow_is_credited_as_reached_that_way()
+        {
+            var carriers = new SetUpCarriers(Declared());
+            var cls = Shapes + nameof(MSTestClass);
+            foreach (var uid in new[] { "a", "b", "c" })
+            {
+                carriers.Started(uid, cls);
+                carriers.Finished(uid);
+            }
+
+            // b reached it on its own flow; c only gets what a's set-up did.
+            await Assert.That(carriers.Credit(Set("a", "b", "~", "~a")))
+                .IsEquivalentTo(new[] { "a", "b", "c", "*", "~", "~a", "~c" });
+            await Assert.That(carriers.Credit(Set("a", "~"))).IsEquivalentTo(new[] { "a", "b", "c", "*", "~" });
+        }
+
+        [Test]
         public async Task Each_class_has_its_own_first_test()
         {
             var carriers = new SetUpCarriers(Declared());

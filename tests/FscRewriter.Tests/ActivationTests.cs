@@ -158,6 +158,42 @@ public class ActivationTests
     }
 
     [Test]
+    public async Task A_test_that_reaches_a_mutant_only_off_its_flow_is_marked_until_it_reaches_it_on_it()
+    {
+        var r = Snippets.Rewrite(Calc);
+        var mutated = r.LoadMutated();
+        var id = r.Catalog.Single(m => m.MethodName == "add").Id;
+
+        void Add() => Snippets.Call(mutated, "Probe.Calc", "add", [1, 2]);
+
+        global::Mutato.MutantContext.ClearCoverage();
+        global::Mutato.MutantContext.Recording = true;
+        try
+        {
+            // Off the test's flow: nothing on this one names a test, but the host is running A.
+            global::Mutato.MutantContext.RunningTest = "A";
+            Add();
+            await Assert.That(global::Mutato.MutantContext.Coverage[id]).IsEquivalentTo(new[] { "A", "~", "~A" })
+                .Because(r.Dump());
+
+            global::Mutato.MutantContext.CurrentTest.Value = "A";
+            Add();
+            await Assert.That(global::Mutato.MutantContext.Coverage[id]).IsEquivalentTo(new[] { "A", "~" });
+
+            global::Mutato.MutantContext.CurrentTest.Value = null!;
+            Add();
+            await Assert.That(global::Mutato.MutantContext.Coverage[id]).IsEquivalentTo(new[] { "A", "~" });
+        }
+        finally
+        {
+            global::Mutato.MutantContext.CurrentTest.Value = null!;
+            global::Mutato.MutantContext.RunningTest = null!;
+            global::Mutato.MutantContext.Recording = false;
+            global::Mutato.MutantContext.ClearCoverage();
+        }
+    }
+
+    [Test]
     public async Task The_active_mutants_ticks_are_counted_through_the_shared_cells()
     {
         // The spin watch reads, through the host's C# copy, how fast the active mutant's own code runs: the F#

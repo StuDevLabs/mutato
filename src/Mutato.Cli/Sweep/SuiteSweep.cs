@@ -118,7 +118,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         {
             WarmFirst = warmFirst.Select(m => m.Id).ToHashSet(),
             TypeInitFirst = typeInitFirst,
-            OffFlow = offFlow.Select(m => m.Id).ToHashSet(),
+            OffFlow = coverage.OffFlowOf(offFlow),
             KnownKillers = suiteHistory.KnownKillers,
             KillsSeenBefore = suiteHistory.KillsSeenBefore(warmCovered),
             KilledLastRun = suiteHistory.KilledLastRun(warmCovered),
@@ -128,9 +128,9 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         };
         priors = priors with
         {
-            // Not those whose kill is read twice already.
+            // Not those whose every kill is read twice already.
             SurvivedLastRun = suiteHistory.SurvivedLastRun(warmCovered,
-                offFlow.Concat(warmFirst).Select(m => m.Id).Where(priors.KillReadTwice).ToHashSet(), survivorDecision),
+                warmFirst.Select(m => m.Id).Where(priors.KillReadTwice).ToHashSet(), survivorDecision),
         };
 
         // 3. Warm phase: coverage-filtered, sharded across N workers (see WarmSweep).
@@ -413,7 +413,7 @@ internal sealed class SuiteSweep(Suite suite, SuiteHistory suiteHistory, SuiteCo
         priors = priors with
         {
             WarmFirst = warmFirst.Select(m => m.Id).ToHashSet(),
-            OffFlow = offFlow.Select(m => m.Id).ToHashSet(),
+            OffFlow = coverage.OffFlowOf(offFlow),
         };
 
         // 4b. Isolation audit: re-decide a slice of the warm verdicts in a second pass

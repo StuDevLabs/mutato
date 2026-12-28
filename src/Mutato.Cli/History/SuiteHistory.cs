@@ -377,7 +377,7 @@ internal sealed class SuiteHistory(Suite suite)
             uids.Length,
             // Off its test's flow, a hit is credited to whichever test was running, so the tests only decide together. And
             // tests that fail when the suite runs twice lean on what ran before them, which leaving some out changes.
-            !coverage.OffFlow.Contains(m.Id) && routes.FirstTouch.Answer != RecheckAnswer.Failed);
+            !coverage.OffFlow.ContainsKey(m.Id) && routes.FirstTouch.Answer != RecheckAnswer.Failed);
     }
 
     private bool ComparesTests(Mutant m) =>

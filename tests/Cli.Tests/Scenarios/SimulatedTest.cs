@@ -99,6 +99,9 @@ internal sealed class SimulatedMutant(string name, Mutant mutant)
     /// <summary>It was hit off its test's own flow.</summary>
     public bool OffFlow;
 
+    /// <summary>The tests that also hit it on their own flow, when it is <see cref="OffFlow"/>.</summary>
+    public string[] OnFlowToo = [];
+
     /// <summary>A first-touch mutant left in a warm lane, over the scan's cold budget.</summary>
     public bool FirstTouchLeftWarm;
 

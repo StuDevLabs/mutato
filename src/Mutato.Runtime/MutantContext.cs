@@ -277,8 +277,13 @@ namespace Mutato
         }
 
         /// <summary>Recorded beside a test id that came from <see cref="RunningTest"/> rather than
-        /// the test's own flow. Not a test id.</summary>
+        /// the test's own flow. Not a test id. Before a test id (<see cref="OffFlowOnly"/>), it marks a test
+        /// that reached the mutant only that way.</summary>
         public const string OffFlow = "~";
+
+        /// <summary>Recorded beside <paramref name="test"/> while every hit it made on the mutant was off its own
+        /// flow. Not a test id.</summary>
+        public static string OffFlowOnly(string test) => OffFlow + test;
 
         /// <summary>Recorded beside the tests of a mutant the coverage pass saw run under a type initializer. Not
         /// a test id.</summary>
@@ -830,10 +835,18 @@ namespace Mutato
                 _coverage[mutantId] = set = new HashSet<string>();
             }
 
-            set.Add(test);
+            var added = set.Add(test);
             if (offFlow)
             {
                 set.Add(OffFlow);
+                if (added)
+                {
+                    set.Add(OffFlowOnly(test));
+                }
+            }
+            else if (!added)
+            {
+                set.Remove(OffFlowOnly(test));
             }
         }
 

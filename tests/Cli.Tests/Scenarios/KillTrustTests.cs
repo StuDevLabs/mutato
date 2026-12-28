@@ -268,6 +268,33 @@ public class KillReadTwiceTests
     }
 
     [Test]
+    public async Task A_mutant_hit_off_one_tests_flow_is_killed_warm_by_a_test_that_reached_it_on_its_own()
+    {
+        var s = new SweepScenario();
+        var before = s.Mutant("Before");
+        var direct = s.Mutant("Direct");
+        var pooled = s.Mutant("Pooled");
+        direct.OffFlow = pooled.OffFlow = true;
+        direct.OnFlowToo = pooled.OnFlowToo = ["Calls"];
+        s.Test("Passes").Covers(before);
+        s.Test("Calls").Covers(direct, pooled).Fails(when: run => run.Is(direct));
+        s.Test("Sweeps").Covers(direct, pooled).Fails(when: run => run.Is(pooled));
+
+        await s.Reads("""
+            worker 1: Direct → Calls failed
+            worker 1: no mutant → Calls passed
+            worker 1: Before → Passes passed
+            worker 1: Pooled → Calls passed, Sweeps failed
+            worker 1: no mutant → Sweeps passed
+            worker 2: Pooled → Sweeps failed
+            worker 2: no mutant → Sweeps passed
+            Before: survived (warm lane)
+            Direct: killed by Calls (warm lane)
+            Pooled: killed by Sweeps (fresh worker, a kill hit off its test's flow read a second time)
+            """);
+    }
+
+    [Test]
     public async Task Last_runs_survivor_is_killed_only_in_a_worker_nothing_ran_in()
     {
         var s = new SweepScenario();

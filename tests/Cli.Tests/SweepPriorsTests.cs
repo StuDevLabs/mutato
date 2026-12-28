@@ -4,6 +4,7 @@ namespace Cli.Tests;
 public class SweepPriorsTests
 {
     private static readonly IReadOnlySet<int> None = new HashSet<int>();
+    private static readonly Dictionary<int, string[]> NoneOffFlow = [];
 
     [Test]
     public async Task A_mutant_whose_kill_would_be_read_again_wants_a_worker_nothing_ran_in()
@@ -13,7 +14,7 @@ public class SweepPriorsTests
         {
             WarmFirst = new HashSet<int> { warmFirst, typeInit },
             TypeInitFirst = new HashSet<int> { typeInit },
-            OffFlow = new HashSet<int> { offFlow, offFlowSeenBefore },
+            OffFlow = new Dictionary<int, string[]> { [offFlow] = ["T"], [offFlowSeenBefore] = ["T"] },
             KillsSeenBefore = new HashSet<int> { offFlowSeenBefore },
             SurvivedLastRun = new HashSet<int> { survivedLastRun },
         };
@@ -31,10 +32,12 @@ public class SweepPriorsTests
     {
         var priors = new SweepPriors { WarmFirst = new HashSet<int> { 1 }, TypeInitFirst = new HashSet<int> { 1 } };
 
-        await Assert.That(priors.Of(1, None, None)).IsEqualTo(new MutantPriors(WarmFirst: true, TypeInitFirst: true));
-        await Assert.That(priors.Of(1, new HashSet<int> { 1 }, None)).IsEqualTo(
+        await Assert.That(priors.Of(1, None, NoneOffFlow)).IsEqualTo(
+            new MutantPriors(WarmFirst: true, TypeInitFirst: true));
+        await Assert.That(priors.Of(1, new HashSet<int> { 1 }, NoneOffFlow)).IsEqualTo(
             new MutantPriors(FirstTouchLeftWarm: true));
-        await Assert.That(priors.Of(1, new HashSet<int> { 1 }, new HashSet<int> { 1 }))
-            .IsEqualTo(new MutantPriors(FirstTouchLeftWarm: true, RereadKill: true));
+        string[] offFlowTests = ["T"];
+        await Assert.That(priors.Of(1, new HashSet<int> { 1 }, new Dictionary<int, string[]> { [1] = offFlowTests }))
+            .IsEqualTo(new MutantPriors(FirstTouchLeftWarm: true, RereadKill: true, OffFlowTests: offFlowTests));
     }
 }
