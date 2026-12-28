@@ -149,8 +149,8 @@
   <!-- Inline live run dashboard: reactive State<T>-bound visuals rendered
        as a Terminal.Live region on interactive terminals; plain output otherwise. -->
   <ItemGroup>
-    <PackageReference Include="GitReader" Version="1.18.0" />
-    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.12.0" />
+    <PackageReference Include="GitReader" Version="1.20.0" />
+    <PackageReference Include="XenoAtom.Terminal.UI" Version="3.13.0" />
   </ItemGroup>
 
   <!-- Live build-phase feedback: a bundled netstandard2.0 MSBuild logger streams typed
@@ -169,7 +169,7 @@
        dependency, no gRPC): it generates plain message classes, so Google.Protobuf reads and writes them
        without reflection, which keeps the format AOT- and trim-safe. -->
   <ItemGroup>
-    <PackageReference Include="Google.Protobuf" Version="3.36.2" />
+    <PackageReference Include="Google.Protobuf" Version="3.37.1" />
     <PackageReference Include="Grpc.Tools" Version="2.86.0" PrivateAssets="all" />
     <Protobuf Include="Protos\run_history.proto" GrpcServices="None" Access="Internal" />
   </ItemGroup>
@@ -177,8 +177,8 @@
   <!-- Command-line parsing (verbs, options, auto-generated help), and `mutato completions script <shell>`,
        which writes a static tab-completion script for bash, zsh, pwsh, fish or nushell. -->
   <ItemGroup>
-    <PackageReference Include="System.CommandLine" Version="3.0.0" />
-    <PackageReference Include="System.CommandLine.StaticCompletions" Version="3.0.0" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
+    <PackageReference Include="System.CommandLine.StaticCompletions" Version="3.0.1" />
   </ItemGroup>
 
   <!-- The MTP server-mode client (ServerModeProbe), source-only: the package ships NO
@@ -190,7 +190,7 @@
        version skew the in-process hosts have to fight (HostGate's MTP 1.x gate). No
        package dependency and no extra dll in the tool package. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.Testing.Platform.ServerMode.Client.Sources" Version="2.4.0" />
+    <PackageReference Include="Microsoft.Testing.Platform.ServerMode.Client.Sources" Version="2.5.3" />
   </ItemGroup>
 
   <!-- Every clock read and timed wait goes through a TimeProvider, so a test can drive time with a fake clock instead of

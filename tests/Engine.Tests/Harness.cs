@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 
 // The engine's test surface is subprocess orchestration over shared fixture
 // directories (csc-mutato builds mutate obj state and delete obj-level assemblies to
@@ -80,6 +81,17 @@ public static class Harness
     }
 
     public static string Fixture(string name) => Path.Combine(FixturesRoot, name);
+
+    /// <summary>The version a fixture's test project references, for asserting what the run reports: most fixtures
+    /// float on the latest release, so a literal in a test goes stale with every bump.</summary>
+    public static string PackageVersion(string fixtureName, string testsProject, string packageId)
+    {
+        var csproj = Path.Combine(Fixture(fixtureName), testsProject, testsProject + ".csproj");
+        return XDocument.Load(csproj)
+            .Descendants("PackageReference")
+            .Single(p => (string?)p.Attribute("Include") == packageId)
+            .Attribute("Version")!.Value;
+    }
 
     /// <summary>A file in the output of a mutato-driven build. mutato never emits into the
     /// project's real bin/obj — mutants there would be indistinguishable from a normal build
