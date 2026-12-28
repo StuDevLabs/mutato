@@ -48,7 +48,7 @@ To prevent that, Mutato redirects the build graph to a private **`obj/mutato/`**
 
 - Mutated assemblies never touch your regular build output, and your normal incremental build state stays intact.
 - `bin/mutato-<config>/<tfm>` sits at the same directory depth as `bin/<config>/<tfm>`, so tests that walk up relative paths to locate fixtures continue to work.
-- Existing NuGet restore outputs are reused when present so private builds avoid unnecessary restores.
+- Existing NuGet restore outputs are reused when present so private builds avoid unnecessary restores, and stay as they are while they are up to date.
 
 ## Running the mutants
 

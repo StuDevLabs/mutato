@@ -163,6 +163,19 @@ public class ConfigurationTests
     }
 
     [Test]
+    public async Task The_restore_gets_every_build_property_but_the_warning_defaults_nuget_hashes()
+    {
+        string[] withheld = ["/p:TreatWarningsAsErrors=false", "/p:WarningsAsErrors="];
+        await Assert.That(BuildTooling.RestorePropertyArgs(null))
+            .IsEquivalentTo(BuildTooling.BuildPropertyArgs(null).Except(withheld));
+
+        // One the user gave mutato is theirs, and their own restore was given it too.
+        var theirs = BuildTooling.ResolveBuildProperties(["TreatWarningsAsErrors=false", "CustomFlag=on"], null);
+        await Assert.That(BuildTooling.RestorePropertyArgs(theirs))
+            .IsEquivalentTo(BuildTooling.BuildPropertyArgs(theirs).Except(["/p:WarningsAsErrors="]));
+    }
+
+    [Test]
     public async Task Build_properties_reject_malformed_invalid_and_managed_names()
     {
         await Assert.That(() => BuildTooling.ResolveBuildProperties(["NoEquals"], null))

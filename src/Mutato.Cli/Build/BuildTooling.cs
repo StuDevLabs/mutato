@@ -1023,6 +1023,19 @@ internal sealed class BuildTooling
         return [.. args];
     }
 
+    /// <summary>The <see cref="DefaultBuildProperties"/> NuGet hashes to decide whether a restore is up to date.</summary>
+    static readonly string[] RestoreHashed = ["TreatWarningsAsErrors", "WarningsAsErrors"];
+
+    /// <summary>The build's property arguments (<see cref="BuildPropertyArgs"/>) less the <see cref="RestoreHashed"/>
+    /// defaults, for the restore ahead of it. The others go to both, as a project can put a condition on a reference
+    /// that reads one, and the restore has to find the references the build will.</summary>
+    internal static string[] RestorePropertyArgs(IReadOnlyDictionary<string, string?>? userProperties) =>
+        [
+            .. BuildPropertyArgs(userProperties).Where(arg => !RestoreHashed.Any(name =>
+                arg.StartsWith($"/p:{name}=", StringComparison.OrdinalIgnoreCase)
+                && userProperties?.GetValueOrDefault(name) is null))
+        ];
+
     /// <summary>The <c>-p:Name=Value</c> arguments for <c>dotnet msbuild -getProperty:</c>: non-null user properties
     /// so conditional project logic evaluates the same way as during builds.</summary>
     internal static string[] EvalPropertyArgs(IReadOnlyDictionary<string, string?>? userProperties) =>
@@ -1205,10 +1218,15 @@ internal sealed class BuildTooling
             psi.ArgumentList.Add("--no-incremental");
         }
 
+        var startedUtc = RunTrace.SpanClock.GetUtcNow().UtcDateTime;
         using var progress = BuildProgress.Start(plain, time);
         if (progress is not null)
         {
             psi.ArgumentList.Add(progress.LoggerArgument);
+        }
+        if (Restored(proj, progress))
+        {
+            psi.ArgumentList.Add("--no-restore");
         }
 
         // F# targets: redirect the Fsc task the same way (the property is inert on
@@ -1251,7 +1269,6 @@ internal sealed class BuildTooling
             psi.Environment.Remove(EnvKnobs.TraceBuildDir.Name);
         }
 
-        var startedUtc = RunTrace.SpanClock.GetUtcNow().UtcDateTime;
         var bp = Process.Start(psi)!;
         progress?.Attach(bp);
         var bout = bp.StandardOutput.ReadToEndAsync();
@@ -1266,6 +1283,45 @@ internal sealed class BuildTooling
         }
 
         TryDelete(errFile);
+    }
+
+    /// <summary>Restores <paramref name="proj"/>'s graph ahead of its instrumented build, and says whether that
+    /// worked. The private tree reuses the user's own restore (<see cref="IsolationProps"/>), which NuGet leaves alone
+    /// only while the inputs it hashes are the user's. Two of the warning switches the build sets
+    /// (<see cref="RestoreHashed"/>) are among them: restored with those, a repo that sets one itself has its
+    /// project.assets.json written again, and the user's next build is no longer up to date. On a failure, such as a
+    /// NuGet warning the repo treats as an error, the build restores for itself, switches and all.</summary>
+    bool Restored(string proj, BuildProgress? progress)
+    {
+        var psi = new ProcessStartInfo(Toolset().Dotnet)
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            WorkingDirectory = projectDir
+        };
+        foreach (var a in new[] { "restore", proj, $"-p:Configuration={Configuration}" }
+            .Concat(RestorePropertyArgs(userBuildProperties)).Concat(isolation))
+        {
+            psi.ArgumentList.Add(a);
+        }
+        if (progress is not null)
+        {
+            psi.ArgumentList.Add(progress.LoggerArgument);
+        }
+        using var restore = Process.Start(psi)!;
+        progress?.Attach(restore);
+        var output = restore.StandardOutput.ReadToEndAsync();
+        var errors = restore.StandardError.ReadToEndAsync();
+        WaitOrAbort(restore);
+        Task.WaitAll(output, errors);
+        if (progress is { Aborted: true } || Abort.IsCancellationRequested)
+        {
+            // Give the terminal back before the message prints.
+            progress?.Dispose();
+            throw ExitException.Aborted("  build aborted.");
+        }
+        return restore.ExitCode == 0;
     }
 
     // MSBuild's own file logger, restricted to error diagnostics: MSBuild distills the
