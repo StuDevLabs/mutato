@@ -5,19 +5,22 @@ namespace Engine.Tests;
 /// <summary>
 /// xunit.v3 major skew. Mutato's own xunit.v3.core is pinned to the 3.x line; a host on that copy
 /// loads a second xunit.v3.core for a 4.x suite and discovers none of its [Fact]s. So 4.x gets its own driver, loaded
-/// beside the suite's own xUnit. The fixture is ColdCctor rebuilt on xunit.v3 4.0.2: auto-selection
+/// beside the suite's own xUnit. The fixture is ColdCctor rebuilt on xunit.v3 4.x: auto-selection
 /// must pick that driver and score it exactly as ColdCctor scores, and MTP must stay available.
 /// </summary>
 [NotInParallel("fixture:XunitV3Four")]
 public class XunitV3FourTests
 {
+    private static readonly string XunitVersion =
+        Harness.PackageVersion("XunitV3Four", "XunitV3Four.Tests", "xunit.v3.core.mtp-v2");
+
     [Test]
     public async Task Auto_selection_runs_a_4x_suite_in_process_and_scores_it()
     {
         var (r, report) = Run("xunit-v3-four");
 
         // The choice and the way out are announced.
-        await Assert.That(r.StdOut).Contains("host: xunit — xunit.v3 4.0.2 beside the tests");
+        await Assert.That(r.StdOut).Contains($"host: xunit — xunit.v3 {XunitVersion} beside the tests");
         await Assert.That(r.StdOut).Contains("--host mtp runs it through MTP instead");
         // The suite actually RAN (a host on the wrong xUnit reads "ran NO tests").
         await Assert.That(r.StdOut).Contains("baseline green (2 tests)");
@@ -54,7 +57,7 @@ public class XunitV3FourTests
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
         await Assert.That(r.ExitCode).IsEqualTo(0).Because($"exit {r.ExitCode}:\n" + r.Merged);
-        await Assert.That(r.StdOut).Contains("host: xunit — xunit.v3 4.0.2 beside the tests");
+        await Assert.That(r.StdOut).Contains($"host: xunit — xunit.v3 {XunitVersion} beside the tests");
 
         var rows = Harness.ParseReport(report);
         // OrderedFixtureTests stays intact: the unchecked mutant survives rather than failing B_Check out of order.
