@@ -1023,6 +1023,19 @@ internal sealed class BuildTooling
         return [.. args];
     }
 
+    /// <summary>The <see cref="DefaultBuildProperties"/> NuGet hashes to decide whether a restore is up to date.</summary>
+    static readonly string[] RestoreHashed = ["TreatWarningsAsErrors", "WarningsAsErrors"];
+
+    /// <summary>The build's property arguments (<see cref="BuildPropertyArgs"/>) less the <see cref="RestoreHashed"/>
+    /// defaults, for the restore ahead of it. The others go to both, as a project can put a condition on a reference
+    /// that reads one, and the restore has to find the references the build will.</summary>
+    internal static string[] RestorePropertyArgs(IReadOnlyDictionary<string, string?>? userProperties) =>
+        [
+            .. BuildPropertyArgs(userProperties).Where(arg => !RestoreHashed.Any(name =>
+                arg.StartsWith($"/p:{name}=", StringComparison.OrdinalIgnoreCase)
+                && userProperties?.GetValueOrDefault(name) is null))
+        ];
+
     /// <summary>The <c>-p:Name=Value</c> arguments for <c>dotnet msbuild -getProperty:</c>: non-null user properties
     /// so conditional project logic evaluates the same way as during builds.</summary>
     internal static string[] EvalPropertyArgs(IReadOnlyDictionary<string, string?>? userProperties) =>
@@ -1274,8 +1287,8 @@ internal sealed class BuildTooling
 
     /// <summary>Restores <paramref name="proj"/>'s graph ahead of its instrumented build, and says whether that
     /// worked. The private tree reuses the user's own restore (<see cref="IsolationProps"/>), which NuGet leaves alone
-    /// only while the inputs it hashes are the user's. The warning switches the build sets
-    /// (<see cref="DefaultBuildProperties"/>) are among them: restored with those, a repo that sets one itself has its
+    /// only while the inputs it hashes are the user's. Two of the warning switches the build sets
+    /// (<see cref="RestoreHashed"/>) are among them: restored with those, a repo that sets one itself has its
     /// project.assets.json written again, and the user's next build is no longer up to date. On a failure, such as a
     /// NuGet warning the repo treats as an error, the build restores for itself, switches and all.</summary>
     bool Restored(string proj, BuildProgress? progress)
@@ -1288,7 +1301,7 @@ internal sealed class BuildTooling
             WorkingDirectory = projectDir
         };
         foreach (var a in new[] { "restore", proj, $"-p:Configuration={Configuration}" }
-            .Concat(evalProps).Concat(isolation))
+            .Concat(RestorePropertyArgs(userBuildProperties)).Concat(isolation))
         {
             psi.ArgumentList.Add(a);
         }
