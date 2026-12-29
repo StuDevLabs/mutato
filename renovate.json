@@ -153,6 +153,11 @@
       "description": "NUnitOldAdapter deliberately pins NUnit 3.10.1 with NUnit3TestAdapter 3.10.0 (the versions MailMerge ships): an adapter before 3.15 reports test boundaries through NUnit's asynchronous event pump unless the run settings name an in-process data collector, which credited each test's coverage to the test before it (#855, guarded by VsTestHostTests).",
       "matchFileNames": ["tests/fixtures/NUnitOldAdapter/**"],
       "enabled": false
+    },
+    {
+      "description": "OlderDependency deliberately compiles its target against Microsoft.Extensions.Primitives 10.0.0 while its test projects deploy 9.0.0: the fixture exists to prove a host loads the older copy as testhost does (#1152, guarded by OlderDependencyTests), and a bump that makes the two equal leaves it testing nothing.",
+      "matchFileNames": ["tests/fixtures/OlderDependency/**"],
+      "enabled": false
     }
   ]
 }

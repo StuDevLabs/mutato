@@ -124,7 +124,7 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
         Func<string, string?> classOfQualifiedName, Func<string, string> methodOfQualifiedName)
     {
         classOfName = classOfQualifiedName;
-        ProbeTestDir(Path.GetDirectoryName(testDll)!);
+        TestFolderProbe.Install(Path.GetDirectoryName(testDll)!);
         NUnit3TraceLatch.Track();
         adapters = AdapterSet.Load(adapterFiles);
         var sink = new CaseSink();
@@ -146,35 +146,6 @@ public sealed class VsTestDriver : IMutatoVsTestDriver
 
         cases = found.ToList();
         byUid = cases.ToDictionary(Uid, StringComparer.Ordinal);
-    }
-
-    /// <summary>
-    /// What testhost does for a VSTest run: answer a name nothing else bound with the file of that name beside the tests.
-    /// Adapter packages copy their own dependencies there without a deps.json entry (NUnit3TestAdapter's
-    /// nunit.engine.api, xunit.runner.visualstudio's runner utilities), so the suite's trusted assemblies don't name
-    /// them. Only names the default context failed to bind reach this, so it never replaces a suite's own copy.
-    /// </summary>
-    private static void ProbeTestDir(string testDir)
-    {
-        AssemblyLoadContext.Default.Resolving += (context, name) =>
-        {
-            var path = name.Name is null ? null : Path.Combine(testDir, name.Name + ".dll");
-            if (path is null || !File.Exists(path))
-            {
-                return null;
-            }
-
-            // A native or corrupt file, or one whose identity clashes with a loaded one, stays unresolved: throwing out
-            // of a Resolving handler would fail the original load with this exception instead.
-            try
-            {
-                return context.LoadFromAssemblyPath(path);
-            }
-            catch
-            {
-                return null;
-            }
-        };
     }
 
     /// <summary>The class a case belongs to: the <c>ManagedType</c> its adapter sets (NUnit and MSTest do), or else

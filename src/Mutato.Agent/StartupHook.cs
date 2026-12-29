@@ -36,7 +36,7 @@ internal static class StartupHook
 
         // mutato's own assemblies (its runtime, the host contract, the framework drivers) sit beside this one and
         // nowhere in the suite's graph, so the default context only finds them through this handler. It answers for
-        // nothing else: every other name binds the suite's own copy or fails as it would under `dotnet test`.
+        // nothing else: a host that stands in for testhost adds testhost's own probe (TestFolderProbe) for the rest.
         var agentDir = Path.GetDirectoryName(typeof(StartupHook).Assembly.Location)!;
         AssemblyLoadContext.Default.Resolving += (context, name) =>
         {

@@ -33,6 +33,7 @@ public sealed class Xunit2TestDriver : IMutatoXunit2Driver
     public void Discover(TestFilter? filter)
     {
         var dir = Path.GetDirectoryName(testDll)!;
+        TestFolderProbe.Install(dir);
         var testAsm = TestEntry.Load(testDll, AssemblyLoadContext.Default.LoadFromAssemblyPath);
         var execDll = Path.Combine(dir, "xunit.execution.dotnet.dll");
         var execAsm = AssemblyLoadContext.Default.Assemblies.FirstOrDefault(a =>

@@ -201,6 +201,7 @@ internal sealed class NUnitSuite
     {
         var testPath = Path.GetFullPath(testDll);
         var testDir = Path.GetDirectoryName(testPath)!;
+        Mutato.HostContract.TestFolderProbe.Install(testDir);
         try
         {
             // The suite's own NUnit: mutato ships none.

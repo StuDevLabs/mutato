@@ -47,8 +47,11 @@ the same recipe with `--cold-run`.
   driver was built against (Pidgin's MTP 2.1.0 against the driver's 2.3.1), and the version is a floor, not a pin.
   Only one family's driver loads into a given process, so a family that breaks its API gets another driver build, not
   a lowest common denominator.
-- **The VSTest driver probes the test folder** for names the default context could not bind, as testhost does:
-  adapter packages copy their own dependencies there without a deps.json entry.
+- **The hosts that stand in for testhost (`vstest`, `xunit2`, `nunit`) probe the test folder** for names the default
+  context could not bind, as testhost does (`TestFolderProbe`): adapter packages copy their own dependencies there
+  without a deps.json entry, and a suite can deploy an older copy of a dependency than its target was compiled against,
+  which the default context refuses. xUnit v3, TUnit and MTP suites run as their own app, where nothing probes, so
+  their hosts don't either.
 - **Tests older than the agent start rolled forward**: a runtimeconfig asking for .NET before 8 (net6.0,
   netcoreapp3.1) would start a runtime the net8.0 agent can't load on, so its app starts with
   `dotnet exec --roll-forward LatestMajor`, on the newest .NET installed, where the old worker ran it on mutato's own.

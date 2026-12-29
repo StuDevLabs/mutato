@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Optimize>false</Optimize>
+    <DebugType>portable</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- PrivateAssets keeps this version from the test projects, which deploy their own older one. -->
+    <PackageReference Include="Microsoft.Extensions.Primitives" Version="10.0.0" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>
