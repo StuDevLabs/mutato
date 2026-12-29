@@ -2,8 +2,9 @@ namespace Mutato.Cli;
 
 /// <summary>The odometer of the assembly names the worker's process could not bind: a process-wide
 /// <c>AssemblyResolve</c> handler that resolves nothing and counts. It answers nothing because the process is the
-/// suite's own, whose trusted assemblies and deps.json already bind everything the suite ships; a name that misses is
-/// missing for the suite as well. The count stays because a miss that RECURS leaks (a failed bind is never cached as
+/// suite's own: its trusted assemblies and deps.json bind what the suite ships, and a host that stands in for testhost
+/// adds testhost's probe of the test folder (TestFolderProbe), which runs first. A name that still misses is missing for
+/// the suite as well. The count stays because a miss that RECURS leaks (a failed bind is never cached as
 /// an answer, and each attempt pins a fresh exception), whatever the cause.</summary>
 internal static class BindMissOdometer
 {
