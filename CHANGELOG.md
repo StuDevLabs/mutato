@@ -4,6 +4,20 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.15 (2026-12)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **xUnit v2 and NUnit suites with an older copy of a dependency run again.** When the test folder held
+  an older version of an assembly than the project under test was compiled against, the unmutated suite
+  failed with a `FileNotFoundException` for it, though `dotnet test` was green. The `xunit2` and `nunit`
+  hosts now load the copy in the test folder, as `dotnet test` does, so `--host vstest` is no longer
+  needed for this. (#1153, #1152)
+
+The first run after this update reuses no verdicts from earlier runs.
+
 ## 0.9.14 (2026-12)
 
 ```bash
