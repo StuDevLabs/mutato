@@ -17,7 +17,9 @@ namespace Mutato.HostContract;
 public static class TestFolderProbe
 {
     /// <summary>Only names the default context failed to bind reach the handler, so it never replaces a copy the
-    /// suite would load itself. Install it before anything loads the test assembly's types.</summary>
+    /// suite's deps.json binds. It does run before the suite's own <see cref="AppDomain.AssemblyResolve"/> handlers:
+    /// testhost probes on the same event, so a copy beside the tests beats theirs under <c>dotnet test</c> too. Install
+    /// it before anything loads the test assembly's types.</summary>
     public static void Install(string testDir)
     {
         AssemblyLoadContext.Default.Resolving += (context, name) =>
