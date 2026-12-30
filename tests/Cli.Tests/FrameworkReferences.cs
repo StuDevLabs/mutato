@@ -8,7 +8,7 @@ namespace Cli.Tests;
 /// </summary>
 internal static class FrameworkReferences
 {
-    public static IReadOnlyList<MetadataReference> All { get; } =
+    public static readonly IReadOnlyList<MetadataReference> All =
         ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
             .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
 }
