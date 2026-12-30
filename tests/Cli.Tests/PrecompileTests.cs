@@ -19,16 +19,12 @@ public class PrecompileTests
         return dir;
     }
 
-    private static readonly List<MetadataReference> Framework =
-        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
-
     private static string Emit(string dir, string name, string source, OptimizationLevel level,
         EmitOptions? emit = null, IEnumerable<MetadataReference>? references = null)
     {
         var path = Path.Combine(dir, name + ".dll");
         var compilation = CSharpCompilation.Create(name, [CSharpSyntaxTree.ParseText(source)],
-            Framework.Concat(references ?? []),
+            FrameworkReferences.All.Concat(references ?? []),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel: level,
                 deterministic: true));
         EmitResult result;
