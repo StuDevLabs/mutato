@@ -1,0 +1,450 @@
+{
+  "version": 1,
+  "repo": "mutato",
+  "layers": [
+    {
+      "id": "use",
+      "name": "In use",
+      "blurb": "what people run and read"
+    },
+    {
+      "id": "write",
+      "name": "Writing mutants",
+      "blurb": "builds each target with mutants in"
+    },
+    {
+      "id": "score",
+      "name": "Scoring",
+      "blurb": "which mutants the tests catch"
+    },
+    {
+      "id": "suite",
+      "name": "Inside the suite",
+      "blurb": "code in the test process"
+    },
+    {
+      "id": "base",
+      "name": "Around it",
+      "blurb": "whole-run tests, tooling, docs, site"
+    }
+  ],
+  "regions": [
+    {
+      "id": "commands",
+      "name": "Commands and run order",
+      "blurb": "verbs, phase order, exits and temp files",
+      "layer": "use",
+      "paths": [
+        "src/Mutato.Cli/",
+        "src/Mutato.Cli/Commands/",
+        "src/Mutato.Cli/Run/",
+        "src/Mutato.Cli/Infra/",
+        "src/Shared/EnvKnobs.cs",
+        "tests/Cli.Tests/"
+      ],
+      "weight": 4
+    },
+    {
+      "id": "planning",
+      "name": "Run planning",
+      "blurb": "picks projects, config and mutants in scope",
+      "layer": "use",
+      "paths": [
+        "src/Mutato.Cli/Setup/",
+        "src/Mutato.Cli/Scope/",
+        "tests/Cli.Tests/Doctor*",
+        "tests/Cli.Tests/GitScope*",
+        "tests/Cli.Tests/HostGate*",
+        "tests/Cli.Tests/InitSelection*",
+        "tests/Cli.Tests/LineDiff*",
+        "tests/Cli.Tests/LinkedSources*",
+        "tests/Cli.Tests/MSTestConfiguration*",
+        "tests/Cli.Tests/MutationConfig*",
+        "tests/Cli.Tests/NothingToMutate*",
+        "tests/Cli.Tests/ProjectDiscovery*",
+        "tests/Cli.Tests/ReuseMode*",
+        "tests/Cli.Tests/ScopeSelector*",
+        "tests/Cli.Tests/SdkVersion*",
+        "tests/Cli.Tests/ServerModeProbe*",
+        "tests/Cli.Tests/SinceAuto*",
+        "tests/Cli.Tests/Stryker*",
+        "tests/Cli.Tests/TfmPolicy*"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "display",
+      "name": "Live display",
+      "blurb": "terminal, desktop window and mascot",
+      "layer": "use",
+      "paths": [
+        "src/Mutato.Cli/Presentation/",
+        "src/Mutato.Cli/Assets/",
+        "gui/",
+        "assets/",
+        "tests/Cli.Tests/BaselineCount*",
+        "tests/Cli.Tests/BuildProgress*",
+        "tests/Cli.Tests/CapturingUi.cs",
+        "tests/Cli.Tests/CardNote*",
+        "tests/Cli.Tests/GuiFeed*",
+        "tests/Cli.Tests/Mascot*",
+        "tests/Cli.Tests/PhaseSummary*",
+        "tests/Cli.Tests/ScoreSummary*"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "reports",
+      "name": "Reports and traces",
+      "blurb": "results, HTML, GitHub summary, MCP queries",
+      "layer": "use",
+      "paths": [
+        "src/Mutato.Cli/Records/",
+        "src/Mutato.Cli/Tracing/",
+        "src/Mutato.Cli/Commands/McpServer.cs",
+        "src/Mutato.Cli/Assets/report.*",
+        "tests/Cli.Tests/ArtifactUpload*",
+        "tests/Cli.Tests/DetachedRun*",
+        "tests/Cli.Tests/DiffScope*",
+        "tests/Cli.Tests/ExitCode*",
+        "tests/Cli.Tests/HtmlReport*",
+        "tests/Cli.Tests/McpServer*",
+        "tests/Cli.Tests/MutantRecheck*",
+        "tests/Cli.Tests/NoScoreOutputs*",
+        "tests/Cli.Tests/OffFlowNote*",
+        "tests/Cli.Tests/PullRequestArtifact*",
+        "tests/Cli.Tests/Report*",
+        "tests/Cli.Tests/RunTrace*",
+        "tests/Cli.Tests/StepSummary*",
+        "tests/Cli.Tests/SurvivorAnnotations*",
+        "tests/Cli.Tests/SurvivorsQuery*",
+        "tests/Cli.Tests/TrustNotes*"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "builds",
+      "name": "Instrumented builds",
+      "blurb": "compiles targets, recovers, keeps the catalog",
+      "layer": "write",
+      "paths": [
+        "src/Mutato.Cli/Build/",
+        "src/Shared/",
+        "tests/Cli.Tests/CandidateDotnetRoots*",
+        "tests/Cli.Tests/Configuration*",
+        "tests/Cli.Tests/ExecToolErrors*",
+        "tests/Cli.Tests/GeneratedSources*",
+        "tests/Cli.Tests/Instrumentation*",
+        "tests/Cli.Tests/LazyInitCatalog*",
+        "tests/Cli.Tests/OutputFolder*",
+        "tests/Cli.Tests/OutputRedirectHint*",
+        "tests/Cli.Tests/PackageSources*",
+        "tests/Cli.Tests/Precompile*",
+        "tests/Cli.Tests/PropertyRead*",
+        "tests/Cli.Tests/RejectedMutantsHint*",
+        "tests/Cli.Tests/SdkListParsing*",
+        "tests/Cli.Tests/TargetCompiles*",
+        "tests/Cli.Tests/UpToDateSkipWarning*"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "csharp-rewrite",
+      "name": "C# rewriting",
+      "blurb": "weaves mutants, guards and compile recovery",
+      "layer": "write",
+      "paths": [
+        "src/Mutato.CscWrapper/AnalyzerConfigs.cs",
+        "src/Mutato.CscWrapper/AwaitGuard.cs",
+        "src/Mutato.CscWrapper/Backstop.cs",
+        "src/Mutato.CscWrapper/CscRecovery.cs",
+        "src/Mutato.CscWrapper/Declarations.cs",
+        "src/Mutato.CscWrapper/Generators.cs",
+        "src/Mutato.CscWrapper/Guards.cs",
+        "src/Mutato.CscWrapper/Injected.cs",
+        "src/Mutato.CscWrapper/InlineIl.cs",
+        "src/Mutato.CscWrapper/LazyStaticInit.cs",
+        "src/Mutato.CscWrapper/*.csproj",
+        "src/Mutato.CscWrapper/Program.cs",
+        "src/Mutato.CscWrapper/Recovery.cs",
+        "src/Mutato.CscWrapper/ResponseFile.cs",
+        "src/Mutato.CscWrapper/RewriteCore.cs",
+        "src/Mutato.CscWrapper/SchemataRewriter.cs",
+        "src/Mutato.CscWrapper/StaticInitReach.cs",
+        "src/Mutato.CscWrapper/TypeInitBrackets.cs",
+        "tests/Rewriter.Tests/Activation*",
+        "tests/Rewriter.Tests/ArrowDirective*",
+        "tests/Rewriter.Tests/AwaitGuard*",
+        "tests/Rewriter.Tests/CompileShape*",
+        "tests/Rewriter.Tests/Generat*",
+        "tests/Rewriter.Tests/GuardStack*",
+        "tests/Rewriter.Tests/HostileShapes*",
+        "tests/Rewriter.Tests/IdBase*",
+        "tests/Rewriter.Tests/Injected*",
+        "tests/Rewriter.Tests/InlineIl*",
+        "tests/Rewriter.Tests/LazyInit*",
+        "tests/Rewriter.Tests/LoopGuard*",
+        "tests/Rewriter.Tests/MemberHash*",
+        "tests/Rewriter.Tests/NestedSchemata*",
+        "tests/Rewriter.Tests/Owner*",
+        "tests/Rewriter.Tests/Recovery*",
+        "tests/Rewriter.Tests/ResponseFile*",
+        "tests/Rewriter.Tests/*.csproj",
+        "tests/Rewriter.Tests/RewriteParity*",
+        "tests/Rewriter.Tests/Snippets.cs",
+        "tests/Rewriter.Tests/StaticInit*",
+        "tests/Rewriter.Tests/StaticLambda*",
+        "tests/Rewriter.Tests/TypeInitBracket*"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "csharp-operators",
+      "name": "C# mutations",
+      "blurb": "what each operator changes or leaves alone",
+      "layer": "write",
+      "paths": [
+        "src/Mutato.CscWrapper/",
+        "tests/Rewriter.Tests/",
+        "scripts/import-pure-annotations.py"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "fsharp",
+      "name": "F# mutations",
+      "blurb": "rewrites F# targets around fsc",
+      "layer": "write",
+      "paths": [
+        "src/Mutato.FscWrapper/",
+        "tests/FscRewriter.Tests/"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "coverage",
+      "name": "Coverage and routing",
+      "blurb": "baseline pass, then where each mutant runs",
+      "layer": "score",
+      "paths": [
+        "src/Mutato.Cli/Coverage/",
+        "tests/Cli.Tests/BaselineFailureHint*",
+        "tests/Cli.Tests/CoverageMap*",
+        "tests/Cli.Tests/InjectedCodeHint*",
+        "tests/Cli.Tests/NativeLibraryHint*",
+        "tests/Cli.Tests/OverlappedRecheck*",
+        "tests/Cli.Tests/RecheckLeak*",
+        "tests/Cli.Tests/RecheckPolicy*",
+        "tests/Cli.Tests/RedSuite*",
+        "tests/Cli.Tests/SharedFailures*",
+        "tests/Cli.Tests/SuiteRoutes*"
+      ],
+      "weight": 4
+    },
+    {
+      "id": "sweep",
+      "name": "Mutant sweep",
+      "blurb": "reads each mutant in warm lanes, rechecks",
+      "layer": "score",
+      "paths": [
+        "src/Mutato.Cli/Sweep/",
+        "tests/Cli.Tests/Scenarios/",
+        "tests/Cli.Tests/BudgetedTests*",
+        "tests/Cli.Tests/DriftDetector*",
+        "tests/Cli.Tests/FirstTouchShelf*",
+        "tests/Cli.Tests/HardKillCause*",
+        "tests/Cli.Tests/IdleTests*",
+        "tests/Cli.Tests/LaneQueue*",
+        "tests/Cli.Tests/SpinWatch*",
+        "tests/Cli.Tests/Sweep*",
+        "tests/Cli.Tests/UnmutatedRuns*",
+        "tests/Cli.Tests/Warm*"
+      ],
+      "weight": 6
+    },
+    {
+      "id": "workers",
+      "name": "Workers and cold runs",
+      "blurb": "starts processes, sizes lanes, limits memory",
+      "layer": "score",
+      "paths": [
+        "src/Mutato.Cli/Sweep/Cold*",
+        "src/Mutato.Cli/Sweep/CpuTopology.cs",
+        "src/Mutato.Cli/Sweep/IWorker*",
+        "src/Mutato.Cli/Sweep/LaneSizing.cs",
+        "src/Mutato.Cli/Sweep/Memory*",
+        "src/Mutato.Cli/Sweep/TestHostEnv.cs",
+        "src/Mutato.Cli/Sweep/WorkerPool.cs",
+        "tests/Cli.Tests/BindNoticeRouting*",
+        "tests/Cli.Tests/ColdAdmission*",
+        "tests/Cli.Tests/ColdHandover*",
+        "tests/Cli.Tests/ColdProbePlan*",
+        "tests/Cli.Tests/ColdRerun*",
+        "tests/Cli.Tests/CpuTopology*",
+        "tests/Cli.Tests/LaneSizing*",
+        "tests/Cli.Tests/MemoryAdmission*",
+        "tests/Cli.Tests/ReadUntilDeadline*",
+        "tests/Cli.Tests/Scenarios/ColdTry*",
+        "tests/Cli.Tests/Scenarios/WorkerHealth*",
+        "tests/Cli.Tests/StderrDigest*",
+        "tests/Cli.Tests/TestHostEnv*",
+        "tests/Cli.Tests/WorkerReadTimeout*",
+        "tests/Cli.Tests/WorkerRuntime*",
+        "tests/Cli.Tests/WorkerStartFailure*",
+        "tests/Cli.Tests/WorkerTests.cs"
+      ],
+      "weight": 4
+    },
+    {
+      "id": "verdicts",
+      "name": "Verdict rules",
+      "blurb": "decides killed, survived or not trusted",
+      "layer": "score",
+      "paths": [
+        "src/Mutato.Cli/Verdicts/",
+        "src/Mutato.Cli/Model/",
+        "tests/Cli.Tests/AloneRescore*",
+        "tests/Cli.Tests/ColdDecision*",
+        "tests/Cli.Tests/KillTrust*",
+        "tests/Cli.Tests/MutantDecision*",
+        "tests/Cli.Tests/Reading*",
+        "tests/Cli.Tests/RecheckPlan*",
+        "tests/Cli.Tests/UnconfirmedKill*",
+        "tests/Cli.Tests/VerdictLedger*",
+        "tests/Cli.Tests/VerdictReason*"
+      ],
+      "weight": 4
+    },
+    {
+      "id": "history",
+      "name": "Run history",
+      "blurb": "remembers verdicts and when to reuse them",
+      "layer": "score",
+      "paths": [
+        "src/Mutato.Cli/History/",
+        "src/Mutato.Cli/Protos/",
+        "tests/Cli.Tests/BackgroundFingerprint*",
+        "tests/Cli.Tests/FirstTouchMark*",
+        "tests/Cli.Tests/IdBases*",
+        "tests/Cli.Tests/PerTestReuse*",
+        "tests/Cli.Tests/RecheckMemory*",
+        "tests/Cli.Tests/RunHistory*",
+        "tests/Cli.Tests/SeveralSuites*",
+        "tests/Cli.Tests/SeveralTargets*",
+        "tests/Cli.Tests/TestCodeFingerprint*",
+        "tests/Cli.Tests/VerdictEpoch*",
+        "tests/Cli.Tests/VerdictSource.cs"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "runtime",
+      "name": "Injected runtime",
+      "blurb": "switches mutants, guards loops, records coverage",
+      "layer": "suite",
+      "paths": [
+        "src/Mutato.Runtime/",
+        "src/Mutato.Testing/"
+      ],
+      "weight": 3
+    },
+    {
+      "id": "worker-loop",
+      "name": "Worker loop",
+      "blurb": "runs requested tests, reports over stdio",
+      "layer": "suite",
+      "paths": [
+        "src/Mutato.Agent/",
+        "tests/Agent.Tests/",
+        "tests/Cli.Tests/ColdBudget*",
+        "tests/Cli.Tests/QuirkNotice*",
+        "tests/Cli.Tests/SuitePass*",
+        "tests/Cli.Tests/TestSelection*",
+        "tests/Cli.Tests/WorkerProtocol*"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "hosts",
+      "name": "Test framework hosts",
+      "blurb": "drives xUnit, NUnit, MSTest and TUnit",
+      "layer": "suite",
+      "paths": [
+        "src/Mutato.Agent/*Host.cs",
+        "src/Mutato.Agent/HostFactory.cs",
+        "src/Mutato.Agent/Contract/TestHostRegistry.cs",
+        "src/Mutato.HostContract/",
+        "src/Mutato.*Driver/",
+        "src/Shared/XunitTestConfig.cs",
+        "tests/Agent.Tests/NUnitSuite*",
+        "tests/Agent.Tests/TestStagePlanner*",
+        "tests/Agent.Tests/TestText*",
+        "tests/Cli.Tests/HostContract*",
+        "tests/Cli.Tests/SuiteSideReferences*",
+        "tests/Cli.Tests/TestEntry*",
+        "tests/Cli.Tests/TestHostRegistry*",
+        "tests/Cli.Tests/VsTestSettings*",
+        "tests/Cli.Tests/Xunit*"
+      ],
+      "weight": 5
+    },
+    {
+      "id": "whole-run",
+      "name": "Whole-run tests",
+      "blurb": "runs mutato on small fixture suites",
+      "layer": "base",
+      "paths": [
+        "tests/Engine.Tests/",
+        "tests/fixtures/",
+        "sample/"
+      ],
+      "weight": 7
+    },
+    {
+      "id": "tooling",
+      "name": "CI and tooling",
+      "blurb": "workflows, scripts and repo settings",
+      "layer": "base",
+      "paths": [
+        ".github/",
+        ".claude/",
+        ".warmfront/",
+        "scripts/",
+        ".editorconfig",
+        ".fantomasignore",
+        ".git*",
+        "Mutato.slnx",
+        "dotnet-tools.json",
+        "global.json",
+        "renovate.json",
+        "src/BannedSymbols.txt",
+        "src/ClockRule.globalconfig",
+        "src/Directory.Build.props"
+      ],
+      "weight": 4
+    },
+    {
+      "id": "docs",
+      "name": "Docs and spikes",
+      "blurb": "guides, decisions and finished experiments",
+      "layer": "base",
+      "paths": [
+        "docs/",
+        "experiments/",
+        "*.md",
+        "LICENSE"
+      ],
+      "weight": 10
+    },
+    {
+      "id": "website",
+      "name": "Website",
+      "blurb": "the public site and its docs",
+      "layer": "base",
+      "paths": [
+        "web/"
+      ],
+      "weight": 7
+    }
+  ]
+}
