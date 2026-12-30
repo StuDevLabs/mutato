@@ -185,10 +185,8 @@ public class LinkedSourcesTests
 
     private static string Emit(string dir, DebugInformationFormat format, params (string Path, string Source)[] files)
     {
-        var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
         var compilation = CSharpCompilation.Create("Suite",
-            files.Select(f => CSharpSyntaxTree.ParseText(f.Source, path: f.Path, encoding: System.Text.Encoding.UTF8)), refs,
+            files.Select(f => CSharpSyntaxTree.ParseText(f.Source, path: f.Path, encoding: System.Text.Encoding.UTF8)), FrameworkReferences.All,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         var dll = Path.Combine(dir, "Suite.dll");
         var pdb = Path.ChangeExtension(dll, ".pdb");

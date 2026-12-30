@@ -107,9 +107,8 @@ public class TestCodeFingerprintTests
     private static string Build(string dir, string name, string source, IEnumerable<string>? references = null,
         params (string Path, string Text)[] more)
     {
-        var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Concat(references ?? [])
-            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
+        var refs = FrameworkReferences.All
+            .Concat((references ?? []).Select(p => MetadataReference.CreateFromFile(p)));
         var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
             optimizationLevel: OptimizationLevel.Release);
         var path = Path.Combine(dir, name + ".dll");
@@ -604,8 +603,7 @@ public class TestCodeFingerprintGapTests
         Directory.CreateDirectory(outDir);
         try
         {
-            var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-                .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p)).ToList();
+            List<MetadataReference> refs = [.. FrameworkReferences.All];
             var opts = new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
                 optimizationLevel: OptimizationLevel.Release);
             // The framework and Lib stand for the code under test: their own assembly, which the hash never reads.

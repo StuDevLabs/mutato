@@ -30,11 +30,9 @@ public class BackgroundFingerprintTests
 
     private static string BuildAssembly(string dir, string name)
     {
-        var refs = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
-            .Select(p => (MetadataReference)MetadataReference.CreateFromFile(p));
         var path = Path.Combine(dir, name + ".dll");
         var compilation = CSharpCompilation.Create(name,
-            [CSharpSyntaxTree.ParseText(Source, path: Path.Combine(dir, "SampleTests.cs"))], refs,
+            [CSharpSyntaxTree.ParseText(Source, path: Path.Combine(dir, "SampleTests.cs"))], FrameworkReferences.All,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, deterministic: true,
                 optimizationLevel: OptimizationLevel.Release));
         var emit = compilation.Emit(path);
