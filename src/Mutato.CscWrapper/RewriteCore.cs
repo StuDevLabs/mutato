@@ -95,7 +95,7 @@ static class RewriteCore
         void RewriteFile(int i)
         {
             AttemptFile(i);
-            if (results[i]!.Error is InsufficientExecutionStackException)
+            if (DeepStack.Available && results[i]!.Error is InsufficientExecutionStackException)
             {
                 DeepStack.Run(() => AttemptFile(i));
             }

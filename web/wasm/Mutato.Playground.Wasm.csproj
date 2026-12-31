@@ -67,6 +67,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\IgnoredMethods.cs" Link="Rewrite\IgnoredMethods.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\DisableComments.cs" Link="Rewrite\DisableComments.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Backstop.cs" Link="Rewrite\Backstop.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\DeepStack.cs" Link="Rewrite\DeepStack.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />
