@@ -641,7 +641,11 @@ public class GitScopeTests
             .Throws<InvalidOperationException>()
             .WithMessageContaining("pass the full commit hash");
         await Refused(() => GitScope.Compute("HEAD", dir), "--since HEAD: ");
-        await Assert.That(GitScope.LayoutHint(dir)).Contains(idx).And.Contains("git index-pack --index-version=2");
+        await Assert
+            .That(GitScope.LayoutHint(dir))
+            .Contains(PathCanon.Full(idx))
+            .And
+            .Contains("git index-pack --index-version=2");
 
         File.SetAttributes(idx, FileAttributes.Normal);
         File.Delete(idx);

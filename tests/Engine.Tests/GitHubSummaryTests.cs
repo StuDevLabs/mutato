@@ -17,6 +17,9 @@ public class GitHubSummaryTests
         var fx = Harness.CopyFixture("KnownVerdicts", "github-summary-fixture");
         var summary = Path.Combine(Harness.ScratchDir("github-summary"), "summary.md");
         File.WriteAllText(summary, "An earlier step's section.\n\n");
+        // A self-hosted runner's work folder can be a symlink, where the run's own paths are resolved ones.
+        var workspace = Path.Combine(Path.GetDirectoryName(summary)!, "workspace");
+        Directory.CreateSymbolicLink(workspace, fx);
 
         var r = Harness.MutateIn(fx, new Dictionary<string, string>
         {
@@ -25,7 +28,7 @@ public class GitHubSummaryTests
             ["GITHUB_SERVER_URL"] = "https://github.com",
             ["GITHUB_REPOSITORY"] = "acme/fixture",
             ["GITHUB_SHA"] = "abc123",
-            ["GITHUB_WORKSPACE"] = fx,
+            ["GITHUB_WORKSPACE"] = workspace,
             ["MUTATO_GITHUB_ANNOTATIONS"] = annotations ? "1" : "",
         },
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),

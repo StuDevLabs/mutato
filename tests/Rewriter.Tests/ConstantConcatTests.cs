@@ -179,6 +179,54 @@ public class ConstantConcatTests
         await Assert.That(r.Mutated.SyntaxTrees.Sum(t => t.Length)).IsLessThan(1_000_000);
     }
 
+    [Test]
+    public async Task An_expression_too_deep_for_a_small_stack_keeps_its_mutants()
+    {
+        // The default stack is 8 MB on Linux and 1.5 MB on macOS and Windows, so the thread asks for a small one.
+        var operands = string.Join(" + ", Enumerable.Repeat("\"\"", 1000));
+        Rewritten? r = null;
+        Exception? thrown = null;
+        var small = new Thread(() =>
+        {
+            try
+            {
+                r = Snippets.Rewrite($$"""
+                    namespace Probe;
+
+                    public static class Api
+                    {
+                        public static string Many() => {{operands}};
+                    }
+                    """);
+            }
+            catch (Exception e)
+            {
+                thrown = e;
+            }
+        }, maxStackSize: 512 * 1024);
+        small.Start();
+        small.Join();
+
+        await Assert.That(thrown).IsNull();
+        await Assert.That(Rows(r!, "Many").Count).IsEqualTo(1000).Because(string.Join("\n", r!.Log));
+        await Snippets.AssertMutatedCompiles(r);
+    }
+
+    [Test]
+    public async Task A_deep_expression_in_one_of_several_files_keeps_its_mutants()
+    {
+        // The second file's ids are shifted past the first's, which walks the deep tree again.
+        var operands = string.Join(" + ", Enumerable.Repeat("\"\"", 1000));
+        var r = Snippets.Rewrite(new Dictionary<string, string>
+        {
+            ["First.cs"] = "public static class First { public static int Add(int a, int b) => a + b; }",
+            ["Second.cs"] = $"public static class Second {{ public static string Many() => {operands}; }}",
+        });
+
+        await Assert.That(Rows(r, "Many").Count).IsEqualTo(1000).Because(string.Join("\n", r.Log));
+        await Snippets.AssertMutatedCompiles(r);
+    }
+
     // A conditional folds too (`true ? "b" : "c"`), but one schema round the whole
     // concatenation would test every mutant's flag, the unchosen branch's among them, and
     // put the condition's operators in a constant, where `1 / (1 - 1)` is a compile error.

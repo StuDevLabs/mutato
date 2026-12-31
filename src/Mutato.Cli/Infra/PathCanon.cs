@@ -35,7 +35,9 @@ internal static class PathCanon
                     : File.Exists(cur) ? File.ResolveLinkTarget(cur, returnFinalTarget: true) : null;
                 if (resolved is not null)
                 {
-                    cur = resolved.FullName;
+                    // The target's own folders can be links too: a link into macOS's /var resolves to /var/..., not
+                    // /private/var/....
+                    cur = Full(resolved.FullName);
                 }
             }
 

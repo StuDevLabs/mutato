@@ -55,7 +55,10 @@ public class MascotFramesTests
             }
 
             var (figure, shadow) = MascotBake.Program.RenderFrame(schedule[i]);
-            var off = PixelsOff(baked!.Value.Figure, figure, 4) + PixelsOff(baked.Value.Shadow, shadow, 1);
+            var off = PixelsOff(Premultiplied(baked!.Value.Figure), Premultiplied(figure), 4) + PixelsOff(
+                baked.Value.Shadow,
+                shadow,
+                1);
             if (off > figure.Length / 4 / 2000)
             {
                 Assert.Fail($"frame {i}: {off} pixels differ from today's bake; run assets/bake-mascot.sh");
@@ -212,6 +215,22 @@ public class MascotFramesTests
     {
         using var frames = MascotFrames.Open();
         return frames.RenderNext(w, h, background)!;
+    }
+
+    /// <summary>Straight RGBA with each colour scaled by its alpha: under an alpha near zero the straight colour is
+    /// arbitrary, and differs between platforms.</summary>
+    private static byte[] Premultiplied(byte[] rgba)
+    {
+        var scaled = (byte[])rgba.Clone();
+        for (var i = 0; i < scaled.Length; i++)
+        {
+            if (i % 4 != 3)
+            {
+                scaled[i] = (byte)(scaled[i] * scaled[i | 3] / 255);
+            }
+        }
+
+        return scaled;
     }
 
     /// <summary>Pixels where any channel is more than 16 apart.</summary>

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Mutato.Cli.Infra;
 
 namespace Mutato.Cli.Records;
 
@@ -53,7 +54,8 @@ internal sealed record GitHubActionsRun(
             Repository: Var("GITHUB_REPOSITORY"),
             RunId: Var("GITHUB_RUN_ID"),
             Sha: Var("GITHUB_SHA"),
-            Workspace: Var("GITHUB_WORKSPACE"),
+            // The run's own paths have their symlinks resolved, and a self-hosted runner's work folder can be one.
+            Workspace: Var("GITHUB_WORKSPACE") is { } workspace ? PathCanon.Full(workspace) : null,
             SummaryOff: EnvKnobs.NoGitHubSummary.Value is { Length: > 0 },
             UploadOff: EnvKnobs.NoArtifactUpload.Value is { Length: > 0 },
             Token: Var("GITHUB_TOKEN") ?? Var("GH_TOKEN"),
