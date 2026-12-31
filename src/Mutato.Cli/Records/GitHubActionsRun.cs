@@ -54,8 +54,7 @@ internal sealed record GitHubActionsRun(
             Repository: Var("GITHUB_REPOSITORY"),
             RunId: Var("GITHUB_RUN_ID"),
             Sha: Var("GITHUB_SHA"),
-            // The run's own paths have their symlinks resolved, and a self-hosted runner's work folder can be one.
-            Workspace: Var("GITHUB_WORKSPACE") is { } workspace ? PathCanon.Full(workspace) : null,
+            Workspace: Var("GITHUB_WORKSPACE"),
             SummaryOff: EnvKnobs.NoGitHubSummary.Value is { Length: > 0 },
             UploadOff: EnvKnobs.NoArtifactUpload.Value is { Length: > 0 },
             Token: Var("GITHUB_TOKEN") ?? Var("GH_TOKEN"),
@@ -196,7 +195,11 @@ internal sealed record GitHubActionsRun(
             return null;
         }
 
-        var relative = Path.GetRelativePath(Workspace, file);
+        // A self-hosted runner's work folder can be a symlink. The run's own paths are resolved ones, but a source
+        // given by absolute path keeps its spelling. The file's own name stays: a linked file is in the repository
+        // under it.
+        var folder = PathCanon.Full(Path.GetDirectoryName(file) ?? file);
+        var relative = Path.GetRelativePath(PathCanon.Full(Workspace), Path.Combine(folder, Path.GetFileName(file)));
         if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar,
                 StringComparison.Ordinal))
         {

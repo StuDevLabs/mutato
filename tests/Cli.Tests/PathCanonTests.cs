@@ -85,6 +85,26 @@ public class PathCanonTests
     }
 
     [Test]
+    public async Task Links_that_lead_back_to_themselves_without_their_dots_end_the_resolving()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        // The file system follows a -> b/../c through b into d/sub, then up and into d/c. Without the "..", a's
+        // target reads as c, a link back to a.
+        var root = Scratch("link-cycle");
+        Directory.CreateDirectory(Path.Combine(root, "d", "sub"));
+        Directory.CreateDirectory(Path.Combine(root, "d", "c"));
+        Directory.CreateSymbolicLink(Path.Combine(root, "b"), Path.Combine("d", "sub"));
+        Directory.CreateSymbolicLink(Path.Combine(root, "c"), "a");
+        Directory.CreateSymbolicLink(Path.Combine(root, "a"), Path.Combine("b", "..", "c"));
+
+        await Assert.That(PathCanon.Full(Path.Combine(root, "a"))).StartsWith(root);
+    }
+
+    [Test]
     public async Task A_symlinked_file_resolves_to_its_target()
     {
         if (OperatingSystem.IsWindows())

@@ -278,6 +278,33 @@ public class StepSummaryTests
     }
 
     [Test]
+    public async Task A_file_in_a_symlinked_workspace_is_linked_however_its_path_is_spelled()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return; // creating a link needs a right most accounts lack
+        }
+
+        var dir = Directory.CreateTempSubdirectory("mutato-workspace-").FullName;
+        try
+        {
+            var real = Directory.CreateDirectory(Path.Combine(dir, "real")).FullName;
+            var link = Path.Combine(dir, "link");
+            Directory.CreateSymbolicLink(link, real);
+            var gh = Gh with { Workspace = link };
+
+            foreach (var root in new[] { real, link })
+            {
+                await Assert.That(gh.RepoPath(Path.Combine(root, "src", "Calc.cs"))).IsEqualTo("src/Calc.cs");
+            }
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Test]
     [Arguments(30, "30s")]
     [Arguments(72, "1m 12s")]
     [Arguments(3_725, "1h 2m")]

@@ -19,7 +19,14 @@ public class GitHubSummaryTests
         File.WriteAllText(summary, "An earlier step's section.\n\n");
         // A self-hosted runner's work folder can be a symlink, where the run's own paths are resolved ones.
         var workspace = Path.Combine(Path.GetDirectoryName(summary)!, "workspace");
-        Directory.CreateSymbolicLink(workspace, fx);
+        try
+        {
+            Directory.CreateSymbolicLink(workspace, fx);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            workspace = fx; // Windows without the right to create links
+        }
 
         var r = Harness.MutateIn(fx, new Dictionary<string, string>
         {
