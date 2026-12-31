@@ -12,7 +12,7 @@ namespace Cli.Tests;
 /// </summary>
 public class SeveralSuitesTests : IDisposable
 {
-    private readonly string _root = Directory.CreateTempSubdirectory("mutato-suites-").FullName;
+    private readonly string _root = PathCanon.Full(Directory.CreateTempSubdirectory("mutato-suites-").FullName);
 
     public void Dispose()
     {

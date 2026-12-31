@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Mutato.Cli.Infra;
 
 namespace Mutato.Cli.Records;
 
@@ -194,7 +195,11 @@ internal sealed record GitHubActionsRun(
             return null;
         }
 
-        var relative = Path.GetRelativePath(Workspace, file);
+        // A self-hosted runner's work folder can be a symlink. The run's own paths are resolved ones, but a source
+        // given by absolute path keeps its spelling. The file's own name stays: a linked file is in the repository
+        // under it.
+        var folder = PathCanon.Full(Path.GetDirectoryName(file) ?? file);
+        var relative = Path.GetRelativePath(PathCanon.Full(Workspace), Path.Combine(folder, Path.GetFileName(file)));
         if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar,
                 StringComparison.Ordinal))
         {

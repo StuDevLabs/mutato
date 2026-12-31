@@ -59,6 +59,7 @@
     <Compile Include="..\..\src\Mutato.CscWrapper\ResponseFile.cs" Link="Rewrite\ResponseFile.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Generators.cs" Link="Rewrite\Generators.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\RewriteCore.cs" Link="Rewrite\RewriteCore.cs" />
+    <Compile Include="..\..\src\Mutato.CscWrapper\DeepStack.cs" Link="Rewrite\DeepStack.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Recovery.cs" Link="Rewrite\Recovery.cs" />
     <Compile Include="..\..\src\Mutato.CscWrapper\Injected.cs" Link="Rewrite\Injected.cs" />
     <!-- The gated-operator set, so HostileShapesTests can turn on every row without a

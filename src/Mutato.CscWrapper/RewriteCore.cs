@@ -94,6 +94,15 @@ static class RewriteCore
 
         void RewriteFile(int i)
         {
+            AttemptFile(i);
+            if (DeepStack.Available && results[i]!.Error is InsufficientExecutionStackException)
+            {
+                DeepStack.Run(() => AttemptFile(i));
+            }
+        }
+
+        void AttemptFile(int i)
+        {
             var (abs, tree) = files[i];
             var localCatalog = new List<CatalogMutant>();
             var localNextId = 1;
@@ -209,9 +218,12 @@ static class RewriteCore
                 return;
             }
 
-            var finalRoot = offsets[i] > 0 && r.Catalog!.Count > 0
-                ? SchemataRewriter.OffsetMutantIds(root, offsets[i])
-                : root;
+            var finalRoot = root;
+            if (offsets[i] > 0 && r.Catalog!.Count > 0)
+            {
+                DeepStack.RunIfNeeded(() => finalRoot = SchemataRewriter.OffsetMutantIds(root, offsets[i]));
+            }
+
             finalTrees[i] = CSharpSyntaxTree.Create(
                 (CSharpSyntaxNode)finalRoot,
                 parseOptions,

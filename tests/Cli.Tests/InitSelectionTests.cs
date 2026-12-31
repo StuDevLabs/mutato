@@ -11,7 +11,7 @@ namespace Cli.Tests;
 /// </summary>
 public class InitSelectionTests : IDisposable
 {
-    private readonly string _root = Directory.CreateTempSubdirectory("mutato-init-select-").FullName;
+    private readonly string _root = PathCanon.Full(Directory.CreateTempSubdirectory("mutato-init-select-").FullName);
 
     public void Dispose()
     {

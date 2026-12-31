@@ -9,7 +9,7 @@ namespace Cli.Tests;
 /// </summary>
 public class ProjectDiscoveryTests : IDisposable
 {
-    private readonly string _root = Directory.CreateTempSubdirectory("mutato-discovery-").FullName;
+    private readonly string _root = PathCanon.Full(Directory.CreateTempSubdirectory("mutato-discovery-").FullName);
 
     public void Dispose()
     {

@@ -336,7 +336,12 @@ internal static class StepSummary
 
     private static string Relative(string file, GitHubActionsRun gh)
     {
-        var relative = Path.GetRelativePath(gh.Workspace ?? Directory.GetCurrentDirectory(), file);
+        if (gh.Workspace is not null)
+        {
+            return gh.RepoPath(file) ?? file;
+        }
+
+        var relative = Path.GetRelativePath(Directory.GetCurrentDirectory(), file);
         return relative.StartsWith("..", StringComparison.Ordinal) ? file : relative.Replace('\\', '/');
     }
 

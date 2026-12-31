@@ -18,7 +18,11 @@ internal static class PathCanon
     // builds without them). MSBuild's own P2P build is identity-insensitive, so the direct
     // assembly reference still works and the failure looks impossible. Resolve every
     // symlinked component up front so each path handed to MSBuild is the real one.
-    public static string Full(string path)
+    public static string Full(string path) => Full(path, []);
+
+    // resolving: the link targets being resolved further up. .NET drops a target's ".." before following the links it
+    // steps out of, so a path the file system can follow may lead back to itself here.
+    static string Full(string path, HashSet<string> resolving)
     {
         path = Path.GetFullPath(path);
         try
@@ -35,7 +39,16 @@ internal static class PathCanon
                     : File.Exists(cur) ? File.ResolveLinkTarget(cur, returnFinalTarget: true) : null;
                 if (resolved is not null)
                 {
-                    cur = resolved.FullName;
+                    // The target's own folders can be links too: a link into macOS's /var resolves to /var/..., not
+                    // /private/var/....
+                    var target = resolved.FullName;
+                    if (!resolving.Add(target))
+                    {
+                        return path;
+                    }
+
+                    cur = Full(target, resolving);
+                    resolving.Remove(target);
                 }
             }
 

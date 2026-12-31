@@ -47,7 +47,9 @@ public class OutputIsolationTests
             "<Project><PropertyGroup><TreatWarningsAsErrors>true</TreatWarningsAsErrors></PropertyGroup></Project>");
 
         // 1. A pristine build, exactly as the fixture's own CI would produce it.
-        var build = Harness.DotNet(fx, "build", testsProj);
+        // By relative path, which resolves the symlinks in macOS's temp directory as mutato does: NuGet hashes the
+        // project's path, so a restore under any other spelling of it is out of date.
+        var build = Harness.DotNet(fx, "build", Path.GetRelativePath(fx, testsProj));
         await Assert.That(build.ExitCode == 0).IsTrue().Because("pristine build failed:\n" + build.Merged);
 
         // Every place a normal build deposits the target — the library's own obj and bin, and
@@ -131,7 +133,7 @@ public class OutputIsolationTests
         // The editorconfig chain-cut described above.
         await Assert.That(File.ReadAllText(Path.Combine(mutantDir, ".editorconfig"))).Contains("root = true");
         await Assert.That(File.ReadAllText(Path.Combine(mutantDir, "mutated.rsp")))
-            .Contains(Path.Combine(mutantDir, ".editorconfig"))
+            .Contains(Path.GetRelativePath(Path.GetDirectoryName(fx)!, Path.Combine(mutantDir, ".editorconfig")))
             .Because(
                 "the root config must be PASSED to csc — MSBuild's EditorConfigFiles glob never sees a file under obj");
     }

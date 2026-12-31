@@ -11,7 +11,7 @@ namespace Cli.Tests;
 /// </summary>
 public class SeveralTargetsTests : IDisposable
 {
-    private readonly string _root = Directory.CreateTempSubdirectory("mutato-targets-").FullName;
+    private readonly string _root = PathCanon.Full(Directory.CreateTempSubdirectory("mutato-targets-").FullName);
 
     public void Dispose()
     {
