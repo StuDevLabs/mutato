@@ -692,6 +692,12 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
                 case RelationalPatternSyntax:
                 // `{x,-(width * 2 + 1)}`: an interpolation's alignment is a constant (CS0150).
                 case InterpolationAlignmentClauseSyntax:
+                // `new int[3] { 1, 2, 3 }`: a size beside an initializer is a constant (CS0150).
+                case ArrayRankSpecifierSyntax
+                {
+                    Parent.Parent: ArrayCreationExpressionSyntax { Initializer: not null }
+                        or StackAllocArrayCreationExpressionSyntax { Initializer: not null }
+                }:
                     return true;
                 // `goto case <const>;` requires a compile-time constant target — an IsActive()
                 // schema in that slot is CS0150 "constant value expected". The `case` label
@@ -772,9 +778,10 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
     // A constant expression from `node` up to the outermost one reaches its slot through a
     // conversion only a constant has: `short s = -1;`, `byte b = 1 << 3;`, `M(1 << 3)` for an
     // M(byte), and less visibly `byte? b = 128 >> 1;`, `E e = 1 >> 1;` (a zero) and the inner
-    // `(1 << 3)` of `uint v = 256u + (1 << 3);`. An IsActive() ternary at `node` makes every one of
-    // them a plain value, which no longer converts (CS0266). So each level's conversion is
-    // classified by its types alone, and one that is implicit only for a constant refuses.
+    // `(1 << 3)` of `uint v = 256u + (1 << 3);`, or the `5` of `b += 5;`. An IsActive() ternary
+    // at `node` makes every one of them a plain value, which no longer converts (CS0266). So each
+    // level's conversion is classified by its types alone, and one that is implicit only for a
+    // constant refuses.
     private bool ConvertsOnlyAsConstant(ExpressionSyntax node)
     {
         for (var e = node; _model.GetConstantValue(e).HasValue; e = (ExpressionSyntax)e.Parent!)
@@ -783,7 +790,8 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
             if (_model.GetConversion(e).IsConstantExpression
                 || info is { Type: { } from, ConvertedType: { } to }
                 && !SymbolEqualityComparer.IncludeNullability.Equals(from, to)
-                && !_model.Compilation.ClassifyConversion(from, to).IsImplicit)
+                && !_model.Compilation.ClassifyConversion(from, to).IsImplicit
+                || e.Parent is AssignmentExpressionSyntax asn && asn.Right == e && NarrowsAsConstant(asn))
             {
                 return true;
             }
@@ -796,6 +804,17 @@ sealed partial class SchemataRewriter : CSharpSyntaxRewriter
 
         return false;
     }
+
+    // `b += 5` on a byte computes an int and converts it back, which csc allows only when the right operand converts to
+    // a byte by itself. A shift's count need not.
+    private bool NarrowsAsConstant(AssignmentExpressionSyntax asn) =>
+        asn.Kind() is not (SyntaxKind.LeftShiftAssignmentExpression or SyntaxKind.RightShiftAssignmentExpression
+            or SyntaxKind.UnsignedRightShiftAssignmentExpression)
+        && _model.GetSymbolInfo(asn).Symbol is IMethodSymbol { MethodKind: MethodKind.BuiltinOperator } op
+        && _model.GetTypeInfo(asn.Left).Type is { } target
+        && !_model.Compilation.ClassifyConversion(op.ReturnType, target).IsImplicit
+        && _model.GetTypeInfo(asn.Right).Type is { } operand
+        && !_model.Compilation.ClassifyConversion(operand, target).IsImplicit;
 
     private static bool IsIntegral(ITypeSymbol? t) => t?.SpecialType is
         SpecialType.System_SByte or SpecialType.System_Byte or SpecialType.System_Int16 or

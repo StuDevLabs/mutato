@@ -735,6 +735,35 @@ public class HostileShapesTests
             }
             """);
 
+        // ---- spacing ----
+        yield return () => new("CS1073 swapped operator runs into a sign", """
+            public static int Minus(int a, int b) => a + -b;
+            public static int Plus(int a, int b) => a - +b;
+            public static double Literal(double a) => a + -1.5;
+            public static unsafe int Pointee(int a, int* p) => a * *p;
+            """);
+
+        // ---- constants ----
+        yield return () => new("CS0266 constant compound operand of a narrow target", """
+            public static int Narrow(sbyte a, byte? b, ushort[] c)
+            {
+                a += 15 - 4;
+                b -= 2;
+                c[0] *= 15 % 4;
+                if ((a += 7 - 2) < 3) return 0;
+                return a + c[0];
+            }
+            """);
+        yield return () => new("CS0150 size of an array with an initializer", """
+            public static int[] Sized() => new int[2 + 1] { 4, 5, 6 };
+            public static int[,] Grid() => new int[1, 2] { { 7, 8 } };
+            public static int Stack()
+            {
+                Span<int> s = stackalloc int[2] { 4, 5 };
+                return s[0];
+            }
+            """);
+
         // ---- null handling ----
         yield return () => new("CS0266 coalesce arm narrower than the site", """
             public static int N(int? n) => n ?? 0;

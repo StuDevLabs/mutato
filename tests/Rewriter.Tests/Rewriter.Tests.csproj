@@ -71,6 +71,9 @@
     <!-- Same trick as csc-mutato's own csproj: Injected.Load reads this resource, so the
          harness injects the real, single-source-of-truth runtime into mutated snippets. -->
     <EmbeddedResource Include="..\..\src\Mutato.Runtime\MutantContext.cs" LogicalName="MutantContext.cs" />
+    <!-- RuntimeProgramTests' sources. Not .cs, so that neither this project nor the formatter takes them as its own;
+         without WithCulture, MSBuild reads the .cs before .txt as Czech. -->
+    <EmbeddedResource Include="RuntimePrograms\*.txt" WithCulture="false" LogicalName="RuntimePrograms/%(Filename)" />
     <!-- Activation: every MutantContext copy aliases the same process-global state cells,
          so setting ActiveId through this reference drives the copy injected into an
          emitted snippet assembly. -->
