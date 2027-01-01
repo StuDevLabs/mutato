@@ -82,6 +82,7 @@ and relative paths resolve against the directory holding `.mutato/`.
 | `exclude-operators` | `string[]` | *(config only)* | C# only. Operators turned off project-wide, by report name or kebab-case. See [Disabling operators](/docs/excluding-code/#disabling-operators-project-wide-exclude-operators). |
 | `include-generated` | `boolean` | `--include-generated` | Mutate generated source files too. Default: `false`. See [Generated files](/docs/excluding-code/#generated-files). |
 | `json-report` | `string` | `--json` | Path for the Stryker-schema JSON report. See [Reports and live GUI](/docs/reports-and-gui/#stryker-json-report---json). |
+| `sarif-report` | `string` | `--sarif` | Path for the SARIF 2.1.0 log of surviving and uncovered mutants. See [Reports and live GUI](/docs/reports-and-gui/#sarif-report---sarif). |
 | `html-report` | `string` | `--html` | Path for the self-contained HTML report (default: `.mutato/reports/mutation-report.html`). See [Reports and live GUI](/docs/reports-and-gui/#the-self-contained-html-report). |
 | `history` | `string` | `--history` | Custom path for the run history file. See [Run history](/docs/performance-and-history/#run-history). |
 | `reuse` | `boolean` | `--reuse` / `--no-reuse` | Reuse steady survivors and repeated hangs from run history (`true`), disable all history reuse (`false`), or unset (default: observe every verdict, still use killer ordering and second-pass memory). See [Reusing steady verdicts](/docs/performance-and-history/#reusing-steady-verdicts---reuse). |

@@ -176,6 +176,11 @@ internal sealed class MutationConfig
     {
         get; set;
     }
+    /// <summary>Where to write the SARIF 2.1.0 log of the test gaps (<c>--sarif</c>).</summary>
+    public string? SarifReport
+    {
+        get; set;
+    }
     /// <summary>Where to write the HTML report (<c>--html</c>).</summary>
     public string? HtmlReport
     {
@@ -435,6 +440,7 @@ internal sealed class MutationConfig
             cfg.TestProjects = cfg.TestProjects?.Select(p => Abs(p, dir)).OfType<string>().ToArray();
             cfg.TestAssembly = Abs(cfg.TestAssembly, dir);
             cfg.JsonReport = Abs(cfg.JsonReport, dir);
+            cfg.SarifReport = Abs(cfg.SarifReport, dir);
             cfg.HtmlReport = Abs(cfg.HtmlReport, dir);
             cfg.History = Abs(cfg.History, dir);
         }

@@ -194,6 +194,39 @@ GitHub shows ten warnings a step, so a run with survivors on more lines
 annotates the first ten, by file and line, and adds a notice that the rest are
 in the job summary and the HTML report.
 
+### Survivors in code scanning
+
+GitHub code scanning can track surviving mutants as alerts: each stays open until a
+run no longer reports it, and a pull request shows the ones on the lines it changed.
+Write a [SARIF log](/docs/reports-and-gui/#sarif-report---sarif) and upload it with
+GitHub's own action:
+
+```yaml
+permissions:
+  contents: read
+  security-events: write # upload to code scanning
+  actions: read # only needed in a private repository
+
+# ...
+
+      - name: Mutation test
+        run: dotnet tool run mutato --since auto --plain --sarif .mutato/reports/mutation.sarif
+
+      - uses: github/codeql-action/upload-sarif@v4
+        if: success() || failure() # also when the score is below the break
+        with:
+          sarif_file: .mutato/reports/mutation.sarif
+          category: mutato
+```
+
+Run the same job on pushes to your default branch too, so GitHub knows which alerts
+are new. There, `--since auto` tests everything. Don't upload from a run you
+stopped early: GitHub closes the alerts its log doesn't have.
+
+Surviving mutants are warnings, and mutants no test runs are notes. GitHub refuses a
+log with more than 25,000 results and shows the first 5,000, warnings before notes.
+In a private repository, code scanning needs GitHub Code Security.
+
 ### The report as an artifact
 
 The run's copy of the report opens for anyone who can read the repository,

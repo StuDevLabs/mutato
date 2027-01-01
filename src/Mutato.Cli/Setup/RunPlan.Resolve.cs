@@ -344,6 +344,7 @@ internal sealed partial record RunPlan
             Plain: opts.Plain,
             BaselineOnly: opts.BaselineOnly,
             Json: opts.Json ?? config.JsonReport,
+            Sarif: opts.Sarif ?? config.SarifReport,
             Html: opts.Html ?? config.HtmlReport,
             NoHtml: opts.NoHtml,
             ThresholdBreak: thresholdBreak,

@@ -211,6 +211,7 @@ internal static class DoctorCommand
             Plain: plain,
             BaselineOnly: true,
             Json: null,
+            Sarif: null,
             Html: null,
             NoHtml: true,
             Wrapper: null,

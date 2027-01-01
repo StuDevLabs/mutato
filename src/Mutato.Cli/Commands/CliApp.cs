@@ -158,6 +158,10 @@ internal static class CliApp
         { Description = "instrument + baseline, then stop" };
         var json = new Option<string?>("--json")
         { Description = "write a Stryker-schema mutation report to this file" };
+        var sarif = new Option<string?>("--sarif")
+        {
+            Description = "write the surviving and uncovered mutants to this file as a SARIF 2.1.0 log, for GitHub code scanning and other tools that read one"
+        };
         var html = new Option<string?>("--html")
         {
             Description = "write the self-contained HTML report to this file (default: .mutato/reports/mutation-report.html)"
@@ -248,6 +252,7 @@ internal static class CliApp
             guiFeed,
             baselineOnly,
             json,
+            sarif,
             html,
             noHtml,
             wrapper,
@@ -324,6 +329,7 @@ internal static class CliApp
                 Plain: pr.GetValue(plain),
                 BaselineOnly: pr.GetValue(baselineOnly),
                 Json: pr.GetValue(json),
+                Sarif: pr.GetValue(sarif),
                 Html: pr.GetValue(html),
                 NoHtml: pr.GetValue(noHtml),
                 Wrapper: pr.GetValue(wrapper),

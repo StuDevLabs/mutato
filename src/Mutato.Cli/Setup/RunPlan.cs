@@ -62,6 +62,7 @@ internal sealed partial record RunPlan(
     bool Plain,
     bool BaselineOnly,
     string? Json,
+    string? Sarif,
     string? Html,
     bool NoHtml,
     /// <summary>The CI gate: --threshold-break, else thresholds.break. Null = no gate.</summary>

@@ -245,6 +245,8 @@ public class MutantRecheckTests
                     "--html",
                     "/elsewhere/report.html",
                     "--json=/elsewhere/report.json",
+                    "--sarif",
+                    "/elsewhere/mutation.sarif",
                     "--shared-output",
                     "true",
                     "--detach=true",

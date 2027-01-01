@@ -296,6 +296,14 @@ internal static class RunReport
                 ctx.Tests, ctx.TargetOf, summary.Diff, breakExcused: summary.BreakExcused, noScore: summary.NoScore));
             ui.Report($"  Stryker JSON: {jf}");
         }
+        if (plan.Sarif is { } sf)
+        {
+            var dir = Directory.GetCurrentDirectory();
+            WriteArtifact(sf, SarifReport.Build(outcome, SarifReport.RootOf(dir),
+                MutantHandles.For(ctx.KeyCatalog ?? outcome.Catalog, dir, ctx.TargetOf ?? (_ => ctx.TargetFileName)),
+                ctx.TargetOf, summary.Diff, ctx.Aborted, summary.NoScore));
+            ui.Report($"  SARIF: {sf}");
+        }
         if (htmlPath is { } hf)
         {
             // The default path lands inside .mutato/ — created (with its self-hiding

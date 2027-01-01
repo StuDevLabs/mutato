@@ -188,24 +188,8 @@ internal sealed record GitHubActionsRun(
 
     /// <summary>A file's path in the repository the job checked out, with forward slashes, or null for a file outside
     /// the workspace.</summary>
-    public string? RepoPath(string file)
-    {
-        if (Workspace is null)
-        {
-            return null;
-        }
-
+    public string? RepoPath(string file) =>
         // A self-hosted runner's work folder can be a symlink. The run's own paths are resolved ones, but a source
-        // given by absolute path keeps its spelling. The file's own name stays: a linked file is in the repository
-        // under it.
-        var folder = PathCanon.Full(Path.GetDirectoryName(file) ?? file);
-        var relative = Path.GetRelativePath(PathCanon.Full(Workspace), Path.Combine(folder, Path.GetFileName(file)));
-        if (Path.IsPathRooted(relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar,
-                StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        return string.Join('/', relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-    }
+        // given by absolute path keeps its spelling.
+        Workspace is null ? null : PathCanon.Within(Workspace, file);
 }

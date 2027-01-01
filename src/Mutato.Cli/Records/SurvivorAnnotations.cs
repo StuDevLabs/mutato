@@ -13,7 +13,6 @@ namespace Mutato.Cli.Records;
 internal static class SurvivorAnnotations
 {
     public const int MaxWarnings = 10;
-    private const int CodeChars = 80;
 
     /// <summary>The workflow commands, in the order the job summary lists the survivors.</summary>
     public static IReadOnlyList<string> Commands(RunOutcome outcome, GitHubActionsRun gh)
@@ -56,17 +55,11 @@ internal static class SurvivorAnnotations
     {
         if (m.Source is { StartLine: var start, EndLine: var end } src && start == end && m.Replacement is { } after)
         {
-            var before = Code(src.SpanText);
-            return after.Trim().Length == 0 ? $"{before} removed" : $"{before} → {Code(after)}";
+            var before = MutantPresenter.Excerpt(src.SpanText);
+            return after.Trim().Length == 0 ? $"{before} removed" : $"{before} → {MutantPresenter.Excerpt(after)}";
         }
 
         return m.Symbol;
-    }
-
-    private static string Code(string text)
-    {
-        var flat = string.Join(' ', text.Split((char[])['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
-        return flat.Length > CodeChars ? flat[..(CodeChars - 1)] + "…" : flat;
     }
 
     /// <summary>A command's message, with the characters the runner reads as the end of the command escaped.</summary>

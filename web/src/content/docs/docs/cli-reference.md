@@ -112,6 +112,7 @@ See [Mutation operators](/docs/operators/) for details.
 | `--html <path>` | Write the self-contained HTML report to `<path>` (default: `.mutato/reports/mutation-report.html`). |
 | `--no-html` | Skip writing the HTML report and dump surviving mutants to stdout as source diffs instead. |
 | `--json <path>` | Write a Stryker-schema JSON mutation report to `<path>`. |
+| `--sarif <path>` | Write the surviving and uncovered mutants to `<path>` as a SARIF 2.1.0 log, for GitHub code scanning. See [SARIF report](/docs/reports-and-gui/#sarif-report---sarif). |
 | `--threshold-break <n>` | Exit `2` when the mutation score is below `<n>`% (`0`–`100`). Overrides `thresholds.break`. Default: no gate. |
 | `--plain` | Line-oriented output with no live terminal dashboard (automatic when output is redirected or `NO_COLOR` is set). |
 | `--gui` | Open the live `mutato-gui` companion window beside the terminal. Cannot be combined with `--detach`. See [Reports and GUI](/docs/reports-and-gui/). |

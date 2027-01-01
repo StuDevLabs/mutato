@@ -91,6 +91,7 @@ public class BackgroundFingerprintTests
             false,
             null,
             null,
+            null,
             true,
             null,
             historyPath,

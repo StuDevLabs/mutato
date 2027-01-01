@@ -34,6 +34,7 @@ internal sealed record MutateOptions(
     bool Plain,
     bool BaselineOnly,
     string? Json,
+    string? Sarif,
     string? Html,
     bool NoHtml,
     string? Wrapper,

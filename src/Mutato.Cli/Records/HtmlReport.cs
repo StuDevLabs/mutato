@@ -1,10 +1,10 @@
-using System.Reflection;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
+using Mutato.Cli.Infra;
 using Mutato.Cli.Model;
 using Mutato.Cli.Verdicts;
 
@@ -67,7 +67,7 @@ internal static class HtmlReport
             w.WriteStartObject();
             w.WriteString("title", title);
             w.WriteString("generated", time.GetLocalNow().ToString("yyyy-MM-dd HH:mm"));
-            w.WriteString("tool", ToolVersion());
+            w.WriteString("tool", $"mutato {ToolVersion.Current}");
             // The header score comes from the run's own counts, not from the mutants below: a mutant with no source
             // location is scored but not listed, and the header must show the number the gate reads.
             w.WriteStartObject("totals");
@@ -717,13 +717,5 @@ internal static class HtmlReport
             ?? throw new InvalidOperationException($"embedded asset missing: {name}");
         using var reader = new StreamReader(stream);
         return reader.ReadToEnd();
-    }
-
-    private static string ToolVersion()
-    {
-        var v = typeof(HtmlReport).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
-        int plus = v.IndexOf('+');
-        return "mutato " + (plus > 0 ? v[..plus] : v);
     }
 }

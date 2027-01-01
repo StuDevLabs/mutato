@@ -243,8 +243,8 @@ internal static class RunScope
         return WriteEmptyReport(plan, why, disabled);
     }
 
-    // Nothing ran, so nothing scored: the JSON, when asked for, is well-formed and empty but for the mutants a disable
-    // comment took out. Those are the one thing a report says here, so the HTML report is written only for them.
+    // Nothing ran, so nothing scored: the SARIF log, when asked for, has no results, and the JSON is well-formed and
+    // empty but for the mutants a disable comment took out. Those are the one thing a report says here, so the HTML report is written only for them.
     // A --since run also says so in the GitHub job summary, where its score would have been.
     private static int WriteEmptyReport(RunPlan plan, string why, IReadOnlyList<Mutant> disabled)
     {
@@ -256,6 +256,13 @@ internal static class RunScope
                 ReportSchema.BuildReport(outcome, high: plan.Config.Thresholds?.High, low: plan.ThresholdBreak,
                     diff: diff, nothingToMutate: diff is null ? null : why));
             Out.Say($"  Stryker JSON: {jf}");
+        }
+
+        if (plan.Sarif is { } sf)
+        {
+            RunReport.WriteArtifact(sf,
+                SarifReport.Build(outcome, SarifReport.RootOf(Directory.GetCurrentDirectory()), diff: diff));
+            Out.Say($"  SARIF: {sf}");
         }
 
         if (disabled.Count > 0 && !plan.NoHtml)

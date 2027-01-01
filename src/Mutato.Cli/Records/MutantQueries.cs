@@ -376,17 +376,17 @@ internal static class MutantQueries
     }
 
     /// <summary>A run's mutate flags without its file scope (each <c>--files</c> with its value), which a recheck
-    /// replaces with the files its mutants are in, and without where its reports went (<c>--json</c>, <c>--html</c>) or
-    /// <c>--shared-output</c>, which a recheck never inherits. The rest of the scope stays: every handle came from inside it, and
-    /// a recheck that dropped <c>--since</c> would score every mutant in those files, most of them outside the change
-    /// it was asked about.</summary>
+    /// replaces with the files its mutants are in, and without where its reports went (<c>--json</c>, <c>--sarif</c>,
+    /// <c>--html</c>) or <c>--shared-output</c>, which a recheck never inherits. The rest of the scope stays: every
+    /// handle came from inside it, and a recheck that dropped <c>--since</c> would score every mutant in those files,
+    /// most of them outside the change it was asked about.</summary>
     internal static IEnumerable<string> WithoutScope(IReadOnlyList<string> args)
     {
         for (var i = 0; i < args.Count; i++)
         {
             // The file scope is replaced; and where the reports go, or whether mutated builds go to the shared output,
             // is never replayed: a recheck writes its reports to its own run folder, and builds as a run does by default.
-            if (args[i] is "--files" or "--json" or "--html")
+            if (args[i] is "--files" or "--json" or "--sarif" or "--html")
             {
                 i++; // and its value
                 continue;
@@ -400,7 +400,7 @@ internal static class MutantQueries
                 }
                 continue;
             }
-            if (new[] { "--files=", "--json=", "--html=", "--all=", "--detach=", "--shared-output=" }
+            if (new[] { "--files=", "--json=", "--sarif=", "--html=", "--all=", "--detach=", "--shared-output=" }
                     .Any(p => args[i].StartsWith(p, StringComparison.Ordinal)))
             {
                 continue;

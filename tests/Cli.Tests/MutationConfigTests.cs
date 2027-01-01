@@ -163,6 +163,7 @@ public class MutationConfigTests : IDisposable
               "projects": ["src/Foo/Foo.csproj"],
               "html-report": ".mutato/reports/my.html",
               "json-report": ".mutato/reports/my.json",
+              "sarif-report": ".mutato/reports/my.sarif",
               "test-assembly": "bin/Foo.Tests.dll"
             }
             """);
@@ -172,6 +173,7 @@ public class MutationConfigTests : IDisposable
         await Assert.That(cfg.Projects).IsEquivalentTo([Path.Combine(_root, "src", "Foo", "Foo.csproj")]);
         await Assert.That(cfg.HtmlReport).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.html"));
         await Assert.That(cfg.JsonReport).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.json"));
+        await Assert.That(cfg.SarifReport).IsEqualTo(Path.Combine(_root, ".mutato", "reports", "my.sarif"));
         await Assert.That(cfg.TestAssembly).IsEqualTo(Path.Combine(_root, "bin", "Foo.Tests.dll"));
     }
 
@@ -430,6 +432,7 @@ public class MutationConfigTests : IDisposable
               "test-projects": ["test/Foo.Tests/Foo.Tests.csproj"],
               "test-assembly": "bin/Foo.Tests.dll",
               "json-report": "out/report.json",
+              "sarif-report": "out/report.sarif",
               "html-report": "out/report.html",
               "history": "out/history.bin",
               "filter": "Foo.Bar",
