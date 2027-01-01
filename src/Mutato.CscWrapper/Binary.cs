@@ -109,10 +109,20 @@ sealed partial class SchemataRewriter
             .Concat(bitwiseOps.Select(op => ("Bitwise", op, Grouped(rewritten.Left), Grouped(rewritten.Right))))
             .Select(m => (
                 m.Item1,
-                (ExpressionSyntax)BinaryExpression(m.op, m.Item3, m.Item4),
+                Swapped(m.op, m.Item3, m.Item4),
                 $"{node.OperatorToken.Text}  ->  {OpText(m.op)}",
                 $"{node.Left} {OpText(m.op)} {node.Right}")).ToList();
         return Schemata(node, rewritten, mutants);
+    }
+
+    // csc lexes the schema's text, so the new operator is kept apart from an operator its right operand starts with:
+    // `x --y` isn't `x - -y`, `x ---y` is `x-- - y`, and `x /*p` opens a comment.
+    private static ExpressionSyntax Swapped(SyntaxKind op, ExpressionSyntax left, ExpressionSyntax right)
+    {
+        var swapped = BinaryExpression(op, left, right);
+        return SyntaxFacts.IsPrefixUnaryExpressionOperatorToken(right.GetFirstToken().Kind())
+            ? swapped.WithOperatorToken(swapped.OperatorToken.WithTrailingTrivia(Space))
+            : swapped;
     }
 
     // Would `left op right` be a constant csc refuses to fold? Integral results are folded

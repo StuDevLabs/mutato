@@ -99,12 +99,15 @@ internal static class Snippets
             typeFilter, numericLiterals, dataDetail, backstop, faultFile, gated, damage, ignoreMethods, awaitGuard,
             parseOptions, excludeOperators: excludeOperators);
 
+    internal static readonly IReadOnlyList<GatedOperator> CscGatedOperators =
+        GatedOperators.All.Where(op => GatedOperators.HonouredBy(op, InstrumentationFrontEnd.Csc)).ToList();
+
     /// <summary>Run one source file through the rewrite core with every opt-in operator on:
     /// numeric literals and each row of <see cref="GatedOperators.All"/> that csc honours.
     /// Backstop stays off.</summary>
     internal static Rewritten RewriteWithEveryOperator(string source, bool numericLiterals = true) =>
         Rewrite(source, numericLiterals: numericLiterals, backstop: false,
-            gated: GatedOperators.All.Where(op => GatedOperators.HonouredBy(op, InstrumentationFrontEnd.Csc)));
+            gated: CscGatedOperators);
 
     /// <summary>
     /// The in-process analog of a csc-mutato invocation: build the pristine compilation
