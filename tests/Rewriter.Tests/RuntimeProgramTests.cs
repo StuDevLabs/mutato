@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text;
 
 namespace Rewriter.Tests;
 
@@ -49,21 +50,55 @@ public class RuntimeProgramTests
         return reader.ReadToEnd();
     }
 
-    /// <summary>What each entry point returned, or the exception it threw. A program reports success as 100.</summary>
+    /// <summary>What each entry point printed, and what it returned or the exception it threw. A program reports
+    /// success as 100, but some only print what they did.</summary>
     private static string Run(Assembly program) => string.Join("\n", program.GetTypes()
         .SelectMany(t => t.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static))
         .Where(m => m.GetCustomAttributes().Any(a => a.GetType().Name == "FactAttribute"))
         .Select(m => $"{m.DeclaringType}.{m.Name}: {Outcome(m)}"));
 
-    private static object? Outcome(MethodInfo entryPoint)
+    private static string Outcome(MethodInfo entryPoint)
     {
+        var console = Console.Out;
+        var printed = new ThisThreadsOutput(console);
+        Console.SetOut(printed);
         try
         {
-            return entryPoint.Invoke(null, null);
+            var returned = entryPoint.Invoke(null, null);
+            return $"{printed}{returned}";
         }
         catch (TargetInvocationException e)
         {
-            return e.InnerException!.GetType();
+            return $"{printed}{e.InnerException!.GetType()}";
         }
+        finally
+        {
+            Console.SetOut(console);
+        }
+    }
+
+    /// <summary>Keeps what the thread that made it writes and passes on the rest: a finalizer in one program prints,
+    /// at no fixed time, and other tests run beside these.</summary>
+    private sealed class ThisThreadsOutput(TextWriter others) : TextWriter
+    {
+        private readonly int _thread = Environment.CurrentManagedThreadId;
+        private readonly StringBuilder _written = new();
+
+        public override Encoding Encoding => others.Encoding;
+
+        // Every other Write and WriteLine of TextWriter ends here.
+        public override void Write(char value)
+        {
+            if (Environment.CurrentManagedThreadId == _thread)
+            {
+                _written.Append(value);
+            }
+            else
+            {
+                others.Write(value);
+            }
+        }
+
+        public override string ToString() => _written.ToString();
     }
 }

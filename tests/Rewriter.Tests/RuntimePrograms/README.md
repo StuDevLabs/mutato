@@ -1,9 +1,10 @@
 # Programs from the .NET runtime's tests
 
 `RuntimeProgramTests` runs each of these untouched and with its mutants woven in but inactive, and expects the same
-result. They are copied from [dotnet/runtime](https://github.com/dotnet/runtime) v10.0.0, `src/tests`, where they test
-the JIT. Each checks itself: an entry point returns 100, or returns nothing and throws if something is wrong. They are
-under the MIT licence, which each file's header names.
+result and the same printed output. They are copied from [dotnet/runtime](https://github.com/dotnet/runtime) v10.0.0,
+`src/tests`, where they test the JIT. Most check themselves: an entry point returns 100, or returns nothing and throws
+if something is wrong. `strswitch2` and `Test_CSharp_Peer_1` only print what they did. They are under the MIT licence,
+which each file's header names.
 
 They end in `.txt` so that neither the project nor the formatter takes them as code of its own. Only line endings and
 byte order marks differ from the originals.
