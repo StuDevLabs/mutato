@@ -4,6 +4,32 @@ All notable changes to the packages (`mutato`, `Mutato.Testing`, `Mutato.Runtime
 listed here. Versions follow [Semantic Versioning](https://semver.org/). Before 1.0, a minor
 version may change the command line, the config file or the report.
 
+## 0.9.16 (2027-01)
+
+```bash
+dotnet tool update -g mutato
+```
+
+- **Fewer false survivors on xUnit v3 when a test leaves work running.** If a test left a timer or a
+  background loop behind, a mutant that work reached could be recorded against that test only, and not
+  against the test that checks it. That test was never run, so the mutant read Survived. This affected
+  C# and F# projects from 0.9.11 on. (#1160)
+- **A rare false survivor on NUnit, MSTest and VSTest suites fixed.** A static initializer that started
+  just as one test ended and the next began could lose track of the mutants it reached. (#1160)
+- **A kill keeps its test's name when a clean-up blocks.** If a test failed and the clean-up that
+  followed got stuck, the worker had to be stopped from outside, and the report lost the name of the test
+  that made the kill. (#1160)
+- **C# mutants that were dropped, or ran as a different mutant, are now scored.** Swaps next to a sign or
+  a pointer, such as `x + -y` and `x * *p`, were written as code that doesn't compile. With `Update`
+  excluded, `x + --y` ran as another mutant than the one reported. Constants that must stay constant, such
+  as the size in `new int[2 + 1] { … }`, no longer get a mutant that can't compile. (#1159)
+- **Very deeply nested C# expressions keep their file's mutants on macOS and Windows.** Threads have a
+  smaller stack there, so a file with, say, 1,000 strings joined by `+` was left unmutated. (#1157)
+- **Survivor links and annotations work when `GITHUB_WORKSPACE` is a symlink**, as it can be on a
+  self-hosted runner. (#1157)
+
+The first run after this update reuses no verdicts from earlier runs.
+
 ## 0.9.15 (2026-12)
 
 ```bash
