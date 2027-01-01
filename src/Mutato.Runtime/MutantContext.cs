@@ -51,6 +51,7 @@ namespace Mutato
         private static readonly bool[][] _seen; // box: mutantId -> already recorded, SeenOnly passes only
         private static readonly bool[] _asyncFlow; // host's resolver is pure over ExecutionContext
         private static readonly string[] _runningTest; // box: the test a serial host is running, process-wide
+        private static readonly string[] _singleTest; // box: the one test a parallel host is running, or null
         private static readonly int[] _guardFired; // MutationTimeoutException throws, process-wide
         private static readonly int[] _testGen; // bumped by TestChanged; never reused, so a stale stamp never matches
         private static readonly int[][] _genMemo; // box: mutantId -> generation it was recorded in; null = off
@@ -141,6 +142,11 @@ namespace Mutato
                     cells["RunningTest"] = new string[1];
                 }
 
+                if (!cells.ContainsKey("SingleTest"))
+                {
+                    cells["SingleTest"] = new string[1];
+                }
+
                 if (!cells.ContainsKey("GuardFired"))
                 {
                     cells["GuardFired"] = new int[1];
@@ -195,6 +201,7 @@ namespace Mutato
                 _seen = (bool[][])cells["Seen"];
                 _asyncFlow = (bool[])cells["AsyncFlow"];
                 _runningTest = (string[])cells["RunningTest"];
+                _singleTest = (string[])cells["SingleTest"];
                 _guardFired = (int[])cells["GuardFired"];
                 _testGen = (int[])cells["TestGen"];
                 _genMemo = (int[][])cells["GenMemo"];
@@ -302,58 +309,48 @@ namespace Mutato
         {
             // After the id is published, so a hit that reads this generation resolves this test or a later one.
             NextGeneration();
-
-            // The memo is published only after the generation has moved off 0; until then hits take the
-            // per-thread path.
-            var gens = _genMemo[0];
-            if (gens == null)
+            lock (_gate)
             {
-                lock (_gate)
-                {
-                    gens = _genMemo[0];
-                    if (gens == null)
-                    {
-                        gens = new int[1024];
-                        _genMemo[0] = gens;
-                    }
-                }
-            }
-
-            if (!_seenOnly[0] && Volatile.Read(ref _typeInitActive[0]) == 0)
-            {
-                Volatile.Write(ref _fastMemo[0], gens);
+                OpenMemo();
             }
         }
 
-        /// <summary>Called by a parallel host when transitioning into or out of running a single test case with
-        /// no sibling collection active. While true, hits can use the process-wide generation memo; when false,
-        /// hits fall back to the per-thread async-flow memo.</summary>
-        public static void SetSingleTest(bool active)
+        /// <summary>Called by a parallel host each time the one test case running with no sibling collection active
+        /// changes: its id, or null while none or several run. With an id, hits use the process-wide generation memo;
+        /// with null they fall back to the per-thread async-flow memo.</summary>
+        public static void SetSingleTest(string test)
         {
+            // Before the generation moves, so a hit that reads the new generation compares against this test.
+            Volatile.Write(ref _singleTest[0], test);
             NextGeneration();
-            if (!active)
+            lock (_gate)
             {
-                lock (_gate)
+                if (test == null)
                 {
                     Volatile.Write(ref _fastMemo[0], null);
                     Volatile.Write(ref _genMemo[0], null);
                 }
-                return;
+                else
+                {
+                    OpenMemo();
+                }
+            }
+        }
+
+        // Caller holds _gate, and has moved the generation off 0. The gate keeps a type initializer from starting between
+        // the check and the write, which would leave the fast memo on while it runs and lose its marks.
+        private static void OpenMemo()
+        {
+            var gens = _genMemo[0];
+            if (gens == null)
+            {
+                gens = new int[1024];
+                _genMemo[0] = gens;
             }
 
-            lock (_gate)
+            if (!_seenOnly[0] && _typeInitActive[0] == 0)
             {
-                var gens = _genMemo[0];
-                if (gens == null)
-                {
-                    gens = new int[1024];
-                    _genMemo[0] = gens;
-                }
-
-                if (!_seenOnly[0] && Volatile.Read(ref _typeInitActive[0]) == 0)
-                {
-                    Volatile.Write(ref _fastMemo[0], gens);
-                }
+                Volatile.Write(ref _fastMemo[0], gens);
             }
         }
 
@@ -790,20 +787,22 @@ namespace Mutato
 
         // The first hit of a mutant in a generation: resolve, record, and stamp the generation, unless the
         // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
-        // On an AsyncFlow host (where RunningTest is null), an off-flow "*" hit must not stamp the shared memo,
-        // or a subsequent hit from the running test itself would skip Hit and drop that test's id.
+        // On an AsyncFlow host only the running test's own hit stamps the shared memo. Work an earlier test left behind
+        // still resolves to that test (or to "*"), and its stamp would make the running test's hits skip Hit and drop
+        // that test's id. Its hits go by the memo of the thread it runs on.
         private static void HitOncePerTest(int mutantId, int gen)
         {
+            var epoch = Volatile.Read(ref _coverageEpoch[0]);
             var test = ResolveTest(out var offFlow);
-            var suppressStamp = _asyncFlow[0] && string.Equals(test, "*", StringComparison.Ordinal);
+            if (_asyncFlow[0] && !string.Equals(test, Volatile.Read(ref _singleTest[0]), StringComparison.Ordinal))
+            {
+                HitWithTest(mutantId, test, offFlow, epoch);
+                return;
+            }
+
             lock (_gate)
             {
                 Record(mutantId, test, offFlow);
-                if (suppressStamp)
-                {
-                    return;
-                }
-
                 var gens = _genMemo[0];
                 if (gens != null && (uint)mutantId < MemoCap && Volatile.Read(ref _testGen[0]) == gen)
                 {

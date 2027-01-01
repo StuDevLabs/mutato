@@ -309,12 +309,47 @@ public class HitMemoTests
             await Assert.That(MutantContext.Coverage[30]).IsEquivalentTo(new[] { "C" });
         });
 
+    // Between seeing no initializer and turning the fast path on, one could start, and its hits would skip their mark.
+    [Test]
+    public async Task A_test_boundary_waits_for_a_type_initializer_that_is_starting() =>
+        await Recording(async host =>
+        {
+            host.Enter("A");
+            var cells = (Dictionary<string, object>)AppDomain.CurrentDomain.GetData("Mutato.MutantState.v2")!;
+            var held = new ManualResetEventSlim();
+            var release = new ManualResetEventSlim();
+            var starting = Task.Run(() =>
+            {
+                lock (cells["Gate"])
+                {
+                    held.Set();
+                    release.Wait();
+                }
+            });
+            held.Wait();
+            var boundary = new Thread(() => host.Enter("B")) { IsBackground = true };
+            boundary.Start();
+            try
+            {
+                SpinWait.SpinUntil(() => boundary.Join(0) || Blocked(boundary), TimeSpan.FromSeconds(10));
+                await Assert.That(Blocked(boundary)).IsTrue();
+            }
+            finally
+            {
+                release.Set();
+                await starting;
+                boundary.Join();
+            }
+
+            static bool Blocked(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
+        });
+
     [Test]
     public async Task Single_test_fast_path_skips_resolver_until_parallel_or_boundary() =>
         await Recording(async host =>
         {
             host.Current = "A";
-            MutantContext.SetSingleTest(true);
+            MutantContext.SetSingleTest("A");
             try
             {
                 for (var i = 0; i < 500; i++)
@@ -336,7 +371,7 @@ public class HitMemoTests
                 }
 
                 // Leaving single-test mode disables the fast memo so concurrent test changes are seen.
-                MutantContext.SetSingleTest(false);
+                MutantContext.SetSingleTest(null);
                 host.Current = "B";
                 MutantContext.IsActive(11);
 
@@ -349,7 +384,7 @@ public class HitMemoTests
             }
             finally
             {
-                MutantContext.SetSingleTest(false);
+                MutantContext.SetSingleTest(null);
             }
         });
 
@@ -397,16 +432,20 @@ public class HitMemoTests
             }
         });
 
+    // A hit off every test's flow, and one from work an earlier test left running, which still resolves to that test.
     [Test]
-    public async Task Single_test_off_flow_sentinel_hit_does_not_hide_running_test_attribution() =>
+    [Arguments(null, "*")]
+    [Arguments("Earlier", "Earlier")]
+    public async Task Single_test_hit_from_elsewhere_does_not_hide_running_test_attribution(
+        string? from,
+        string credited) =>
         await Recording(async host =>
         {
             MutantContext.AsyncFlow = true;
-            MutantContext.SetSingleTest(true);
+            MutantContext.SetSingleTest("A");
             try
             {
-                // Off-flow hit resolves to "*" first in single-test mode.
-                host.Current = null;
+                host.Current = from;
                 MutantContext.IsActive(31);
 
                 // The running test's own hit on the same mutant must still record its id.
@@ -414,12 +453,53 @@ public class HitMemoTests
                 MutantContext.IsActive(31);
                 MutantContext.IsActive(31);
 
-                await Assert.That(MutantContext.Coverage[31]).IsEquivalentTo(new[] { "*", "A" });
+                await Assert.That(MutantContext.Coverage[31]).IsEquivalentTo(new[] { credited, "A" });
                 await Assert.That(host.Resolved).IsEqualTo(2);
             }
             finally
             {
-                MutantContext.SetSingleTest(false);
+                MutantContext.SetSingleTest(null);
+                MutantContext.AsyncFlow = false;
+            }
+        });
+
+    // A loop an earlier test left running would otherwise hold up the running test's own hits.
+    [Test]
+    public async Task Leftover_work_takes_the_lock_once_per_mutant() =>
+        await Recording(async host =>
+        {
+            MutantContext.AsyncFlow = true;
+            MutantContext.SetSingleTest("A");
+            try
+            {
+                host.Current = "Earlier";
+                var cells = (Dictionary<string, object>)AppDomain.CurrentDomain.GetData("Mutato.MutantState.v2")!;
+                using var recorded = new ManualResetEventSlim();
+                using var held = new ManualResetEventSlim();
+                var leftover = new Thread(() =>
+                {
+                    MutantContext.IsActive(32);
+                    recorded.Set();
+                    held.Wait();
+                    MutantContext.IsActive(32);
+                })
+                { IsBackground = true };
+                leftover.Start();
+                recorded.Wait();
+                bool finished;
+                lock (cells["Gate"])
+                {
+                    held.Set();
+                    finished = leftover.Join(TimeSpan.FromSeconds(5));
+                }
+
+                leftover.Join();
+                await Assert.That(finished).IsTrue();
+                await Assert.That(MutantContext.Coverage[32]).IsEquivalentTo(new[] { "Earlier" });
+            }
+            finally
+            {
+                MutantContext.SetSingleTest(null);
                 MutantContext.AsyncFlow = false;
             }
         });

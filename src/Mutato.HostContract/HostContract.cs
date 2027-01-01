@@ -101,9 +101,10 @@ public interface IMutatoXunitDriver
     /// <summary>One full pass in the runner's canonical order, discovering again as it goes.</summary>
     Task RunAllAsync(IMutatoRunSink sink);
 
-    /// <summary>Notifies the host whenever the runner transitions into or out of running a single test case with
-    /// no sibling collection active, so coverage recording can take its process-wide fast path.</summary>
-    void PublishSingleTest(Action<bool> publish)
+    /// <summary>Gives the host the uid of the one test case running with no sibling collection active, each time that
+    /// changes, and null while none or several run, so coverage recording can take its process-wide fast
+    /// path.</summary>
+    void PublishSingleTest(Action<string?> publish)
     {
     }
 

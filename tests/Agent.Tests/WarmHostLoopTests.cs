@@ -96,7 +96,7 @@ public class WarmHostLoopTests
 
     /// <summary>A fake clock moved one watchdog beat at a time, each once the loop's watchdog waits on it, so a
     /// test's budget runs out on the loop's own clock after a known number of beats.</summary>
-    private sealed class WatchdogClock(bool advanceGrace = false) : FakeTimeProvider
+    private sealed class WatchdogClock(bool advanceGrace = false, Task? beforeGrace = null) : FakeTimeProvider
     {
         private static readonly TimeSpan Beat = TimeSpan.FromMilliseconds(100);
         private static readonly TimeSpan Grace = TimeSpan.FromMilliseconds(WarmHostLoop.OverstayGraceMs);
@@ -123,6 +123,11 @@ public class WarmHostLoopTests
                 if (await Task.WhenAny(beat, work) == work)
                 {
                     return await work;
+                }
+
+                if (nextStep == Grace && beforeGrace is not null)
+                {
+                    await beforeGrace;
                 }
 
                 Advance(nextStep);
@@ -612,6 +617,34 @@ public class WarmHostLoopTests
 
         await Assert.That(WithoutTiming(lines)).Contains(
             WorkerProtocol.FormatRes(8, 0, 0, cancelled: true));
+    }
+
+    // A host that links its own token to the loop's can end the run before the cancel gets that far.
+    [Test]
+    public async Task An_overstaying_case_is_cancelled_whatever_its_host_says()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, ct) =>
+            {
+                sink.CaseStarting(uids[0], uids[0]);
+                while (!ct.IsCancellationRequested)
+                {
+                    await Task.Delay(1, CancellationToken.None);
+                }
+
+                sink.Result(uids[0], passed: true, 1.0, null);
+                sink.CaseFinished(uids[0]);
+                return new HostRunOutcome(CancelledOverride: false);
+            },
+        };
+        var clock = new WatchdogClock();
+        var lines = await clock.Drive(Serve(host, clock,
+                RunCommand.Format(10, 30_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((res.MutantId, res.Failed, res.Cancelled)).IsEqualTo((10, 0, true));
     }
 
     [Test]
@@ -1668,6 +1701,81 @@ public class WarmHostLoopTests
         var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
         await Assert.That((res.MutantId, res.Failed, res.Cancelled, res.KilledBy, res.WorkerExiting))
             .IsEqualTo((23, 1, false, "Fast", true));
+    }
+
+    // A test's clean-up can run inside the cancel, and block there.
+    [Test]
+    public async Task An_overstaying_test_whose_clean_up_blocks_the_cancel_still_ends_the_worker()
+    {
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exitedWhileBlocked = false;
+        var host = new FakeHost
+        {
+            OnRunTests = async (_, _, _, sink, ct) =>
+            {
+                sink.CaseStarting("Hang", "Hang");
+                using var reg = ct.Register(() =>
+                {
+                    blocked.TrySetResult();
+                    exitedWhileBlocked = exited.Task.Wait(TimeSpan.FromSeconds(10));
+                });
+                await exited.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                return default;
+            },
+        };
+        var clock = new WatchdogClock(advanceGrace: true, beforeGrace: blocked.Task);
+        await clock.Drive(Serve(host, clock, code => exited.TrySetResult(code),
+                RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
+        await Assert.That(exitedWhileBlocked).IsTrue();
+    }
+
+    // A failure can also come once every test has finished, from a class or a fixture's teardown.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_clean_up_that_blocks_the_bail_does_not_lose_the_kill(bool testRunning)
+    {
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exitedWhileBlocked = false;
+        var host = new FakeHost
+        {
+            OnRunTests = async (_, _, _, sink, ct) =>
+            {
+                sink.CaseStarting("Fast", "Fast");
+                if (testRunning)
+                {
+                    sink.CaseStarting("Slow", "Slow");
+                }
+                else
+                {
+                    sink.CaseFinished("Fast");
+                }
+
+                using var reg = ct.Register(() =>
+                {
+                    blocked.TrySetResult();
+                    exitedWhileBlocked = exited.Task.Wait(TimeSpan.FromSeconds(10));
+                });
+                await Task.Run(() => sink.Result("Fast", passed: false, 1.0, "Fast — assertion"));
+                return default;
+            },
+        };
+        var clock = new WatchdogClock();
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(23, 60_000, 20_000, 0, new[] { ("Fast", 1_000), ("Slow", 60_000) }), "BYE");
+        await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(exitedWhileBlocked).IsTrue();
+        await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((res.MutantId, res.Failed, res.KilledBy, res.WorkerExiting))
+            .IsEqualTo((23, 1, "Fast", true));
     }
 
     [Test]
