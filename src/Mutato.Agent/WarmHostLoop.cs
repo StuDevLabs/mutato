@@ -626,24 +626,51 @@ internal static class WarmHostLoop
                 }
             }
 
-            void Poison()
+            // Under gate: the woven deadline goes first, since the cancel's callbacks can end the whole run, disarm it, and
+            // go on to the next run's arm. False once the run is over.
+            bool Poison()
+            {
+                if (stopped)
+                {
+                    return false;
+                }
+
+                poisoned = true;
+                MutantContext.ArmDeadline(1);
+                return true;
+            }
+
+            // The cancel runs the host's callbacks inline, so a host that runs its tests one by one has stopped before it
+            // starts the next. They can run a test's own clean-up too, which may block: outside the gate, so the watchdog
+            // can still end the worker. Once the run is over its host has dropped its callbacks, so this does nothing.
+            void BailOnFailure()
             {
                 lock (gate)
                 {
-                    if (stopped)
+                    if (!Poison())
                     {
                         return;
                     }
+                }
 
-                    poisoned = true;
-                    // The woven deadline first: the cancel runs the host's callbacks inline, which can end the whole
-                    // run, disarm it, and go on to the next run's arm before returning here.
-                    MutantContext.ArmDeadline(1);
-                    try
+                try
+                {
+                    cts.Cancel();
+                }
+                catch (ObjectDisposedException) { }
+            }
+
+            // From the watchdog, which must outlive a clean-up that blocks: the callbacks run on another thread.
+            void CancelOverstay()
+            {
+                lock (gate)
+                {
+                    if (Poison())
                     {
-                        cts.Cancel();
+                        // A callback that throws is the suite's own; read, it isn't raised as unobserved in its process.
+                        cts.CancelAsync().ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                            TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
                     }
-                    catch (ObjectDisposedException) { }
                 }
             }
             // Per-test overstay watchdog: each covering test carries its OWN budget (from its
@@ -662,7 +689,7 @@ internal static class WarmHostLoop
                     guardFirst = MutantContext.GuardFiredCount != guardsAtStart;
                     bailed = true;
                     Volatile.Write(ref bailAt, Clock.NowMs(time));
-                    Poison();
+                    BailOnFailure();
                 },
                 OnCaseStarting = (uid, _) =>
                 {
@@ -744,7 +771,7 @@ internal static class WarmHostLoop
                             }
                         }
 
-                        // After a clean first-failure bail, Poison() has already fired. If a sibling test is
+                        // After a clean first-failure bail, the run is already poisoned. If a sibling test is
                         // stuck in an uncancellable wait past BailUnwindGraceMs, emit the observed clean kill
                         // and exit now rather than riding a large sibling budget into an outer silence kill.
                         var bailedAt = Volatile.Read(ref bailAt);
@@ -795,7 +822,7 @@ internal static class WarmHostLoop
                                     WorkerProtocol.Overstay(ipc, cmd.MutantId, kv.Key);
                                 }
                             }
-                            Poison();
+                            CancelOverstay();
                             await Task.Delay(
                                 TimeSpan.FromMilliseconds(OverstayGraceMs),
                                 time,

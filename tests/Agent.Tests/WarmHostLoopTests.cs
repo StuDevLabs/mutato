@@ -1670,6 +1670,65 @@ public class WarmHostLoopTests
             .IsEqualTo((23, 1, false, "Fast", true));
     }
 
+    // A test's clean-up can run inside the cancel, and block there.
+    [Test]
+    public async Task An_overstaying_test_whose_clean_up_blocks_the_cancel_still_ends_the_worker()
+    {
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exitedWhileBlocked = false;
+        var host = new FakeHost
+        {
+            OnRunTests = async (_, _, _, sink, ct) =>
+            {
+                sink.CaseStarting("Hang", "Hang");
+                using var reg = ct.Register(() => exitedWhileBlocked = exited.Task.Wait(TimeSpan.FromSeconds(10)));
+                await exited.Task.WaitAsync(TimeSpan.FromSeconds(20));
+                return default;
+            },
+        };
+        var clock = new WatchdogClock(advanceGrace: true);
+        await clock.Drive(Serve(host, clock, code => exited.TrySetResult(code),
+                RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
+        await Assert.That(exitedWhileBlocked).IsTrue();
+    }
+
+    [Test]
+    public async Task A_sibling_whose_clean_up_blocks_the_bail_does_not_lose_the_kill()
+    {
+        var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exitedWhileBlocked = false;
+        var host = new FakeHost
+        {
+            OnRunTests = async (_, _, _, sink, ct) =>
+            {
+                sink.CaseStarting("Fast", "Fast");
+                sink.CaseStarting("Slow", "Slow");
+                using var reg = ct.Register(() =>
+                {
+                    blocked.TrySetResult();
+                    exitedWhileBlocked = exited.Task.Wait(TimeSpan.FromSeconds(10));
+                });
+                await Task.Run(() => sink.Result("Fast", passed: false, 1.0, "Fast — assertion"));
+                return default;
+            },
+        };
+        var clock = new WatchdogClock();
+        var serve = Serve(host, clock, code => exited.TrySetResult(code),
+            RunCommand.Format(23, 60_000, 20_000, 0, new[] { ("Fast", 1_000), ("Slow", 60_000) }), "BYE");
+        await blocked.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var lines = await clock.Drive(serve).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(exitedWhileBlocked).IsTrue();
+        await Assert.That(await exited.Task).IsEqualTo(WorkerExit.Overstay);
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((res.MutantId, res.Failed, res.KilledBy, res.WorkerExiting))
+            .IsEqualTo((23, 1, "Fast", true));
+    }
+
     [Test]
     public async Task Overstay_without_clean_kill_or_after_guard_kill_emits_no_res()
     {

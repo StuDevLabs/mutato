@@ -88,6 +88,7 @@ module internal MutantContext =
             cell "Seen" (Array.zeroCreate<bool[]> 1)
             cell "AsyncFlow" (Array.zeroCreate<bool> 1)
             cell "RunningTest" (Array.zeroCreate<string> 1)
+            cell "SingleTest" (Array.zeroCreate<string> 1)
             cell "GuardFired" (Array.zeroCreate<int> 1)
             cell "TestGen" (Array.zeroCreate<int> 1)
             cell "GenMemo" (Array.zeroCreate<int[]> 1)
@@ -117,6 +118,7 @@ module internal MutantContext =
     let private seen: bool[][] = read "Seen"
     let private asyncFlow: bool[] = read "AsyncFlow"
     let private runningTest: string[] = read "RunningTest"
+    let private singleTest: string[] = read "SingleTest"
     let private testGen: int[] = read "TestGen"
     let private genMemo: int[][] = read "GenMemo"
     let private fastMemo: int[][] = read "FastMemo"
@@ -199,7 +201,8 @@ module internal MutantContext =
                     coverage.[mutantId] <- HashSet<string>([| "seen" |]))
 
     // The C# copy's HitOncePerTest: record a hit, and stamp the generation it was recorded in unless the test changed
-    // (or the coverage was cleared) meanwhile, when what was resolved may not be its test. 0 is never a live
+    // (or the coverage was cleared) meanwhile, when what was resolved may not be its test, or the hit is work an
+    // earlier test left behind, which would hide the running test's own. 0 is never a live
     // generation, so a hit with no memo passes it and stamps nothing.
     let private recordHit (mutantId: int) (gen: int) =
         let mutable offFlow = false
@@ -207,7 +210,8 @@ module internal MutantContext =
         let offFlow = offFlow
 
         let suppressStamp =
-            asyncFlow.[0] && String.Equals(test, "*", StringComparison.Ordinal)
+            asyncFlow.[0]
+            && not (String.Equals(test, Volatile.Read(&singleTest.[0]), StringComparison.Ordinal))
 
         lock gate (fun () ->
             record mutantId test offFlow

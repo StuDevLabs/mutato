@@ -52,7 +52,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
     private ITestFrameworkExecutionOptions? failFastRunOpts;
     private Func<ITestCase, bool> filter = _ => true;
     private Type[]? types;
-    private Action<bool>? publishSingleTest;
+    private Action<string?>? publishSingleTest;
 
     public XunitTestDriver(string testDll)
     {
@@ -331,7 +331,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         }
     }
 
-    public void PublishSingleTest(Action<bool> publish) => publishSingleTest = publish;
+    public void PublishSingleTest(Action<string?> publish) => publishSingleTest = publish;
 
     // FindAndRun, not Run(cases): it executes in the runner's canonical order, as a full pass under
     // the suite's own runner does. Order-sensitive suites fail their baseline otherwise.
@@ -351,7 +351,7 @@ public sealed class XunitTestDriver : IMutatoXunitDriver
         }
         finally
         {
-            publishSingleTest?.Invoke(false);
+            publishSingleTest?.Invoke(null);
         }
     }
 
@@ -472,34 +472,52 @@ internal sealed class DriverMessageSink(
     TestAssemblyConfiguration config,
     bool failFast = false,
     CancellationTokenSource? cts = null,
-    Action<bool>? publishSingleTest = null) : IMessageSink
+    Action<string?>? publishSingleTest = null) : IMessageSink
 {
     private readonly bool failSkips = config.FailSkipsOrDefault;
     private readonly bool failWarnings = config.FailTestsWithWarningsOrDefault;
     private string? firstStartedUid;
     private int sawFailure;
     private readonly object singleLock = new();
+    private readonly List<string> casesActive = [];
     private int collectionsActive;
-    private int casesActive;
     private bool singlePublished;
 
-    private void UpdateSingle(int deltaCol, int deltaCase)
+    private void CollectionsChanged(int delta)
     {
-        if (publishSingleTest is null)
-        {
-            return;
-        }
-
         lock (singleLock)
         {
-            collectionsActive += deltaCol;
-            casesActive += deltaCase;
-            var single = collectionsActive == 1 && casesActive == 1;
-            if (single || singlePublished || deltaCase != 0)
-            {
-                singlePublished = single;
-                publishSingleTest(single);
-            }
+            collectionsActive += delta;
+            PublishSingle(caseChanged: false);
+        }
+    }
+
+    private void CaseStarted(string uid)
+    {
+        lock (singleLock)
+        {
+            casesActive.Add(uid);
+            PublishSingle(caseChanged: true);
+        }
+    }
+
+    private void CaseFinished(string uid)
+    {
+        lock (singleLock)
+        {
+            casesActive.Remove(uid);
+            PublishSingle(caseChanged: true);
+        }
+    }
+
+    // Caller holds singleLock.
+    private void PublishSingle(bool caseChanged)
+    {
+        var single = collectionsActive == 1 && casesActive.Count == 1;
+        if (single || singlePublished || caseChanged)
+        {
+            singlePublished = single;
+            publishSingleTest?.Invoke(single ? casesActive[0] : null);
         }
     }
 #if MUTATO_XUNIT4
@@ -515,14 +533,14 @@ internal sealed class DriverMessageSink(
         switch (message)
         {
             case ITestCollectionStarting:
-                UpdateSingle(deltaCol: 1, deltaCase: 0);
+                CollectionsChanged(1);
                 break;
             case ITestCollectionFinished:
-                UpdateSingle(deltaCol: -1, deltaCase: 0);
+                CollectionsChanged(-1);
                 break;
             case ITestCaseStarting starting:
-                UpdateSingle(deltaCol: 0, deltaCase: 1);
                 var startedUid = driver.Uid(starting.TestCaseUniqueID);
+                CaseStarted(startedUid);
                 Interlocked.CompareExchange(ref firstStartedUid, startedUid, null);
 #if MUTATO_XUNIT4
                 foreach (var owner in (string?[])
@@ -537,8 +555,9 @@ internal sealed class DriverMessageSink(
                 sink.CaseStarting(startedUid, starting.TestCaseDisplayName, starting.TestClassName);
                 break;
             case ITestCaseFinished finished:
-                UpdateSingle(deltaCol: 0, deltaCase: -1);
-                sink.CaseFinished(driver.Uid(finished.TestCaseUniqueID));
+                var finishedUid = driver.Uid(finished.TestCaseUniqueID);
+                CaseFinished(finishedUid);
+                sink.CaseFinished(finishedUid);
                 break;
             case ITestPassed passed when failWarnings && passed.Warnings is { Length: > 0 }:
                 Fail(
