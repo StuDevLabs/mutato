@@ -3,6 +3,7 @@ using Mutato.Cli.Coverage;
 using Mutato.Cli.History;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
+using Mutato.Cli.Records;
 using Mutato.Cli.Scope;
 using Mutato.Cli.Sweep;
 
@@ -13,6 +14,18 @@ internal sealed partial record RunPlan
     // A config list as the comma-joined value its flag takes (--files, --test-class).
     private static string? Joined(string[]? values) => values is { Length: > 0 } ? string.Join(',', values) : null;
 
+    /// <summary>The config as this run takes it. A recheck covers only a few files, so its reports stay in its own run
+    /// folder: written where the config says, they would replace the whole run's.</summary>
+    internal static MutationConfig ReadConfig(string? explicitPath, string cwd, RunReporter? run, out string? path)
+    {
+        var config = MutationConfig.Load(explicitPath, cwd, out path);
+        if (run is { IsRecheck: true })
+        {
+            config.JsonReport = config.SarifReport = config.HtmlReport = null;
+        }
+        return config;
+    }
+
     internal static RunPlan? Resolve(MutateOptions opts, TimeProvider time)
     {
         // --timeout default: the warm-phase per-mutant budget ceiling, in seconds.
@@ -21,7 +34,7 @@ internal sealed partial record RunPlan
         // Config: .mutato/config.json (or config.jsonc), or --config <file>. CLI flags override it.
         var cwd = Directory.GetCurrentDirectory();
         SetupLog.Configure(RunUi.IsPlain(opts.Plain));
-        var config = MutationConfig.Load(opts.Config, cwd, out var configPath);
+        var config = ReadConfig(opts.Config, cwd, RunReporter.Current, out var configPath);
         if (configPath is not null)
         {
             SetupLog.Fact(SetupFact.Config, $"  config: {Path.GetRelativePath(cwd, configPath)}",

@@ -59,6 +59,9 @@ internal sealed class RunReporter : IDisposable
     /// <summary>Where the run's HTML report goes when neither --html nor the config says.</summary>
     public string DefaultHtmlReport => Path.Combine(runDir, RunStore.HtmlReportName);
 
+    /// <summary>Whether the run looks again at mutants of an earlier one (<c>mutato recheck</c>).</summary>
+    public bool IsRecheck => status.Recheck is not null;
+
     public void Enter(string phase) => Update(s => s with { Phase = phase }, force: true);
 
     public void Problem(string problem) => Update(s => s with { Problem = problem }, force: true);

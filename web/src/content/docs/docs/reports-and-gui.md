@@ -119,7 +119,7 @@ Only mutants that need a test are in it:
 | Killed, unverified, unconfirmed, static data-table entry, or disabled by comment | *(no result)* |
 
 - **Rules** — Each operator is a rule, named as `exclude-operators` and `// mutation disable` take it (`block-removal`). Every log lists all of them, whatever the run found.
-- **Locations** — Paths are relative to the root of the git checkout, or to the current directory outside git. Each result covers the exact span that was mutated.
+- **Locations** — Paths are relative to the root of the git checkout, or to the current directory outside git. A file outside that folder has an absolute `file://` URI. Each result covers the exact span that was mutated.
 - **Identity** — `partialFingerprints` has the mutant's handle, the one `mutato survivors` lists. It stays the same until the mutant's own lines change.
 - **Properties** — Each result has its `status`, `change`, `replacement`, `handle` and, in a run with several targets, `target`. The run has the score, the counts (with the unverified, unconfirmed and ignored mutants) and, under `--since`, the `diff` it covers.
 
