@@ -547,9 +547,9 @@ internal static class WarmHostLoop
             using var cts = new CancellationTokenSource(Timeout.InfiniteTimeSpan, time);
             var gate = new object();
             // Under gate: begun once the first test starts; poisoned once a bail or an overstay has cut the run
-            // short, whose deadline must stand; bailing while a bail's cancel runs its callbacks; stopped once the run is
-            // over, so nothing re-arms after the disarm.
-            bool begun = false, poisoned = false, bailing = false, stopped = false;
+            // short, whose deadline must stand; overstayed if it was the overstay; bailing while a bail's cancel runs
+            // its callbacks; stopped once the run is over, so nothing re-arms after the disarm.
+            bool begun = false, poisoned = false, overstayed = false, bailing = false, stopped = false;
             // Under gate: the cases started and not yet finished (a count per uid, in case a host overlaps rows), when
             // the latest stretch with one running began, and the test time spent before it.
             var running = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -677,6 +677,7 @@ internal static class WarmHostLoop
                 {
                     if (Poison())
                     {
+                        overstayed = true;
                         // A callback that throws is the suite's own; read, it isn't raised as unobserved in its process.
                         cts.CancelAsync().ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                             TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
@@ -879,6 +880,13 @@ internal static class WarmHostLoop
                 wdStop.Cancel();
                 await wd.ConfigureAwait(false);
             }
+            // The run can end before the cancel reaches a token the host linked to this one, and the host then says
+            // it wasn't cancelled.
+            if (overstayed)
+            {
+                outcome = outcome with { CancelledOverride = true };
+            }
+
             return (outcome, sink, cts.IsCancellationRequested, bailed, guardFirst);
         }
 

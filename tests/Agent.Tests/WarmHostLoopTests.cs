@@ -619,6 +619,34 @@ public class WarmHostLoopTests
             WorkerProtocol.FormatRes(8, 0, 0, cancelled: true));
     }
 
+    // A host that links its own token to the loop's can end the run before the cancel gets that far.
+    [Test]
+    public async Task An_overstaying_case_is_cancelled_whatever_its_host_says()
+    {
+        var host = new FakeHost
+        {
+            OnRunTests = async (uids, _, _, sink, ct) =>
+            {
+                sink.CaseStarting(uids[0], uids[0]);
+                while (!ct.IsCancellationRequested)
+                {
+                    await Task.Delay(1, CancellationToken.None);
+                }
+
+                sink.Result(uids[0], passed: true, 1.0, null);
+                sink.CaseFinished(uids[0]);
+                return new HostRunOutcome(CancelledOverride: false);
+            },
+        };
+        var clock = new WatchdogClock();
+        var lines = await clock.Drive(Serve(host, clock,
+                RunCommand.Format(10, 30_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
+            .WaitAsync(TimeSpan.FromSeconds(30));
+
+        var res = RunResult.Parse(lines.Single(l => l.StartsWith("RES ", StringComparison.Ordinal)))!.Value;
+        await Assert.That((res.MutantId, res.Failed, res.Cancelled)).IsEqualTo((10, 0, true));
+    }
+
     [Test]
     public async Task An_overstaying_case_gets_the_watchdogs_cooperative_cancel()
     {

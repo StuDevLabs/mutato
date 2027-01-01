@@ -201,29 +201,20 @@ module internal MutantContext =
                     s.[mutantId] <- true
                     coverage.[mutantId] <- HashSet<string>([| "seen" |]))
 
-    // What each thread has recorded, by mutant id: the last test, true until the coverage is cleared (the epoch).
+    // What each thread has recorded: the last test by mutant id, true until the coverage is cleared (the epoch).
     type private ThreadMemo() =
         [<ThreadStatic; DefaultValue>]
-        static val mutable private tests: string[]
+        static val mutable private tests: Dictionary<int, string>
 
         [<ThreadStatic; DefaultValue>]
         static val mutable private epoch: int
 
-        static member Has(mutantId: int, test: string, epoch: int) =
+        static member For(epoch: int) =
             if isNull ThreadMemo.tests || ThreadMemo.epoch <> epoch then
-                ThreadMemo.tests <- Array.zeroCreate<string> 1024
+                ThreadMemo.tests <- Dictionary<int, string>()
                 ThreadMemo.epoch <- epoch
 
-            mutantId < ThreadMemo.tests.Length
-            && String.Equals(ThreadMemo.tests.[mutantId], test, StringComparison.Ordinal)
-
-        static member Add(mutantId: int, test: string) =
-            if mutantId >= ThreadMemo.tests.Length then
-                let mutable tests = ThreadMemo.tests
-                Array.Resize(&tests, max (mutantId + 1) (tests.Length * 2))
-                ThreadMemo.tests <- tests
-
-            ThreadMemo.tests.[mutantId] <- test
+            ThreadMemo.tests
 
     // The C# copy's HitOncePerTest: record a hit, and stamp the generation it was recorded in unless the test changed
     // (or the coverage was cleared) meanwhile, when what was resolved may not be its test, or the hit is work an
@@ -234,23 +225,30 @@ module internal MutantContext =
         let mutable offFlow = false
         let test = resolveTest &offFlow
         let offFlow = offFlow
-        let inRange = uint32 mutantId < uint32 memoCap
 
         if
             asyncFlow.[0]
             && not (String.Equals(test, Volatile.Read(&singleTest.[0]), StringComparison.Ordinal))
         then
-            if not (inRange && not offFlow && ThreadMemo.Has(mutantId, test, epoch)) then
+            let memo = ThreadMemo.For epoch
+
+            match memo.TryGetValue mutantId with
+            | true, last when not offFlow && String.Equals(last, test, StringComparison.Ordinal) -> ()
+            | _ ->
                 lock gate (fun () -> record mutantId test offFlow)
 
-                if inRange && not offFlow then
-                    ThreadMemo.Add(mutantId, test)
+                if not offFlow then
+                    memo.[mutantId] <- test
         else
             lock gate (fun () ->
                 record mutantId test offFlow
                 let mutable gens = genMemo.[0]
 
-                if not (isNull gens) && inRange && Volatile.Read(&testGen.[0]) = gen then
+                if
+                    not (isNull gens)
+                    && uint32 mutantId < uint32 memoCap
+                    && Volatile.Read(&testGen.[0]) = gen
+                then
                     if mutantId >= gens.Length then
                         let mutable size = gens.Length
 
