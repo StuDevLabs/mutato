@@ -547,8 +547,9 @@ internal static class WarmHostLoop
             using var cts = new CancellationTokenSource(Timeout.InfiniteTimeSpan, time);
             var gate = new object();
             // Under gate: begun once the first test starts; poisoned once a bail or an overstay has cut the run
-            // short, whose deadline must stand; stopped once the run is over, so nothing re-arms after the disarm.
-            bool begun = false, poisoned = false, stopped = false;
+            // short, whose deadline must stand; bailing while a bail's cancel runs its callbacks; stopped once the run is
+            // over, so nothing re-arms after the disarm.
+            bool begun = false, poisoned = false, bailing = false, stopped = false;
             // Under gate: the cases started and not yet finished (a count per uid, in case a host overlaps rows), when
             // the latest stretch with one running began, and the test time spent before it.
             var running = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -651,6 +652,8 @@ internal static class WarmHostLoop
                     {
                         return;
                     }
+
+                    bailing = true;
                 }
 
                 try
@@ -658,6 +661,13 @@ internal static class WarmHostLoop
                     cts.Cancel();
                 }
                 catch (ObjectDisposedException) { }
+                finally
+                {
+                    lock (gate)
+                    {
+                        bailing = false;
+                    }
+                }
             }
 
             // From the watchdog, which must outlive a clean-up that blocks: the callbacks run on another thread.
@@ -752,11 +762,12 @@ internal static class WarmHostLoop
                     {
                         await Task.Delay(TimeSpan.FromMilliseconds(100), time, wdStop.Token).ConfigureAwait(false);
                         var now = Clock.NowMs(time);
-                        // No test running: set-up, teardown or the gap between classes, which is not silence.
+                        // No test running: set-up, teardown or the gap between classes, which is not silence. A bail
+                        // whose clean-up blocks is.
                         // Checked and written under the gate, so a start can't slip between them and be outdated.
                         lock (gate)
                         {
-                            if (running.Count == 0 && !stopped)
+                            if (running.Count == 0 && !bailing && !stopped)
                             {
                                 WorkerProtocol.Heartbeat(ipc, time, ref idleLast, $"{cmd.MutantId} {WorkerProtocol.IdleBeat}",
                                     500);
@@ -771,9 +782,9 @@ internal static class WarmHostLoop
                             }
                         }
 
-                        // After a clean first-failure bail, the run is already poisoned. If a sibling test is
-                        // stuck in an uncancellable wait past BailUnwindGraceMs, emit the observed clean kill
-                        // and exit now rather than riding a large sibling budget into an outer silence kill.
+                        // After a clean first-failure bail, the run is already poisoned. If a sibling test, or a
+                        // clean-up the cancel runs, is stuck in an uncancellable wait past BailUnwindGraceMs, emit the
+                        // observed clean kill and exit now rather than riding a large budget into an outer silence kill.
                         var bailedAt = Volatile.Read(ref bailAt);
                         if (bailedAt >= 0 && !guardFirst && onOverstayExit is not null
                             && now - bailedAt >= BailUnwindGraceMs)
@@ -781,7 +792,7 @@ internal static class WarmHostLoop
                             bool stillRunning;
                             lock (gate)
                             {
-                                stillRunning = !stopped && running.Count > 0;
+                                stillRunning = !stopped && (running.Count > 0 || bailing);
                                 if (stillRunning)
                                 {
                                     stopped = true;

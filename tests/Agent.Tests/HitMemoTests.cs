@@ -462,4 +462,45 @@ public class HitMemoTests
                 MutantContext.AsyncFlow = false;
             }
         });
+
+    // A loop an earlier test left running would otherwise hold up the running test's own hits.
+    [Test]
+    public async Task Leftover_work_takes_the_lock_once_per_mutant() =>
+        await Recording(async host =>
+        {
+            MutantContext.AsyncFlow = true;
+            MutantContext.SetSingleTest("A");
+            try
+            {
+                host.Current = "Earlier";
+                var cells = (Dictionary<string, object>)AppDomain.CurrentDomain.GetData("Mutato.MutantState.v2")!;
+                using var recorded = new ManualResetEventSlim();
+                using var held = new ManualResetEventSlim();
+                var leftover = new Thread(() =>
+                {
+                    MutantContext.IsActive(32);
+                    recorded.Set();
+                    held.Wait();
+                    MutantContext.IsActive(32);
+                })
+                { IsBackground = true };
+                leftover.Start();
+                recorded.Wait();
+                bool finished;
+                lock (cells["Gate"])
+                {
+                    held.Set();
+                    finished = leftover.Join(TimeSpan.FromSeconds(5));
+                }
+
+                leftover.Join();
+                await Assert.That(finished).IsTrue();
+                await Assert.That(MutantContext.Coverage[32]).IsEquivalentTo(new[] { "Earlier" });
+            }
+            finally
+            {
+                MutantContext.SetSingleTest(null);
+                MutantContext.AsyncFlow = false;
+            }
+        });
 }

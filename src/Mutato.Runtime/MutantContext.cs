@@ -789,20 +789,20 @@ namespace Mutato
         // test changed (or the coverage was cleared) meanwhile, when what was resolved may not be its test.
         // On an AsyncFlow host only the running test's own hit stamps the shared memo. Work an earlier test left behind
         // still resolves to that test (or to "*"), and its stamp would make the running test's hits skip Hit and drop
-        // that test's id.
+        // that test's id. Its hits go by the memo of the thread it runs on.
         private static void HitOncePerTest(int mutantId, int gen)
         {
+            var epoch = Volatile.Read(ref _coverageEpoch[0]);
             var test = ResolveTest(out var offFlow);
-            var suppressStamp = _asyncFlow[0]
-                && !string.Equals(test, Volatile.Read(ref _singleTest[0]), StringComparison.Ordinal);
+            if (_asyncFlow[0] && !string.Equals(test, Volatile.Read(ref _singleTest[0]), StringComparison.Ordinal))
+            {
+                HitWithTest(mutantId, test, offFlow, epoch);
+                return;
+            }
+
             lock (_gate)
             {
                 Record(mutantId, test, offFlow);
-                if (suppressStamp)
-                {
-                    return;
-                }
-
                 var gens = _genMemo[0];
                 if (gens != null && (uint)mutantId < MemoCap && Volatile.Read(ref _testGen[0]) == gen)
                 {

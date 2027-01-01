@@ -1705,8 +1705,11 @@ public class WarmHostLoopTests
         await Assert.That(exitedWhileBlocked).IsTrue();
     }
 
+    // A failure can also come once every test has finished, from a class or a fixture's teardown.
     [Test]
-    public async Task A_sibling_whose_clean_up_blocks_the_bail_does_not_lose_the_kill()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_clean_up_that_blocks_the_bail_does_not_lose_the_kill(bool testRunning)
     {
         var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1716,7 +1719,15 @@ public class WarmHostLoopTests
             OnRunTests = async (_, _, _, sink, ct) =>
             {
                 sink.CaseStarting("Fast", "Fast");
-                sink.CaseStarting("Slow", "Slow");
+                if (testRunning)
+                {
+                    sink.CaseStarting("Slow", "Slow");
+                }
+                else
+                {
+                    sink.CaseFinished("Fast");
+                }
+
                 using var reg = ct.Register(() =>
                 {
                     blocked.TrySetResult();

@@ -112,6 +112,7 @@ module internal MutantContext =
     let private recording: bool[] = read "Recording"
     let private gate: obj = read "Gate"
     let private coverage: Dictionary<int, HashSet<string>> = read "Coverage"
+    let private coverageEpoch: int[] = read "CoverageEpoch"
     let private currentTest: AsyncLocal<string> = read "CurrentTest"
     let private resolver: Func<string>[] = read "Resolver"
     let private seenOnly: bool[] = read "SeenOnly"
@@ -200,39 +201,66 @@ module internal MutantContext =
                     s.[mutantId] <- true
                     coverage.[mutantId] <- HashSet<string>([| "seen" |]))
 
+    // What each thread has recorded, by mutant id: the last test, true until the coverage is cleared (the epoch).
+    type private ThreadMemo() =
+        [<ThreadStatic; DefaultValue>]
+        static val mutable private tests: string[]
+
+        [<ThreadStatic; DefaultValue>]
+        static val mutable private epoch: int
+
+        static member Has(mutantId: int, test: string, epoch: int) =
+            if isNull ThreadMemo.tests || ThreadMemo.epoch <> epoch then
+                ThreadMemo.tests <- Array.zeroCreate<string> 1024
+                ThreadMemo.epoch <- epoch
+
+            mutantId < ThreadMemo.tests.Length
+            && String.Equals(ThreadMemo.tests.[mutantId], test, StringComparison.Ordinal)
+
+        static member Add(mutantId: int, test: string) =
+            if mutantId >= ThreadMemo.tests.Length then
+                let mutable tests = ThreadMemo.tests
+                Array.Resize(&tests, max (mutantId + 1) (tests.Length * 2))
+                ThreadMemo.tests <- tests
+
+            ThreadMemo.tests.[mutantId] <- test
+
     // The C# copy's HitOncePerTest: record a hit, and stamp the generation it was recorded in unless the test changed
     // (or the coverage was cleared) meanwhile, when what was resolved may not be its test, or the hit is work an
     // earlier test left behind, which would hide the running test's own. 0 is never a live
     // generation, so a hit with no memo passes it and stamps nothing.
     let private recordHit (mutantId: int) (gen: int) =
+        let epoch = Volatile.Read(&coverageEpoch.[0])
         let mutable offFlow = false
         let test = resolveTest &offFlow
         let offFlow = offFlow
+        let inRange = uint32 mutantId < uint32 memoCap
 
-        let suppressStamp =
+        if
             asyncFlow.[0]
             && not (String.Equals(test, Volatile.Read(&singleTest.[0]), StringComparison.Ordinal))
+        then
+            if not (inRange && not offFlow && ThreadMemo.Has(mutantId, test, epoch)) then
+                lock gate (fun () -> record mutantId test offFlow)
 
-        lock gate (fun () ->
-            record mutantId test offFlow
-            let mutable gens = genMemo.[0]
+                if inRange && not offFlow then
+                    ThreadMemo.Add(mutantId, test)
+        else
+            lock gate (fun () ->
+                record mutantId test offFlow
+                let mutable gens = genMemo.[0]
 
-            if
-                not suppressStamp
-                && not (isNull gens)
-                && uint32 mutantId < uint32 memoCap
-                && Volatile.Read(&testGen.[0]) = gen
-            then
-                if mutantId >= gens.Length then
-                    let mutable size = gens.Length
+                if not (isNull gens) && inRange && Volatile.Read(&testGen.[0]) = gen then
+                    if mutantId >= gens.Length then
+                        let mutable size = gens.Length
 
-                    while size <= mutantId do
-                        size <- size * 2
+                        while size <= mutantId do
+                            size <- size * 2
 
-                    Array.Resize(&gens, size)
-                    genMemo.[0] <- gens
+                        Array.Resize(&gens, size)
+                        genMemo.[0] <- gens
 
-                gens.[mutantId] <- gen)
+                    gens.[mutantId] <- gen)
 
     // Called from woven code at every mutation point; must not throw.
     let Hit (mutantId: int) : unit =
