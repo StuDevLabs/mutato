@@ -96,7 +96,7 @@ public class WarmHostLoopTests
 
     /// <summary>A fake clock moved one watchdog beat at a time, each once the loop's watchdog waits on it, so a
     /// test's budget runs out on the loop's own clock after a known number of beats.</summary>
-    private sealed class WatchdogClock(bool advanceGrace = false) : FakeTimeProvider
+    private sealed class WatchdogClock(bool advanceGrace = false, Task? beforeGrace = null) : FakeTimeProvider
     {
         private static readonly TimeSpan Beat = TimeSpan.FromMilliseconds(100);
         private static readonly TimeSpan Grace = TimeSpan.FromMilliseconds(WarmHostLoop.OverstayGraceMs);
@@ -123,6 +123,11 @@ public class WarmHostLoopTests
                 if (await Task.WhenAny(beat, work) == work)
                 {
                     return await work;
+                }
+
+                if (nextStep == Grace && beforeGrace is not null)
+                {
+                    await beforeGrace;
                 }
 
                 Advance(nextStep);
@@ -1675,18 +1680,23 @@ public class WarmHostLoopTests
     public async Task An_overstaying_test_whose_clean_up_blocks_the_cancel_still_ends_the_worker()
     {
         var exited = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var exitedWhileBlocked = false;
         var host = new FakeHost
         {
             OnRunTests = async (_, _, _, sink, ct) =>
             {
                 sink.CaseStarting("Hang", "Hang");
-                using var reg = ct.Register(() => exitedWhileBlocked = exited.Task.Wait(TimeSpan.FromSeconds(10)));
+                using var reg = ct.Register(() =>
+                {
+                    blocked.TrySetResult();
+                    exitedWhileBlocked = exited.Task.Wait(TimeSpan.FromSeconds(10));
+                });
                 await exited.Task.WaitAsync(TimeSpan.FromSeconds(20));
                 return default;
             },
         };
-        var clock = new WatchdogClock(advanceGrace: true);
+        var clock = new WatchdogClock(advanceGrace: true, beforeGrace: blocked.Task);
         await clock.Drive(Serve(host, clock, code => exited.TrySetResult(code),
                 RunCommand.Format(9, 60_000, 500, 0, new[] { ("Hang", 150) }), "BYE"))
             .WaitAsync(TimeSpan.FromSeconds(30));

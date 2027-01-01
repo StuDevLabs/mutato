@@ -327,16 +327,21 @@ public class HitMemoTests
                 }
             });
             held.Wait();
-            var boundary = Task.Run(() => host.Enter("B"));
+            var boundary = new Thread(() => host.Enter("B")) { IsBackground = true };
+            boundary.Start();
             try
             {
-                await Assert.That(await Task.WhenAny(boundary, Task.Delay(200))).IsNotEqualTo(boundary);
+                SpinWait.SpinUntil(() => boundary.Join(0) || Blocked(boundary), TimeSpan.FromSeconds(10));
+                await Assert.That(Blocked(boundary)).IsTrue();
             }
             finally
             {
                 release.Set();
-                await Task.WhenAll(starting, boundary);
+                await starting;
+                boundary.Join();
             }
+
+            static bool Blocked(Thread thread) => (thread.ThreadState & ThreadState.WaitSleepJoin) != 0;
         });
 
     [Test]
