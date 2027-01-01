@@ -35,7 +35,7 @@ public class LeftoverTests
     {
         // The refresher reaches both first. Not started when this test runs by itself.
         var seen = Volatile.Read(ref s_refreshes);
-        while (s_refresher is not null && Volatile.Read(ref s_refreshes) < seen + 2)
+        while (s_refresher is { IsCompleted: false } && Volatile.Read(ref s_refreshes) < seen + 2)
         {
             await Task.Delay(1, TestContext.Current.CancellationToken);
         }
