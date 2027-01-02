@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Mutato.Gui.Model/Mutato.Gui.Model.csproj" />
+    <Project Path="src/Mutato.Gui/Mutato.Gui.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Mutato.Gui.Tests/Mutato.Gui.Tests.csproj" />
+  </Folder>
+</Solution>

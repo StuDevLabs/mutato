@@ -1,42 +1,30 @@
 #!/usr/bin/env bash
-# Builds mutato-gui (the `--gui` window, gui/) in release and puts it where `dotnet pack src/Mutato.Cli`
-# bundles it from: gui/dist/<rid>/mutato-gui[.exe]. With no argument it builds for this machine; name rust
-# targets to cross-build (macOS builds both of its own: aarch64-apple-darwin and x86_64-apple-darwin).
+# Builds mutato-gui (the `--gui` window, gui/) in release and puts it where `dotnet pack src/Mutato.Cli` bundles it
+# from: gui/dist/<rid>/, the program with the native libraries it loads and the licences of both. With no argument it
+# builds for this machine. Native AOT compiles for another architecture of the same system, never for another system:
+# macOS builds both of its own RIDs, and so does Windows with the ARM64 C++ tools.
 #
-#   scripts/build-gui.sh                              # this machine's RID
-#   scripts/build-gui.sh aarch64-apple-darwin x86_64-apple-darwin
+#   scripts/build-gui.sh                    # this machine's RID
+#   scripts/build-gui.sh osx-arm64 osx-x64
 #
-# A RID with no binary in gui/dist packs without the window; `mutato --gui` then says so and runs on.
+# A RID with no window in gui/dist packs without it; `mutato --gui` then says so and runs on.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# In gui/, whose global.json asks for the SDK the window is built with.
 cd "$root/gui"
 
-rid_of() {
-  case "$1" in
-    aarch64-apple-darwin) echo osx-arm64 ;;
-    x86_64-apple-darwin) echo osx-x64 ;;
-    x86_64-pc-windows-msvc) echo win-x64 ;;
-    aarch64-pc-windows-msvc) echo win-arm64 ;;
-    x86_64-unknown-linux-gnu) echo linux-x64 ;;
-    aarch64-unknown-linux-gnu) echo linux-arm64 ;;
-    *) echo "build-gui: no RID for rust target $1" >&2; return 1 ;;
-  esac
-}
-
-targets=("$@")
-if [ ${#targets[@]} -eq 0 ]; then
-  targets=("$(rustc -vV | sed -n 's/^host: //p')")
+rids=("$@")
+if [ ${#rids[@]} -eq 0 ]; then
+  rids=("$(dotnet msbuild src/Mutato.Gui -getProperty:NETCoreSdkPortableRuntimeIdentifier)")
 fi
 
-for target in "${targets[@]}"; do
-  rid="$(rid_of "$target")"
-  rustup target add "$target" >/dev/null 2>&1 || true
-  echo "build-gui: $target -> gui/dist/$rid"
-  cargo build --release --locked -p mutato-gui --target "$target"
+for rid in "${rids[@]}"; do
+  echo "build-gui: gui/dist/$rid"
+  rm -rf "dist/$rid"
+  dotnet publish src/Mutato.Gui -c Release -r "$rid" -o "dist/$rid" -nologo
   exe=mutato-gui
-  case "$target" in *windows*) exe=mutato-gui.exe ;; esac
-  mkdir -p "dist/$rid"
-  cp "target/$target/release/$exe" "dist/$rid/$exe"
-  ls -l "dist/$rid/$exe"
+  case "$rid" in win-*) exe=mutato-gui.exe ;; esac
+  test -f "dist/$rid/$exe" || { echo "build-gui: no $exe in gui/dist/$rid" >&2; exit 1; }
+  ls -lR "dist/$rid"
 done

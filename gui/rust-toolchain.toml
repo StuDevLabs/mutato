@@ -1,4 +1,0 @@
-# Rune's own pin: it is built and tested on exactly this toolchain.
-[toolchain]
-channel = "1.100.1"
-components = ["clippy", "rustfmt"]

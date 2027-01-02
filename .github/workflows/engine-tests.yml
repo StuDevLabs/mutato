@@ -2,7 +2,7 @@ name: engine-tests
 
 # Skip doc-only changes: markdown, the docs/ tree, and the standalone web/ site
 # (deployed by deploy.yml) never affect the engine, so don't spend CI on them. Nor
-# does gui/, the --gui window: a Rust binary with its own workflow (gui.yml).
+# does gui/, the --gui window: a program of its own with its own SDK and workflow (gui.yml).
 on:
   push:
     branches: [main]

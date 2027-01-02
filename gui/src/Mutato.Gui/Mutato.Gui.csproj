@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- No console window on Windows: mutato starts this with its stdin and stdout piped, which a program of the
+         window kind still reads and writes. -->
+    <OutputType>WinExe</OutputType>
+    <!-- The name mutato looks for next to itself (GuiLauncher), and the name people see in a process list. -->
+    <AssemblyName>mutato-gui</AssemblyName>
+    <RootNamespace>Mutato.Gui</RootNamespace>
+    <!-- For the one native call, in Interrupt. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- Native, so a user needs no .NET 11 runtime beside the .NET 10 that mutato itself runs on. -->
+    <PublishAot>true</PublishAot>
+    <!-- Linux without libicu too, and every number reads as it does in the terminal. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <NativeDebugSymbols Condition="'$(Configuration)' == 'Release'">false</NativeDebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Tint.Grammars" Version="0.3.0" />
+    <PackageReference Include="XenoAtom.UI" Version="1.0.1" />
+    <PackageReference Include="XenoAtom.UI.Sdl" Version="1.0.1" />
+    <PackageReference Include="XenoAtom.UI.Tint" Version="1.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Mutato.Gui.Model/Mutato.Gui.Model.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mutato.Gui.Tests" />
+  </ItemGroup>
+
+  <!-- The licences of everything inside the window ask to come with it. One file per package that carries notices: the
+       managed ones from their assemblies, the native ones from the libraries published beside the program. -->
+  <Target Name="PublishNotices" AfterTargets="Publish">
+    <ItemGroup>
+      <NoticeSource Include="@(ReferencePath)" Condition="'%(ReferencePath.NuGetPackageId)' != ''" />
+      <NoticeSource Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.NuGetPackageId)' != ''" />
+      <NoticePackage Include="$(NuGetPackageRoot)$([System.String]::Copy('%(NoticeSource.NuGetPackageId)').ToLowerInvariant())/%(NoticeSource.NuGetPackageVersion)"
+                     Package="%(NoticeSource.NuGetPackageId)" />
+      <NoticeText Include="%(NoticePackage.Identity)/**/*.txt" Package="%(NoticePackage.Package)" />
+      <!-- Compared in any case: packages differ in how they write the name. -->
+      <Notice Include="@(NoticeText)" Condition="'%(Filename)' == 'third-party-notices'" />
+      <Notice Include="$(MSBuildThisFileDirectory)../../licenses/XenoAtom.txt" Package="XenoAtom" />
+    </ItemGroup>
+    <Copy SourceFiles="@(Notice)" DestinationFiles="@(Notice->'$(PublishDir)licenses/%(Package).txt')" />
+  </Target>
+
+</Project>

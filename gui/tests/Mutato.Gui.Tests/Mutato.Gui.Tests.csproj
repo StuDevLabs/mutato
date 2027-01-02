@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" Version="11.1.0" />
+    <PackageReference Include="TUnit" Version="1.95.10" />
+    <PackageReference Include="XenoAtom.UI.Testing" Version="1.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../../src/Mutato.Gui.Model/Mutato.Gui.Model.csproj" />
+    <ProjectReference Include="../../src/Mutato.Gui/Mutato.Gui.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Content Include="../../feeds/*.jsonl" LinkBase="feeds" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

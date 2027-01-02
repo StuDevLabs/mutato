@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The feed and the run model folded from it. No UI package here: everything that isn't drawing is tested
+       without a window, and a change of the UI library can't reach it. -->
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Mutato.Gui.Tests" />
+  </ItemGroup>
+
+</Project>
