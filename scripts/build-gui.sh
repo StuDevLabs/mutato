@@ -27,4 +27,7 @@ for rid in "${rids[@]}"; do
   case "$rid" in win-*) exe=mutato-gui.exe ;; esac
   test -f "dist/$rid/$exe" || { echo "build-gui: no $exe in gui/dist/$rid" >&2; exit 1; }
   ls -lR "dist/$rid"
+  # Everything in the folder ships in mutato's package, and symbols would double its size.
+  symbols="$(find "dist/$rid" -name '*.pdb' -o -name '*.dSYM' -o -name '*.dbg')"
+  test -z "$symbols" || { echo "build-gui: debug symbols in the window: $symbols" >&2; exit 1; }
 done

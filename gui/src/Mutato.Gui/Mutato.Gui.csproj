@@ -14,6 +14,8 @@
     <!-- Linux without libicu too, and every number reads as it does in the terminal. -->
     <InvariantGlobalization>true</InvariantGlobalization>
     <NativeDebugSymbols Condition="'$(Configuration)' == 'Release'">false</NativeDebugSymbols>
+    <!-- macOS writes its symbols beside the program even so. -->
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
   </PropertyGroup>
 
   <ItemGroup>
@@ -30,6 +32,13 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Mutato.Gui.Tests" />
   </ItemGroup>
+
+  <!-- HarfBuzz's Windows package carries its symbols, which are larger than the rest of the window together. -->
+  <Target Name="LeaveOutPackageSymbols" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(Extension)' == '.pdb'" />
+    </ItemGroup>
+  </Target>
 
   <!-- The licences of everything inside the window ask to come with it. One file per package that carries notices: the
        managed ones from their assemblies, the native ones from the libraries published beside the program. -->
