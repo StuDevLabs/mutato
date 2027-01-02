@@ -12,6 +12,15 @@ namespace Mutato.Cli.Records;
 /// </summary>
 internal static class MutantPresenter
 {
+    private const int ExcerptChars = 80;
+
+    /// <summary>Code to quote inside a sentence: on one line, and cut where it runs long.</summary>
+    public static string Excerpt(string code)
+    {
+        var flat = string.Join(' ', code.Split((char[])['\r', '\n', '\t', ' '], StringSplitOptions.RemoveEmptyEntries));
+        return flat.Length > ExcerptChars ? flat[..(ExcerptChars - 1)] + "…" : flat;
+    }
+
     public static string StatusTag(MutantStatus s) => s switch
     {
         MutantStatus.Killed => "killed",

@@ -25,6 +25,7 @@ public class KnownVerdictsTests
         Harness.CleanFixture("KnownVerdicts");
         var scratch = Harness.ScratchDir("known-verdicts");
         var report = Path.Combine(scratch, "report.json");
+        var sarif = Path.Combine(scratch, "gaps.sarif");
         var fx = Harness.Fixture("KnownVerdicts");
 
         // Pose as a GitHub Actions job (see the job-summary assertion at the end). mutato's console
@@ -50,6 +51,7 @@ public class KnownVerdictsTests
             "--project", Path.Combine(fx, "KnownVerdicts", "KnownVerdicts.csproj"),
             "--test-project", Path.Combine(fx, "KnownVerdicts.Tests", "KnownVerdicts.Tests.csproj"),
             "--json", report,
+            "--sarif", sarif,
             "--workers", "2");
 
         await Assert.That(r.TimedOut).IsFalse().Because("mutato timed out:\n" + r.Merged);
@@ -88,6 +90,15 @@ public class KnownVerdictsTests
             var cov = m["coveredBy"]?.AsArray().Select(t => t!.GetValue<string>()).ToHashSet() ?? [];
             await Assert.That(by.All(cov.Contains)).IsTrue().Because(m.ToJsonString());
         }
+
+        // Piggybacked: the SARIF log has a result for each test gap the JSON report has, each with the handle that
+        // tells it from the others.
+        var results = JsonNode.Parse(File.ReadAllText(sarif))!["runs"]![0]!["results"]!.AsArray();
+        await Assert.That(results.Select(x => x!["properties"]!["status"]!.GetValue<string>()).Order())
+            .IsEquivalentTo(nodes.Select(m => m["status"]!.GetValue<string>())
+                .Where(s => s is "Survived" or "NoCoverage").Order());
+        await Assert.That(results.Select(x => x!["partialFingerprints"]!["mutantHandle/v1"]!.GetValue<string>())
+            .Distinct().Count()).IsEqualTo(results.Count);
 
         // Piggybacked: testFiles names each test the mutants refer to, once, by its class and method — with
         // none of the digit-only segments a TUnit id carries.

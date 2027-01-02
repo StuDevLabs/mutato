@@ -557,11 +557,15 @@ const optInFlags = [
 
           <article class="card">
             <div class="card__icon">📊</div>
-            <h3>Stryker-schema JSON output</h3>
+            <h3>Stryker-schema JSON &amp; SARIF output</h3>
             <p>
               Pass <code>--json &lt;path&gt;</code> to emit standard Stryker mutation-testing schema
               JSON that drops straight into existing Stryker viewers, dashboards, and reporting
               pipelines.
+            </p>
+            <p>
+              <code>--sarif &lt;path&gt;</code> writes the test gaps as SARIF 2.1.0, so GitHub code
+              scanning can track them as alerts.
             </p>
           </article>
 

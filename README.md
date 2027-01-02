@@ -291,6 +291,7 @@ See the full mapping table at
 | `--workers <n>` / `--timeout <s>` | Warm lane count and per-mutant timeout ceiling. |
 | `--configuration <name>` | Build configuration (default `Debug`). Use `Release` for suites that only pass optimised, or to skip `#if DEBUG` code. |
 | `--json` / `--html` / `--no-html` | Control report outputs. |
+| `--sarif <path>` | Write surviving and uncovered mutants as a SARIF 2.1.0 log, for GitHub code scanning. |
 | `--plain` | Byte-stable, non-interactive output for CI and pipes. |
 | `--threshold-break <n>` | Exit `2` when the score falls below `n`% (overrides `thresholds.break`). A `--since` run is [excused one miss](#exit-codes). |
 

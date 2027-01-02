@@ -20,6 +20,20 @@ internal static class PathCanon
     // symlinked component up front so each path handed to MSBuild is the real one.
     public static string Full(string path) => Full(path, []);
 
+    /// <summary><paramref name="file"/>'s path under <paramref name="root"/>, with forward slashes, or null for a file
+    /// outside it. Symlinked folders are resolved on both sides; the file's own name stays, since a linked file is in a
+    /// repository under that name.</summary>
+    public static string? Within(string root, string file)
+    {
+        var folder = Full(Path.GetDirectoryName(file) ?? file);
+        var relative = Path.GetRelativePath(Full(root), Path.Combine(folder, Path.GetFileName(file)));
+        return Path.IsPathRooted(
+            relative) || relative == ".." || relative.StartsWith(".." + Path.DirectorySeparatorChar,
+            StringComparison.Ordinal)
+            ? null
+            : string.Join('/', relative.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+    }
+
     // resolving: the link targets being resolved further up. .NET drops a target's ".." before following the links it
     // steps out of, so a path the file system can follow may lead back to itself here.
     static string Full(string path, HashSet<string> resolving)

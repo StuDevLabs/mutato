@@ -70,7 +70,7 @@ Pass `--no-html` to skip writing the HTML file and print every surviving mutant 
 
 ### Graceful `Ctrl-C`
 
-Pressing `Ctrl-C` once stops scheduling new mutants, lets in-flight mutants finish, prints the partial summary, writes partial HTML and JSON reports (marking unfinished mutants as `Pending`), and exits with code `130`. Pressing `Ctrl-C` a second time exits immediately.
+Pressing `Ctrl-C` once stops scheduling new mutants, lets in-flight mutants finish, prints the partial summary, writes partial reports (the HTML and JSON mark unfinished mutants as `Pending`), and exits with code `130`. Pressing `Ctrl-C` a second time exits immediately.
 
 ## The self-contained HTML report
 
@@ -105,6 +105,25 @@ Because external Stryker viewers compute the mutation score directly from mutant
 | Disabled by comment (`// mutation disable` / `// Stryker disable`) | `Ignored` | The comment's reason (or `no reason given`) |
 
 On `--since` runs, the Stryker schema has no top-level diff field, so Mutato records the scope under `config.diff` (`label`, `since`, `base`, and `nothingToMutate` or `breakExcused` when applicable). On a no-score run, `config.noScore` records the reason.
+
+## SARIF report (`--sarif`)
+
+Pass `--sarif <path>` (or set `sarif-report` in `.mutato/config.json`) to write the run's test gaps as a [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) log, the format code-scanning services and editor extensions read. To show the gaps as alerts on GitHub, see [Survivors in code scanning](/docs/ci/#survivors-in-code-scanning).
+
+Only mutants that need a test are in it:
+
+| Mutato verdict | SARIF `level` |
+| --- | --- |
+| Survived | `warning` |
+| No coverage | `note` |
+| Killed, unverified, unconfirmed, static data-table entry, or disabled by comment | *(no result)* |
+
+- **Rules** — Each operator is a rule, named as `exclude-operators` and `// mutation disable` take it (`block-removal`). Every log lists all of them, whatever the run found.
+- **Locations** — Paths are relative to the root of the git checkout, or to the current directory outside git. A file outside that folder has an absolute `file://` URI. Each result covers the exact span that was mutated.
+- **Identity** — `partialFingerprints` has the mutant's handle, the one `mutato survivors` lists. It stays the same until the mutant's own lines change.
+- **Properties** — Each result has its `status`, `change`, `replacement`, `handle` and, in a run with several targets, `target`. The run has the score, the counts (with the unverified, unconfirmed and ignored mutants) and, under `--since`, the `diff` it covers.
+
+A run stopped with `Ctrl-C` writes the gaps it had found and sets `executionSuccessful` to `false`. So does a no-score run, which lists no results. A `--since` run with nothing to mutate writes a log with no results.
 
 ## Live desktop GUI (`--gui`)
 

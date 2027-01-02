@@ -33,7 +33,7 @@ mutato           # your first mutation score
 With no `init`, `mutato` discovers the project and test-project pair under the current directory.
 Each run writes a self-contained HTML report to `.mutato/reports/mutation-report.html`, with every
 survivor shown as a source diff. `--json` writes a report in the
-[Stryker schema](https://stryker-mutator.io/).
+[Stryker schema](https://stryker-mutator.io/), and `--sarif` a SARIF 2.1.0 log for GitHub code scanning.
 
 ## Highlights
 

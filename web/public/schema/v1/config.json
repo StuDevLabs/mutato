@@ -297,6 +297,10 @@
       "type": "string",
       "description": "Path to write a Stryker-format JSON mutation report."
     },
+    "sarif-report": {
+      "type": "string",
+      "description": "Path to write the surviving and uncovered mutants as a SARIF 2.1.0 log, for GitHub code scanning and other tools that read one."
+    },
     "html-report": {
       "type": "string",
       "default": ".mutato/reports/mutation-report.html",

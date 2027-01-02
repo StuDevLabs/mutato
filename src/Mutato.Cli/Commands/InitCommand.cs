@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
-using System.Reflection;
 using System.Text.Json;
 using Mutato.Cli.Infra;
 using Mutato.Cli.Presentation;
@@ -273,7 +272,7 @@ internal static class InitCommand
             "package",
             "Mutato.Testing",
             "--version",
-            ToolVersion()
+            ToolVersion.Current
         };
         if (source is { } src)
         {
@@ -303,7 +302,7 @@ internal static class InitCommand
                 "adding Mutato.Testing failed — is the package feed configured? (--source <dir|url> for a local feed)");
             return false;
         }
-        Console.WriteLine($"  hooks : added Mutato.Testing {ToolVersion()} to {name}");
+        Console.WriteLine($"  hooks : added Mutato.Testing {ToolVersion.Current} to {name}");
         return true;
     }
 
@@ -528,6 +527,7 @@ internal static class InitCommand
             ("\"audit-percent\": 25,", "re-decide 25% of mutants in a 2nd pass to detect leaked static state"),
             ("\"recheck\": false,", "skip the 2nd baseline pass (on by default: idempotence check + cold-route first-touch mutants)"),
             ("\"json-report\": \".mutato/reports/mutation-report.json\",", "Stryker-schema report"),
+            ("\"sarif-report\": \".mutato/reports/mutation.sarif\",", "SARIF 2.1.0 log, for GitHub code scanning"),
             ("\"html-report\": \".mutato/reports/my-report.html\",", $"HTML report (default: {MutatoDir.DefaultHtmlReportRelative})"),
             .. cfg.Thresholds is null
                 ? [("\"thresholds\": { \"high\": 80, \"break\": 60 },", "score colours; below break exits 2 (CI gate)")]
@@ -550,13 +550,6 @@ internal static class InitCommand
     // Forward slashes so the config is portable across OSes.
     [return: NotNullIfNotNull(nameof(p))]
     static string? Portable(string? p) => p?.Replace('\\', '/');
-
-    static string ToolVersion()
-    {
-        var v = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.1.0-alpha";
-        var plus = v.IndexOf('+');
-        return plus >= 0 ? v[..plus] : v;
-    }
 
     static string? FindToolManifest(string from)
     {

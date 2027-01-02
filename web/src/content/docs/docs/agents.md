@@ -143,8 +143,9 @@ fresh run. It is a detached run over just the files those mutants are in, with
 the flags and scope of the run they came from (a `--since` run's recheck
 stays within that change), so it is quicker than a full run; a run that
 passed `--reuse` also runs each survivor against only its new or changed tests. It reads `.mutato/config.json` as it is
-then, so a config edited in between applies to the recheck too. Once it ends,
-its status gives each handle's verdict before and now:
+then, so a config edited in between applies to the recheck too. Its reports stay in its
+own run folder, and the files `json-report`, `sarif-report` and `html-report` name keep
+the whole run's results. Once it ends, its status gives each handle's verdict before and now:
 
 ```
   outcome  : completed: score 100% (36 killed, 0 survived, 0 with no coverage); recheck of 3: 3 now killed

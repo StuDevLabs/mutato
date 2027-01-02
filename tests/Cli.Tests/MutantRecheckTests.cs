@@ -245,6 +245,8 @@ public class MutantRecheckTests
                     "--html",
                     "/elsewhere/report.html",
                     "--json=/elsewhere/report.json",
+                    "--sarif",
+                    "/elsewhere/mutation.sarif",
                     "--shared-output",
                     "true",
                     "--detach=true",
@@ -262,6 +264,26 @@ public class MutantRecheckTests
                 "4",
                 "--no-html"
             ]);
+    }
+
+    // NotInParallel: a reporter is the process's one RunReporter.Current.
+    [Test, NotInParallel("run-reporter")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_recheck_leaves_the_reports_the_config_names_to_whole_runs(bool recheck)
+    {
+        Directory.CreateDirectory(Path.Combine(dir, ".mutato"));
+        await File.WriteAllTextAsync(Path.Combine(dir, ".mutato", "config.json"),
+            """{ "sarif-report": "r.sarif", "json-report": "r.json", "html-report": "r.html", "workers": 3 }""");
+        var run = Run("20261102-000000-0000", RunPhase.Starting, null,
+            recheck ? new RecheckTarget { OfRun = "20261101-000000-0000", Mutants = [] } : null);
+        using var reporter = RunReporter.Start(run, time);
+
+        var config = RunPlan.ReadConfig(null, dir, reporter, out _);
+
+        string?[] reports = [config.SarifReport, config.JsonReport, config.HtmlReport];
+        await Assert.That(reports.Count(r => r is not null)).IsEqualTo(recheck ? 0 : 3);
+        await Assert.That(config.Workers).IsEqualTo(3);
     }
 
     [Test]
