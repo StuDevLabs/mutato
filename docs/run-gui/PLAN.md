@@ -1,22 +1,25 @@
 # `mutato --gui`: a live window for a run
 
-Status (2026-12-02): built. The window is in `gui/` and the feed writer is in `src/Mutato.Cli` (`GuiFeed`,
-`GuiRunUi`, `GuiSession`). The M0 measurements are below. Checked end to end on macOS arm64: `mutato --gui`
-on `sample/` opens the window, which outlives the run. A stand-in script sending `abort` stops the run (exit
-130); the window's own button hasn't been pressed in a live run. Not yet built or run: the Windows and Linux
-binaries. The CI workflow that builds them (`.github/workflows/gui.yml`) hasn't run.
+Status (2027-01-02): built. The window is in `gui/` and the feed writer is in `src/Mutato.Cli` (`GuiFeed`,
+`GuiRunUi`, `GuiSession`). It was first written in Rust with [Rune](https://github.com/anomalyco/rune) and
+shipped that way up to 0.9.16; it's now C# on [XenoAtom.UI](https://xenoatom.github.io/ui/), over the same
+feed. Checked end to end on Linux x64, from a packed tool: the window follows a run, outlives it, and both its
+Abort button and a Ctrl-C in the terminal stop the run (exit 130). The C# window hasn't been run on macOS or
+Windows yet.
 
-## M0 results (macOS arm64, Rune `888cd328`)
+## Measurements
 
-- **Frame cost.** A headless benchmark replays 20,000 mutants through Rune's real view, layout and commit
-  (`frame_budget_at_twenty_thousand_mutants`). It costs 2.4 ms mean and 3.2 ms p95 a frame at 143 verdicts
-  a second, and 3.3 ms mean and 4.3 ms p95 at 861 verdicts a second. The budget at 60 fps is 16.7 ms.
-  One canvas per tile, with each tile memoised on its file's version, is the whole trick.
-- **Binary size.** The release binary is 26.6 MB (thin LTO, stripped, Rune's default features), not
-  measured on Windows or Linux yet. Rune's audio, video and hunspell features are candidates to trim.
-- **Pre-release friction.** The friction so far was small and all of it was found by Rune's debug-build
-  messages. Memo and virtual-row keys replace an element's own key, and `virtual_rows` needs a
-  `GrowthSpec`. `gui/README.md` lists these.
+Linux x64, both windows on the same 16-core box, given the same demo run.
+
+| | Rust + Rune | C# + XenoAtom.UI |
+| --- | --- | --- |
+| Frame with 20,000 mutants on the map, 143 verdicts a second: mean / p95 | 2.2 / 2.9 ms | 2.3 / 3.8 ms |
+| The window on disk, without licences | 49 MB, one file | 20 MB, three files |
+| The window inside a package (zipped) | 23 MB | 10 MB |
+
+The budget at 60 fps is 16.7 ms. The C# figure comes from `FrameBudget` (`gui/README.md`), whose test
+application adds some work of its own to every frame. What keeps it low in both is the same: a tile draws all
+its squares itself, and draws again only when one of its own mutants changed.
 
 `mutato --gui` opens a native window beside the terminal while a run goes. It shows the same high-level
 status the terminal's cards do (build, host, mutants, coverage pass, recheck, sweep), plus a **mutant map**:
@@ -28,20 +31,20 @@ what killed it.
 The mockup is in [`mockup.html`](mockup.html). It's a self-contained page that simulates a run from build
 to report. Add `#at=14` to the URL to jump to mid-sweep, or `#at=16file` to open the hand-written file.
 
-The window is built with [Rune](https://github.com/anomalyco/rune), Anomaly's GPU-rendered native Rust UI
-framework.
+The window is built with [XenoAtom.UI](https://xenoatom.github.io/ui/), a GPU-rendered .NET UI library, and
+compiled with Native AOT.
 
 ## Shape
 
 ```
- mutato (.NET, unchanged main thread)                      mutato-gui (Rust + Rune, its own process)
+ mutato (.NET, unchanged main thread)                      mutato-gui (.NET, native code, its own process)
  ┌──────────────────────────────────────┐                  ┌───────────────────────────────────────────┐
- │ Orchestrator                         │                  │ main thread: rune::run(view); poll drains │
+ │ Orchestrator                         │                  │ UI thread: views read RunView's signals   │
  │   └─ RunUi  (presentation boundary)  │                  │                                           │
  │        ├─ LiveRunUi / PlainRunUi     │   NDJSON feed    │ reader thread: stdin lines                │
  │        ├─ ReportingRunUi (detached)  │ ───────────────▶ │   └─ decode → Inbox, then wake the UI     │
  │        └─ GuiRunUi  (new decorator)  │      stdin       │                                           │
- │ BuildProgress ── build events ───────┤                  │ gui-model (pure crate): Feed → RunModel   │
+ │ BuildProgress ── build events ───────┤                  │ Mutato.Gui.Model: Feed → RunModel         │
  │                                      │ ◀─────────────── │   map · lanes · tallies · files · notes   │
  │ AbortSignal ◀── "abort" (optional) ──┤      stdout      │                                           │
  └──────────────────────────────────────┘                  └───────────────────────────────────────────┘
@@ -49,15 +52,15 @@ framework.
 
 ### Decisions and why
 
-1. **A separate process, not an in-process library.** "Embedding" means the `mutato` tool package ships the
-   `mutato-gui` binary and starts it. It does not mean loading Rust into the .NET process. Rune leaves no
-   other sensible route:
-   - Its event loop must own the platform main thread. The vendored winit panics on macOS otherwise, and
-     the .NET main thread belongs to the orchestrator.
-   - It has no C ABI on desktop. The only exported C entry points are for iOS and Android.
-   - Its own `examples/background` already drives a window from stdin lines through `AppHandle`, which is
-     exactly this design.
+1. **A separate process, not an in-process library.** The `mutato` tool package ships the `mutato-gui`
+   program and starts it. Loading the window into mutato's own process would cost more than it saves:
+   - The window system must own the platform's main thread (macOS insists), and that thread belongs to the
+     orchestrator.
+   - The library needs .NET 11, and mutato runs on .NET 10. As a native program of its own, the window asks
+     nothing of the user's machine.
    - A GUI crash or a missing GPU can't take a run down with it.
+   - The feed stays the whole contract, which is what let the window move from one language and framework to
+     another without a change on mutato's side.
 
 2. **The GUI observes and never decides.** This is the same rule as the run trace. `--gui` changes
    nothing about scoring, scheduling or exit codes. If the binary is missing, there's no display, or the
@@ -138,49 +141,43 @@ without a lockstep release. `hello.schema` changes only for breaking changes.
 - In `Cli.Tests`, record a feed from a small fixture run and assert the event order and invariants:
   every `warm start` gets a `done` or `requeue`, ids match the catalog, and the counts in `summary`
   equal the sum of the verdicts.
-- In `gui-model` (Rust, `cargo test`), feed reducer unit tests from recorded feeds, including truncated
-  ones (a killed run), unknown events, and a requeue after a done.
-- Rune's headless tooling (`--snap`, `--script`) gives screenshot tests of the views from a replayed feed,
-  with no display needed. Use it in CI on Linux.
+- In `Mutato.Gui.Tests`, feed reducer unit tests from recorded feeds, including truncated ones (a killed
+  run), unknown events, and a requeue after a done.
+- The same project uses the window by pointer and keyboard on a virtual clock, with no display needed, and
+  lets the library use it at random. Pictures of every view are a command away (`gui/README.md`).
 
-## The Rust side
+## The window's side
 
 ```
-gui/                       its own cargo workspace, outside the .NET solution
-  Cargo.toml               rune pinned to one `dev` rev
-  crates/gui-model/        no Rune dependency: feed types, reducer, RunModel, layout maths
-  crates/mutato-gui/       Rune views, stdin reader, --replay, abort back-channel
+gui/                       its own solution and SDK (.NET 11), outside mutato's
+  src/Mutato.Gui.Model/    no UI dependency: feed types, reducer, RunModel, source snippets
+  src/Mutato.Gui/          views, stdin reader, --replay, abort back-channel
+  tests/Mutato.Gui.Tests/  both, without a screen
   feeds/                   recorded feeds for replay and tests
 ```
 
-**The model is separate from Rune.** `gui-model` holds everything that isn't drawing: the reducer, the
-per-file tallies, what's running in each lane, and the tile packing. Rune is pre-release (about six weeks
-old, git-only, "pin a rev of `dev`", no PRs accepted), so its API will move. Keeping it in one thin crate
-means a Rune upgrade touches views only.
+**The model is separate from the UI library.** `Mutato.Gui.Model` holds everything that isn't drawing: the
+reducer, the per-file tallies, and what's running in each lane. XenoAtom.UI is new, so its API will move, and
+an upgrade touches the views only.
 
-**Drawing the map without one element per mutant.** Rune's own measurements put a non-virtualised tree of
-about 5k nodes at around 10 ms of CPU per frame to commit one change. A 20k-mutant target can't be 20k
-`el()`s. Instead:
-- Each file tile is one `canvas_with` element that paints its cells as rectangles.
-- Each tile is wrapped in `memo(file_id, file_version, …)`, so only tiles whose mutants changed this frame
-  re-commit (at most the lane count plus a few).
-- Clicks use `on_pointer_move_local`/press with local coordinates, and the cell index is
-  `row * cols + col`.
-- The tile list is virtualised with `virtual_items` once a catalog outgrows the window.
+**Drawing the map without one visual per mutant.** A 20k-mutant target can't be 20k controls. Instead:
+- Each file tile is one control that draws its cells as rectangles.
+- A tile follows its own file's signal, so only tiles whose mutants changed since the last frame draw again
+  (at most the lane count plus a few).
+- A click's place in the tile gives the cell: `row * columns + column`.
 - The pulse on running cells is the only animation, and it touches at most lanes + cold slots cells.
 
-**The source view** is `virtual_rows` of line rows. Each row has the gutter number, the marker cells (a
-tiny canvas) and the line as a `text().spans(…)` coloured by `rune_kit::syntax`, which has `csharp` and
-`fsharp` lexers. Mutated spans get an underline in the status colour (or the lane colour while running).
-The selected mutant inserts a diff row under its line. The read-only path avoids `CodeEditor`, which is an
-editor.
+**The source view** is a virtual list of lines. Each row draws the gutter number, the marker cells and the
+underlines itself, around one text block coloured by Tint's `csharp` and `fsharp` grammars. Mutated spans get
+an underline in the status colour (or the lane colour while running). The selected mutant inserts a diff row
+under its line.
 
-**Sidebar:** tallies, lane rows and cold slots. Lane clocks are `Live<T>` values that tick without
-re-running the view.
+**Sidebar:** tallies, lane rows and cold slots. The lane clocks read a ten-a-second timer, so a tick redraws
+those few words and nothing else.
 
 **Notes:** the run's lines are a one-line status bar, grouped by stage (setup, coverage, sweep, report), with
 warnings first. Each group names its topics. Resting on one shows a card with a line per note, and clicking it
-opens the run log drawer with the full text. `gui-model/src/notes.rs` reads the lines the way the terminal's
+opens the run log drawer with the full text. `Mutato.Gui.Model/Note.cs` reads the lines the way the terminal's
 `CardNote` does, so the feed still carries them verbatim.
 
 **Colour.** Lane colours come from a blue, violet, cyan and pink family, chosen to stay clear of the
@@ -191,14 +188,15 @@ second lightness.
 ## Shipping it
 
 - `Mutato.Cli` already packs as a .NET 10 platform-specific tool over six RIDs. Each RID package carries
-  only its own `mutato-gui` binary, at `tools/net10.0/<rid>/gui/` in the package. It's staged from
-  `gui/dist/<rid>/`, where `scripts/build-gui.sh` (or CI's pack job) puts it.
+  only its own window, at `tools/net10.0/<rid>/gui/` in the package: the program, the two or three native
+  libraries it loads, and their licences. It's staged from `gui/dist/<rid>/`, where `scripts/build-gui.sh`
+  (or CI's pack job) puts it.
 - CI gets a matrix job on native runners: macOS arm64/x64, windows-latest x64 and arm64 (cross from x64),
-  and ubuntu x64/arm64. Each job runs `cargo build --release` and uploads the artifact into the pack step.
-- **Cost:** Rune's hello world was about 23 MB in release without the tooling feature. That would add
-  roughly 23 MB to each RID's tool package. Before committing to this, measure the real number in M0.
-- **Runtime needs:** Linux needs `libxkbcommon` and `libwayland-client` (or X11) plus Vulkan or the CPU
-  fallback. If they're missing, `--gui` says so in one line and the run continues.
+  and ubuntu x64/arm64. Each job publishes with Native AOT and uploads the folder for the pack step.
+- **Cost:** see "Measurements".
+- **Runtime needs:** Linux needs X11 or Wayland, and Vulkan or the CPU fallback. If they're missing, the
+  window doesn't open and the run continues. The program also needs a glibc no older than that of the runner
+  it was built on.
 - **macOS:** a bare binary started from a terminal can open a window, so no `.app` bundle is needed for v1.
   Signing and notarisation follow whatever the tool package does.
 
@@ -206,10 +204,9 @@ second lightness.
 
 Each one ends in something runnable.
 
-- **M0. Rune spike (go/no-go), 1–2 days.** A throwaway `mutato-gui` that replays a synthetic feed of 20k
-  mutants into canvas tiles, and opens one real C# file with highlighting. Measure frame time while 8 lanes
-  churn at a few hundred verdicts a second, on macOS, Windows and Linux, plus release binary size per OS.
-  This decides whether Rune holds up, before any .NET work depends on it.
+- **M0. Spike (go/no-go).** A throwaway window that replays a synthetic feed of 20k mutants into tiles, and
+  opens one real C# file with highlighting. Measure frame time while 8 lanes churn at a few hundred verdicts a
+  second, plus release size. It was done on Rune, and decided the design before any .NET work depended on it.
 - **M1. The feed.** `GuiRunUi`, the two new hooks, `--gui-feed <file>`, and the `Cli.Tests` invariants.
   Record feeds from the sample projects and two real-world targets into `gui/feeds/`.
 - **M2. Tracer bullet.** `--gui` launches the real binary (found through `MUTATO_GUI` in dev). The phase
@@ -230,13 +227,11 @@ Each one ends in something runnable.
 
 ## Risks
 
-- **Rune is pre-release.** It's git-only, has 9 patched transitive crates, and doesn't take PRs. The
-  mitigations are the pinned rev, keeping `gui-model` separate, and the M0 go/no-go. A fallback renderer
-  for the same feed (egui, or the existing HTML report served with SSE) stays possible precisely because
-  the feed is the contract.
+- **XenoAtom.UI is new.** Its first release is days old, and it has one main author. The mitigations are exact
+  package versions, the separate model, and tests that use the window the way a person does. Moving off Rune
+  showed what a second move would cost: the views, and nothing on mutato's side.
 - **Package size.** See "Shipping it". If it's too much, the binary can be fetched on first `--gui` and
   cached instead.
 - **Event volume.** Thousands of verdicts a second on a fast suite. The writer task batches lines, and
-  the reader thread queues lines in the `Inbox` and wakes the UI through `spawn_waker` (at most every 16 ms);
-  `poll` drains the whole inbox into the model in one go, so the GUI re-commits at most once a frame. End of
-  input closes the inbox, and the next `poll` marks the run cut off unless `end` came first.
+  the reader thread queues lines in the `Inbox` and signals the UI thread, which drains the whole inbox into the model in one go,
+  at most once a frame. End of input closes the inbox, and the run then reads as cut off unless `end` came first.

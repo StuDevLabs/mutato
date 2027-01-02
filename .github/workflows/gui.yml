@@ -1,9 +1,10 @@
 name: gui
 
-# mutato-gui, the `--gui` window (gui/, Rust + Rune). Tests run headless on Linux: Rune lays out and hit-tests
-# without a display. Each platform's release binary is built on its own runner and uploaded as
-# `mutato-gui-<rid>`, and the pack job unpacks them into gui/dist/<rid>/ and runs `dotnet pack src/Mutato.Cli`, which
-# bundles the window into every RID's tool package (scripts/build-gui.sh does the same for one machine).
+# mutato-gui, the `--gui` window (gui/, .NET + XenoAtom.UI, compiled to native code). Tests run headless on Linux: the
+# library lays out, hit-tests and draws without a display. Each platform's window is built on a runner of its own
+# system, since Native AOT doesn't cross from one to another, and uploaded as `mutato-gui-<rid>`. The pack job unpacks
+# them into gui/dist/<rid>/ and runs `dotnet pack src/Mutato.Cli`, which bundles the window into every RID's tool
+# package (scripts/build-gui.sh does the same for one machine).
 on:
   push:
     branches: [main]
@@ -19,7 +20,7 @@ on:
       - 'src/Mutato.Cli/Mutato.Cli.csproj'
       - '.github/workflows/gui.yml'
   workflow_dispatch:
-  # release.yml calls this for the six binaries alone, and bundles them into the packages it ships.
+  # release.yml calls this for the six windows alone, and bundles them into the packages it ships.
   workflow_call:
     inputs:
       binaries-only:
@@ -33,9 +34,6 @@ concurrency:
   group: gui-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  CARGO_TERM_COLOR: always
-
 jobs:
   test:
     if: ${{ !inputs.binaries-only }}
@@ -46,61 +44,39 @@ jobs:
         working-directory: gui
     steps:
       - uses: actions/checkout@v7
-      - name: system libraries
-        # Retried: a mirror mid-sync fails the index fetch ("File has unexpected size") for a minute or two.
-        run: |
-          for _ in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && break; sleep 20; done
-          sudo apt-get install -y -o Acquire::Retries=3 libxkbcommon-dev libwayland-dev
-      - name: toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: actions/cache@v4
+      - uses: actions/setup-dotnet@v6
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            gui/target
-          key: gui-test-${{ runner.os }}-${{ hashFiles('gui/Cargo.lock', 'gui/rust-toolchain.toml') }}
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
-      - run: cargo test --locked
+          global-json-file: gui/global.json
+      - run: dotnet test --project tests/Mutato.Gui.Tests -c Release
 
   build:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { rid: osx-arm64, target: aarch64-apple-darwin, os: depot-macos-latest }
-          - { rid: osx-x64, target: x86_64-apple-darwin, os: depot-macos-latest }
-          - { rid: linux-x64, target: x86_64-unknown-linux-gnu, os: depot-ubuntu-latest-4 }
-          - { rid: linux-arm64, target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
-          - { rid: win-x64, target: x86_64-pc-windows-msvc, os: windows-latest }
-          - { rid: win-arm64, target: aarch64-pc-windows-msvc, os: windows-latest }
+          - { rid: osx-arm64, os: depot-macos-latest }
+          - { rid: osx-x64, os: depot-macos-latest }
+          - { rid: linux-x64, os: depot-ubuntu-latest-4 }
+          - { rid: linux-arm64, os: ubuntu-24.04-arm }
+          - { rid: win-x64, os: windows-latest }
+          - { rid: win-arm64, os: windows-latest }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - name: system libraries
-        if: runner.os == 'Linux'
-        run: |
-          for _ in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && break; sleep 20; done
-          sudo apt-get install -y -o Acquire::Retries=3 libxkbcommon-dev libwayland-dev
-      - uses: actions/cache@v4
+      - uses: actions/setup-dotnet@v6
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            gui/target
-          key: gui-build-${{ matrix.target }}-${{ hashFiles('gui/Cargo.lock', 'gui/rust-toolchain.toml') }}
+          global-json-file: gui/global.json
       - name: build
         shell: bash
-        run: scripts/build-gui.sh ${{ matrix.target }}
+        run: scripts/build-gui.sh ${{ matrix.rid }}
       - uses: actions/upload-artifact@v7
         with:
           name: mutato-gui-${{ matrix.rid }}
           path: gui/dist/${{ matrix.rid }}/
           if-no-files-found: error
 
-  # The tool packages as a release packs them, each RID's window inside. Checks that every binary lands where
+  # The tool packages as a release packs them, each RID's window inside. Checks that every window lands where
   # `mutato --gui` looks for it (tools/<tfm>/<rid>/gui/), and keeps the six packages for a week to try out.
   pack:
     needs: build
@@ -128,12 +104,15 @@ jobs:
           for rid in osx-arm64 osx-x64 linux-x64 linux-arm64 win-x64 win-arm64; do
             exe=mutato-gui
             case "$rid" in win-*) exe=mutato-gui.exe ;; esac
-            if unzip -l artifacts/gui-pack/mutato."$rid".*.nupkg | grep -Eq "tools/[^/]+/$rid/gui/$exe\$"; then
-              echo "$rid: gui/$exe"
-            else
-              echo "::error::the $rid package has no gui/$exe"
-              status=1
-            fi
+            # The program, and the libraries it can't start without.
+            for file in "$exe" '[^/]*SDL3[^/]*' '[^/]*HarfBuzzSharp[^/]*' 'licenses/XenoAtom.txt'; do
+              if unzip -l artifacts/gui-pack/mutato."$rid".*.nupkg | grep -Eq "tools/[^/]+/$rid/gui/$file\$"; then
+                echo "$rid: gui/$file"
+              else
+                echo "::error::the $rid package has no gui/$file"
+                status=1
+              fi
+            done
           done
           exit $status
       - uses: actions/upload-artifact@v7

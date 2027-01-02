@@ -45,10 +45,10 @@
       "groupName": "web npm non-major"
     },
     {
-      "description": "Every Rune line in gui/Cargo.toml must share one rev (gui/README.md, Rune), so they move together in one PR. Rune is pre-release, so a bump may need the views fixed for API changes. Finish it on the branch.",
-      "matchDatasources": ["git-refs"],
-      "matchPackageNames": ["https://github.com/anomalyco/rune"],
-      "groupName": "Rune"
+      "description": "gui/ (the --gui window) has its own SDK and workflow and is paths-ignored by engine-tests, so its bumps come apart from mutato's own. The XenoAtom.UI packages are released together and must share one version. The library is new, so a bump may need the views fixed: finish it on the branch, and look at the snapshots (gui/README.md).",
+      "matchManagers": ["nuget"],
+      "matchFileNames": ["gui/**"],
+      "groupName": "gui"
     },
     {
       "description": "Workflow edits trigger engine-tests too, so batch action bumps into one weekly PR. Majors are included: actions are pinned by major tag, so a major bump is the normal update.",

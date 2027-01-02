@@ -124,10 +124,10 @@
     <EmbeddedResource Include="Assets\mascot-frames.bin" />
   </ItemGroup>
 
-  <!-- The run's window (mutato-gui, docs/run-gui): a native Rust binary, built per RID outside MSBuild (gui/) into
-       $(MutatoGuiDir)/<rid>/mutato-gui[.exe]. It lands in gui/ beside mutato, in the build output (dev runs find it
-       without MUTATO_GUI) and in each RID's tool package, which carries only its own RID's binary. A RID with no binary
-       built packs without it: the gui flag then says the window isn't there and the run goes on, so a missing GUI build never
+  <!-- The run's window (mutato-gui, docs/run-gui): a native program, published per RID by scripts/build-gui.sh into
+       $(MutatoGuiDir)/<rid>/ with the native libraries it loads from beside itself. That folder lands in gui/ beside
+       mutato, in the build output (dev runs find it without MUTATO_GUI) and in each RID's tool package, which carries
+       only its own RID's window. A RID with no window built packs without it: the gui flag then says the window isn't there and the run goes on, so a missing GUI build never
        blocks a pack. The RID is the pack's inner build's, else this machine's for a plain build. -->
   <PropertyGroup>
     <MutatoGuiDir Condition="'$(MutatoGuiDir)' == ''">$(MSBuildThisFileDirectory)..\..\gui\dist</MutatoGuiDir>
@@ -139,11 +139,11 @@
     <MutatoGuiBinary>$([System.IO.Path]::Combine('$(MutatoGuiDir)', '$(MutatoGuiRid)', '$(MutatoGuiExe)'))</MutatoGuiBinary>
   </PropertyGroup>
   <ItemGroup Condition="Exists('$(MutatoGuiBinary)')">
-    <None Include="$(MutatoGuiBinary)" Link="gui\$(MutatoGuiExe)"
+    <None Include="$(MutatoGuiDir)\$(MutatoGuiRid)\**" Link="gui\%(RecursiveDir)%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
   <Target Name="NoteMutatoGuiAbsent" BeforeTargets="Build" Condition="!Exists('$(MutatoGuiBinary)')">
-    <Message Importance="low" Text="mutato-gui: no binary at $(MutatoGuiBinary); building without the window" />
+    <Message Importance="low" Text="mutato-gui: no window at $(MutatoGuiBinary); building without the window" />
   </Target>
 
   <!-- Inline live run dashboard: reactive State<T>-bound visuals rendered

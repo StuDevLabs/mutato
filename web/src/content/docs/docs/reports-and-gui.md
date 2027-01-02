@@ -1,6 +1,6 @@
 ---
 title: Reports and live GUI
-description: Terminal dashboards, self-contained HTML reports, Stryker JSON output, and the live Rune desktop window.
+description: Terminal dashboards, self-contained HTML reports, Stryker JSON output, and the live desktop window.
 ---
 
 Every Mutato run writes a terminal summary and, by default, a self-contained HTML report. You can also emit Stryker-compatible JSON for external viewers, or open a live native window beside the terminal to watch workers score mutants in real time.
@@ -127,13 +127,13 @@ A run stopped with `Ctrl-C` writes the gaps it had found and sets `executionSucc
 
 ## Live desktop GUI (`--gui`)
 
-Run `mutato --gui` to open a native [Rune](https://github.com/anomalyco/rune) window beside your terminal while a run executes. The window observes an NDJSON event feed from Mutato and never affects scheduling, verdicts, or exit codes; your normal terminal output continues unchanged.
+Run `mutato --gui` to open a native window (built with [XenoAtom.UI](https://xenoatom.github.io/ui/)) beside your terminal while a run executes. The window observes an NDJSON event feed from Mutato and never affects scheduling, verdicts, or exit codes; your normal terminal output continues unchanged.
 
 - **Phases and workers** — Tracks each phase (build, coverage, recheck, sweep, report), live warm lanes, and cold slots.
 - **Live mutant map** — Displays one cell per mutant, grouped by source file. Cells take a lane's colour while a warm worker is testing them, then settle into their final verdict colour (killed, survived, timeout, no coverage, or hatched for cold runs).
 - **Source drill-down** — Click any file or cell to open syntax-highlighted C# or F# source with mutants underlined in place, inspect the inline diff, and see covering or killing tests.
 - **Outlives the run** — When the run finishes, `mutato` exits with its normal exit code while the window stays open so you can keep browsing survivors. Closing the window does not stop the run; use the window's **Abort** button to trigger the same graceful stop as `Ctrl-C`.
-- **Light, dark, and system themes** — Follows your operating system's appearance by default, with a title-bar toggle cycling through system, light, and dark themes.
+- **Light, dark, and system themes** — Follows your operating system's appearance by default, with a title-bar toggle cycling through system, light, and dark themes. The system's high contrast and text size settings count too.
 
 ### Availability and limitations
 
